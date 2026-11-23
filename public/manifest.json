@@ -1,0 +1,23 @@
+{
+  "name": "Expense Tracker",
+  "short_name": "Expenses",
+  "description": "Personal expense and savings goal tracker",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121815",
+  "theme_color": "#ccf244",
+  "icons": [
+    {
+      "src": "/frog_logo_192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/frog_logo_512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
