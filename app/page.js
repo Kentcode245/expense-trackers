@@ -675,13 +675,6 @@ export default function Home() {
     ? `conic-gradient(${gradientStops.join(', ')})`
     : 'conic-gradient(#e5e7eb 0% 100%)'
 
-  const scrollToMonthlySpending = () => {
-    const element = document.getElementById('monthly-spending-section')
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth' })
-    }
-  }
-
   const currencyOptions = [
     { code: 'MYR', country: 'Malaysia', flag: 'MY' },
     { code: 'USD', country: 'United States', flag: 'US' },
@@ -865,9 +858,8 @@ export default function Home() {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={scrollToMonthlySpending}
+          <Link
+            href={`/spending?currency=${currency}`}
             className={`w-full min-w-0 backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center justify-between gap-2 text-left transition-all cursor-pointer group ${
               isDark
                 ? 'bg-[#1e2723]/90 border-gray-800 hover:bg-[#28342f]'
@@ -892,7 +884,7 @@ export default function Home() {
                 <p className="text-[10px] text-gray-400 mt-0.5 truncate">View details {'>'}</p>
               </div>
             </div>
-          </button>
+          </Link>
         </div>
 
         {/* Balance Card */}
@@ -1317,103 +1309,6 @@ export default function Home() {
             <p className="text-[11px] text-gray-400 flex items-center justify-center gap-1 font-medium">
               <span>✓</span> You&apos;re all caught up.
             </p>
-          </div>
-        </div>
-
-        {/* Monthly Spending Summary Section */}
-        <div id="monthly-spending-section" className="space-y-3.5 pt-2">
-          <div className="flex justify-between items-center">
-            <h3 className="text-lg font-medium tracking-tight">Monthly spending</h3>
-            <span className="text-xs text-gray-400">Oct 2026 · {currency}</span>
-          </div>
-
-          <div
-            className={`rounded-3xl p-6 border shadow-sm space-y-6 ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
-          >
-            <div className="flex justify-between items-start gap-2">
-              <div className="min-w-0">
-                <p className={`text-sm font-bold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>
-                  Monthly spending
-                </p>
-                <p className="text-xs text-gray-400 mt-0.5">
-                  {categoryBreakdown.length} categories · Oct 2026
-                </p>
-              </div>
-              <div
-                className={`px-3 py-1.5 rounded-2xl flex items-center gap-2 shrink-0 ${
-                  isDark ? 'bg-[#151c19]' : 'bg-[#f2f5f0]'
-                }`}
-              >
-                <span className="text-xs text-gray-400 font-medium">Total</span>
-                <span
-                  className={`text-xs font-bold tabular-nums ${
-                    isDark ? 'text-gray-200' : 'text-gray-900'
-                  }`}
-                >
-                  {currentSymbol}{totalExpense.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex justify-center my-4">
-              <div
-                className="w-48 h-48 rounded-full flex items-center justify-center transition-all duration-500 shadow-inner"
-                style={{ background: conicGradientStyle }}
-              >
-                <div
-                  className={`w-32 h-32 rounded-full flex flex-col items-center justify-center shadow-sm px-2 text-center ${
-                    isDark ? 'bg-[#1e2723]' : 'bg-white'
-                  }`}
-                >
-                  <span
-                    className={`text-sm font-bold tabular-nums ${
-                      isDark ? 'text-white' : 'text-gray-900'
-                    }`}
-                  >
-                    {currentSymbol}{totalExpense.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </span>
-                  <span className="text-[10px] text-gray-400 font-medium mt-0.5">Total spent</span>
-                </div>
-              </div>
-            </div>
-
-            {categoryBreakdown.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-4">No spending data to summarize yet.</p>
-            ) : (
-              <div className="space-y-3.5 pt-2">
-                {categoryBreakdown.map((item) => (
-                  <div key={item.name} className="flex justify-between items-center gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="w-3 h-3 rounded-full shrink-0"
-                        style={{ backgroundColor: item.color }}
-                      />
-                      <div className="min-w-0">
-                        <p
-                          className={`text-xs font-semibold truncate ${
-                            isDark ? 'text-gray-200' : 'text-gray-800'
-                          }`}
-                        >
-                          {item.name}
-                        </p>
-                        <p className="text-[10px] text-gray-400 mt-0.5 tabular-nums">
-                          {item.percentage.toFixed(1)}% of spending
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`text-xs font-bold tabular-nums shrink-0 ${
-                        isDark ? 'text-gray-200' : 'text-gray-900'
-                      }`}
-                    >
-                      {currentSymbol}{item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
 
