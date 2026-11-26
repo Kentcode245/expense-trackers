@@ -693,7 +693,7 @@ export default function Home() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      <main className="max-w-md mx-auto px-4 pt-7 space-y-7">
+      <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
 
         {/* Header Section */}
         <header className="flex justify-between items-start gap-3">
@@ -875,7 +875,7 @@ export default function Home() {
               </div>
               <div className="min-w-0">
                 <p
-                  className={`text-xs font-semibold leading-tight truncate ${
+                  className={`text-[11px] font-semibold leading-tight truncate ${
                     isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
                   }`}
                 >
@@ -911,7 +911,7 @@ export default function Home() {
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] text-[#465a12] font-medium">Income</p>
-                <p className="text-sm font-bold tabular-nums truncate">
+                <p className="text-xs sm:text-sm font-bold tabular-nums truncate">
                   {currentSymbol}{totalIncome.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>
@@ -923,7 +923,7 @@ export default function Home() {
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] text-[#465a12] font-medium">Expenses</p>
-                <p className="text-sm font-bold tabular-nums truncate">
+                <p className="text-xs sm:text-sm font-bold tabular-nums truncate">
                   {currentSymbol}{totalExpense.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>

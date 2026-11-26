@@ -139,10 +139,10 @@ function SpendingSummaryContent() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      <main className="max-w-md mx-auto px-4 pt-7 space-y-6">
+      <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         {/* Top Bar */}
-        <header className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
               href="/"
               className={`w-10 h-10 rounded-full border flex items-center justify-center text-sm font-semibold shadow-sm shrink-0 transition-colors ${
@@ -155,7 +155,7 @@ function SpendingSummaryContent() {
               ←
             </Link>
             <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-tight truncate">
+              <h1 className="text-lg font-semibold tracking-tight truncate">
                 Monthly spending
               </h1>
               <p className="text-xs text-gray-400">
@@ -168,7 +168,7 @@ function SpendingSummaryContent() {
             value={currency}
             onChange={(e) => setCurrency(e.target.value)}
             aria-label="Select display currency"
-            className={`px-3 py-2 rounded-2xl text-xs font-semibold border shadow-sm focus:outline-none cursor-pointer ${
+            className={`px-3 py-2 rounded-2xl text-xs font-semibold border shadow-sm focus:outline-none cursor-pointer shrink-0 ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-gray-200'
                 : 'bg-white border-gray-100 text-gray-700'
