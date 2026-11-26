@@ -6,6 +6,25 @@ import { supabase } from '@/lib/supabase'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
 
+function triggerGoalNativeNotification(title, message) {
+  if (typeof window === 'undefined') return false
+  const nativePref = localStorage.getItem('android_native_notifications')
+  if (nativePref === 'false') return false
+
+  if (
+    window.AndroidApp &&
+    typeof window.AndroidApp.showNotification === 'function'
+  ) {
+    try {
+      window.AndroidApp.showNotification(String(title), String(message))
+      return true
+    } catch (err) {
+      console.error('Native Android goal notification failed:', err)
+    }
+  }
+  return false
+}
+
 export default function GoalsPage() {
   const [user, setUser] = useState(null)
   const [goals, setGoals] = useState([])
@@ -119,6 +138,11 @@ export default function GoalsPage() {
       return
     }
 
+    const goalCreatedTitle = 'Savings Goal Created'
+    const goalCreatedBody = `Set up "${newTitle}" (Target: ${currencySymbol}${parseFloat(newTarget).toFixed(2)})`
+    triggerGoalNativeNotification(goalCreatedTitle, goalCreatedBody)
+
+    // Automatically send instant push confirmation for goal creation
     try {
       await fetch('/api/send-push', {
         method: 'POST',
@@ -172,14 +196,24 @@ export default function GoalsPage() {
       let pushTitle = `Savings Added to "${targetGoal.title}" 🪙🐸`
       let pushBody = `Allocated RM${added.toFixed(2)} · ${newPercentage}% of goal reached`
 
+      let nativeTitle = `Savings Added to ${targetGoal.title}`
+      let nativeBody = `Allocated ${currencySymbol}${added.toFixed(2)} · ${newPercentage}% of goal reached`
+
       if (newPercentage >= 100 && prevPercentage < 100) {
         pushTitle = 'Goal Achieved! 🎉🎯'
         pushBody = `Incredible job! You reached 100% of your goal: "${targetGoal.title}"!`
+        nativeTitle = 'Goal Achieved!'
+        nativeBody = `You reached 100% of "${targetGoal.title}"!`
       } else if (newPercentage >= 50 && prevPercentage < 50) {
         pushTitle = 'Halfway Milestone Reached! 🌟'
         pushBody = `You just crossed 50% on your goal: "${targetGoal.title}"! Half way to go!`
+        nativeTitle = 'Halfway Milestone Reached!'
+        nativeBody = `You crossed 50% on "${targetGoal.title}"!`
       }
 
+      triggerGoalNativeNotification(nativeTitle, nativeBody)
+
+      // Trigger allocation & milestone push notification
       try {
         await fetch('/api/send-push', {
           method: 'POST',
