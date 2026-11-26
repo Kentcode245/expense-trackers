@@ -1,0 +1,13 @@
+Your Expense Tracker Development Roadmap
+
+Feature 1: Search & Multi-Filter
+Instant Search Bar: Filter your transaction history in real time by typing keywords (e.g., "Starbucks", "Rent", "Salary").
+
+Filter Controls: Filter transactions by type (Income vs. Expense), specific categories, or date ranges.
+
+
+
+
+
+
+
