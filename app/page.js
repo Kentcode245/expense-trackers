@@ -343,9 +343,9 @@ export default function Home() {
         setIsPushEnabled(true)
         triggerNativeNotification(
           'Frog Expense Track',
-          'Your notifications are active!'
+          'Your notifications are now active!'
         )
-        showToast('Your notifications are enabled!', 'Notifications Active')
+        showToast('Your notifications are now enabled!', 'Notifications Active')
       }
       return
     }
