@@ -41,15 +41,26 @@ function requestNativeNotificationPermission() {
   return false
 }
 
+// Per-user storage keys so separate accounts don't overwrite each other's settings
+function getAndroidNotifKey(userId) {
+  return userId ? `android_native_notifications_${userId}` : null
+}
+
+function getThemeKey(userId) {
+  return userId ? `app_theme_${userId}` : 'app_theme'
+}
+
 // Distance calculation utility (Haversine formula in meters)
 function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   const R = 6371e3 // Earth radius in meters
-  const dLat = (lat2 - lat1) * Math.PI / 180
-  const dLon = (lon2 - lon1) * Math.PI / 180
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLon = ((lon2 - lon1) * Math.PI) / 180
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2)
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2)
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
   return R * c
 }
@@ -73,8 +84,12 @@ export default function Home() {
 
   useEffect(() => {
     async function checkUser() {
-      const { data: { session } } = await supabase.auth.getSession()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
       if (!session) {
+        setUser(null)
+        setProfile(null)
         router.push('/auth')
       } else {
         setUser(session.user)
@@ -86,6 +101,8 @@ export default function Home() {
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
+        setUser(null)
+        setProfile(null)
         router.push('/auth')
       } else {
         setUser(session.user)
@@ -100,6 +117,8 @@ export default function Home() {
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
+    setUser(null)
+    setProfile(null)
     router.push('/auth')
   }
 
@@ -139,7 +158,7 @@ export default function Home() {
   // Ref to target history section
   const historySectionRef = useRef(null)
 
-  // Settings & Theme State — Initialized safely via function initializer to prevent flash
+  // Settings & Theme State — Synced per user when logged in
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -149,26 +168,43 @@ export default function Home() {
   })
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    const key = getThemeKey(user?.id)
+    const savedTheme = localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light'
+    setTheme(savedTheme)
+  }, [user?.id])
+
+  useEffect(() => {
     const handleStorageChange = () => {
-      setTheme(localStorage.getItem('app_theme') || 'light')
+      const key = getThemeKey(user?.id)
+      setTheme(localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light')
     }
     window.addEventListener('storage', handleStorageChange)
     return () => window.removeEventListener('storage', handleStorageChange)
-  }, [])
+  }, [user?.id])
 
   const handleThemeChange = (newTheme) => {
     setTheme(newTheme)
-    localStorage.setItem('app_theme', newTheme)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(getThemeKey(user?.id), newTheme)
+      localStorage.setItem('app_theme', newTheme)
+    }
   }
 
-  // Push Notification Toggle State & Handlers
+  // Push Notification Toggle State & Handlers (scoped per user.id)
   const [isPushEnabled, setIsPushEnabled] = useState(false)
 
   useEffect(() => {
     async function checkPushStatus() {
+      if (!user?.id) {
+        setIsPushEnabled(false)
+        return
+      }
+
       if (isAndroidBridgeAvailable()) {
-        const savedAndroidPref = localStorage.getItem('android_native_notifications')
-        setIsPushEnabled(savedAndroidPref === null ? true : savedAndroidPref === 'true')
+        const key = getAndroidNotifKey(user.id)
+        const savedAndroidPref = key ? localStorage.getItem(key) : null
+        setIsPushEnabled(savedAndroidPref === 'true')
         return
       }
 
@@ -177,17 +213,28 @@ export default function Home() {
           const registration = await navigator.serviceWorker.getRegistration()
           if (registration) {
             const subscription = await registration.pushManager.getSubscription()
-            setIsPushEnabled(!!subscription && Notification.permission === 'granted')
+            const { data } = await supabase
+              .from('push_subscriptions')
+              .select('id')
+              .eq('user_id', user.id)
+              .limit(1)
+            setIsPushEnabled(
+              Boolean(subscription) &&
+                Boolean(data && data.length > 0) &&
+                Notification.permission === 'granted'
+            )
+          } else {
+            setIsPushEnabled(false)
           }
         } catch (err) {
           console.error('Error checking push status:', err)
+          setIsPushEnabled(false)
         }
       }
     }
-    if (isSettingsOpen) {
-      checkPushStatus()
-    }
-  }, [isSettingsOpen])
+
+    checkPushStatus()
+  }, [isSettingsOpen, user?.id])
 
   // 📍 Live Geofence Watcher Effect
   useEffect(() => {
@@ -195,13 +242,12 @@ export default function Home() {
     let lastTriggeredPlaceId = null
 
     async function startGeofenceWatcher() {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) return
+      if (!user?.id) return
 
       const { data: savedPlaces } = await supabase
         .from('saved_places')
         .select('*')
-        .eq('user_id', session.user.id)
+        .eq('user_id', user.id)
 
       if (!savedPlaces || savedPlaces.length === 0) return
 
@@ -212,7 +258,12 @@ export default function Home() {
             const currentLng = position.coords.longitude
 
             for (const place of savedPlaces) {
-              const distance = getDistanceInMeters(currentLat, currentLng, place.latitude, place.longitude)
+              const distance = getDistanceInMeters(
+                currentLat,
+                currentLng,
+                place.latitude,
+                place.longitude
+              )
 
               if (distance <= place.radius_meters && lastTriggeredPlaceId !== place.id) {
                 lastTriggeredPlaceId = place.id
@@ -220,17 +271,21 @@ export default function Home() {
                 const geofenceTitle = `Geofence Alert: ${place.place_name}`
                 const geofenceBody = `You just entered ${place.place_name}! Tap to log your ${place.category} expense.`
 
-                triggerNativeNotification(geofenceTitle, geofenceBody)
+                const key = getAndroidNotifKey(user.id)
+                const nativePref = key && typeof window !== 'undefined' ? localStorage.getItem(key) : null
+                if (nativePref === 'true') {
+                  triggerNativeNotification(geofenceTitle, geofenceBody)
+                }
 
                 try {
                   await fetch('/api/send-push', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      userId: session.user.id,
+                      userId: user.id,
                       title: `${geofenceTitle} 🐸📍`,
-                      body: geofenceBody
-                    })
+                      body: geofenceBody,
+                    }),
                   })
                 } catch (pushErr) {
                   console.error('Geofence web push error:', pushErr)
@@ -250,10 +305,10 @@ export default function Home() {
     return () => {
       if (watchId) navigator.geolocation.clearWatch(watchId)
     }
-  }, [])
+  }, [user?.id])
 
   const urlBase64ToUint8Array = (base64String) => {
-    const padding = '='.repeat((4 - base64String.length % 4) % 4)
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
     const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/')
     const rawData = window.atob(base64)
     const outputArray = new Uint8Array(rawData.length)
@@ -264,20 +319,26 @@ export default function Home() {
   }
 
   const handleTogglePush = async () => {
+    if (!user?.id) {
+      showToast('Please sign in first to update notifications.', 'Sign In Required')
+      return
+    }
+
     if (isAndroidBridgeAvailable()) {
+      const key = getAndroidNotifKey(user.id)
       if (isPushEnabled) {
-        localStorage.setItem('android_native_notifications', 'false')
+        if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
-        showToast('Native notification alerts paused in app.', 'Notifications Paused')
+        showToast('Native notification alerts paused for this account.', 'Notifications Paused')
       } else {
         requestNativeNotificationPermission()
-        localStorage.setItem('android_native_notifications', 'true')
+        if (key) localStorage.setItem(key, 'true')
         setIsPushEnabled(true)
         triggerNativeNotification(
           'Frog Expense Track',
-          'Native Android notifications are active!'
+          `Native Android notifications active for ${displayName}!`
         )
-        showToast('Native Android notifications enabled!', 'Notifications Active')
+        showToast('Native Android notifications enabled for this account!', 'Notifications Active')
       }
       return
     }
@@ -290,16 +351,10 @@ export default function Home() {
           await subscription.unsubscribe()
         }
 
-        const { data: { session } } = await supabase.auth.getSession()
-        if (session) {
-          await supabase
-            .from('push_subscriptions')
-            .delete()
-            .eq('user_id', session.user.id)
-        }
+        await supabase.from('push_subscriptions').delete().eq('user_id', user.id)
 
         setIsPushEnabled(false)
-        showToast('Successfully disabled push notifications.', 'Push Disabled 🔕')
+        showToast('Successfully disabled push notifications for this account.', 'Push Disabled 🔕')
       } catch (err) {
         console.error('Failed to unsubscribe: ', err)
         alert('Failed to disable: ' + err.message)
@@ -329,15 +384,12 @@ export default function Home() {
 
         const subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: convertedVapidKey
+          applicationServerKey: convertedVapidKey,
         })
 
-        const { data: { session } } = await supabase.auth.getSession()
-        if (!session) return
-
         const { error } = await supabase.from('push_subscriptions').insert({
-          user_id: session.user.id,
-          subscription: subscription
+          user_id: user.id,
+          subscription: subscription,
         })
 
         if (error) {
@@ -345,7 +397,7 @@ export default function Home() {
           alert('Error saving subscription: ' + error.message)
         } else {
           setIsPushEnabled(true)
-          showToast('Successfully subscribed to device push notifications! 🎉', 'Push Enabled')
+          showToast('Successfully subscribed to push notifications for this account! 🎉', 'Push Enabled')
         }
       } catch (err) {
         console.error('Failed to subscribe the user: ', err)
@@ -370,18 +422,18 @@ export default function Home() {
   }, [])
 
   const blessings = [
-    "Quiet habits build loud financial freedom.",
-    "Count your blessings, not your expenses.",
-    "Small steps lead to big financial freedom.",
-    "May your days be light and your balance bright.",
-    "Every thoughtful choice shapes a wealthier tomorrow.",
-    "Peace of mind starts with clear awareness.",
-    "Every penny saved is a step toward your goals.",
-    "Appreciate what you hold, protect what you earn."
+    'Quiet habits build loud financial freedom.',
+    'Count your blessings, not your expenses.',
+    'Small steps lead to big financial freedom.',
+    'May your days be light and your balance bright.',
+    'Every thoughtful choice shapes a wealthier tomorrow.',
+    'Peace of mind starts with clear awareness.',
+    'Every penny saved is a step toward your goals.',
+    'Appreciate what you hold, protect what you earn.',
   ]
 
   const [mounted, setMounted] = useState(false)
-  const [blessing, setBlessing] = useState("A little clarity for your everyday.")
+  const [blessing, setBlessing] = useState('A little clarity for your everyday.')
 
   useEffect(() => {
     setMounted(true)
@@ -390,21 +442,25 @@ export default function Home() {
   }, [])
 
   const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
-  const userInitials = displayName
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2) || 'U'
+  const userInitials =
+    displayName
+      .split(' ')
+      .map((n) => n[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'U'
 
-  async function fetchAllTransactions() {
-    const { data: { session } } = await supabase.auth.getSession()
-    if (!session) return
+  async function fetchAllTransactions(activeUserId = user?.id) {
+    if (!activeUserId) {
+      setTransactions([])
+      setFilteredTransactions([])
+      return
+    }
 
     const { data, error } = await supabase
       .from('transactions')
       .select('*')
-      .eq('user_id', session.user.id)
+      .eq('user_id', activeUserId)
       .order('created_at', { ascending: false })
 
     if (error) console.error('Error fetching transactions:', error)
@@ -439,14 +495,16 @@ export default function Home() {
     }
   }
 
-  async function fetchFilteredTransactions() {
-    const { data: { session } } = await supabase.auth.getSession()
-    if (!session) return
+  async function fetchFilteredTransactions(activeUserId = user?.id) {
+    if (!activeUserId) {
+      setFilteredTransactions([])
+      return
+    }
 
     let query = supabase
       .from('transactions')
       .select('*')
-      .eq('user_id', session.user.id)
+      .eq('user_id', activeUserId)
       .order('created_at', { ascending: false })
 
     if (searchQuery.trim() !== '') {
@@ -470,14 +528,31 @@ export default function Home() {
     else setFilteredTransactions(data || [])
   }
 
-  useEffect(() => {
-    fetchAllTransactions()
-    fetchGoals()
-  }, [])
+  async function fetchGoals(activeUserId = user?.id) {
+    if (!activeUserId) {
+      setGoals([])
+      return
+    }
+
+    const { data, error } = await supabase
+      .from('goals')
+      .select('*')
+      .eq('user_id', activeUserId)
+
+    if (error) console.error('Error fetching goals:', error)
+    else setGoals(data || [])
+  }
 
   useEffect(() => {
-    fetchFilteredTransactions()
-  }, [searchQuery, filterCategory, startDate, endDate])
+    if (!user?.id) return
+    fetchAllTransactions(user.id)
+    fetchGoals(user.id)
+  }, [user?.id])
+
+  useEffect(() => {
+    if (!user?.id) return
+    fetchFilteredTransactions(user.id)
+  }, [user?.id, searchQuery, filterCategory, startDate, endDate])
 
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter') {
@@ -486,19 +561,6 @@ export default function Home() {
         historySectionRef.current.scrollIntoView({ behavior: 'smooth' })
       }
     }
-  }
-
-  async function fetchGoals() {
-    const { data: { session } } = await supabase.auth.getSession()
-    if (!session) return
-
-    const { data, error } = await supabase
-      .from('goals')
-      .select('*')
-      .eq('user_id', session.user.id)
-
-    if (error) console.error('Error fetching goals:', error)
-    else setGoals(data || [])
   }
 
   const handleTypeChange = (newType) => {
@@ -534,15 +596,17 @@ export default function Home() {
         'Transaction Added ✨'
       )
 
-      const alertTitle = type === 'income'
-        ? 'New Income Logged!'
-        : category === 'Savings Goals'
+      const alertTitle =
+        type === 'income'
+          ? 'New Income Logged!'
+          : category === 'Savings Goals'
           ? 'Savings Added'
           : 'New Expense Logged!'
       const alertBody = `${description} — ${currentSymbol}${parseFloat(amount).toFixed(2)}`
 
-      const nativePref = typeof window !== 'undefined' ? localStorage.getItem('android_native_notifications') : null
-      if (nativePref !== 'false') {
+      const key = getAndroidNotifKey(user.id)
+      const nativePref = key && typeof window !== 'undefined' ? localStorage.getItem(key) : null
+      if (nativePref === 'true') {
         triggerNativeNotification(alertTitle, alertBody)
       }
 
@@ -554,13 +618,14 @@ export default function Home() {
           },
           body: JSON.stringify({
             userId: user.id,
-            title: type === 'income'
-              ? 'New Income 💰 Logged!'
-              : category === 'Savings Goals'
+            title:
+              type === 'income'
+                ? 'New Income 💰 Logged!'
+                : category === 'Savings Goals'
                 ? 'Savings Added 🎯'
                 : 'New Expense 💸 Logged!',
-            body: alertBody
-          })
+            body: alertBody,
+          }),
         })
       } catch (pushErr) {
         console.error('Failed to send automatic push notification:', pushErr)
@@ -568,17 +633,22 @@ export default function Home() {
 
       setDescription('')
       setAmount('')
-      fetchAllTransactions()
+      fetchAllTransactions(user.id)
     }
     setLoading(false)
   }
 
   async function handleDelete(id) {
-    const { error } = await supabase.from('transactions').delete().eq('id', id)
+    if (!user?.id) return
+    const { error } = await supabase
+      .from('transactions')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id)
     if (error) alert('Error deleting transaction: ' + error.message)
     else {
       showToast('Transaction removed successfully.', 'Removed')
-      fetchAllTransactions()
+      fetchAllTransactions(user.id)
     }
   }
 
@@ -586,9 +656,9 @@ export default function Home() {
     MYR: 1.0,
     USD: 0.22,
     CNY: 1.58,
-    JPY: 34.50,
+    JPY: 34.5,
     GBP: 0.17,
-    THB: 7.90
+    THB: 7.9,
   }
 
   const currencySymbols = {
@@ -597,19 +667,21 @@ export default function Home() {
     CNY: '¥',
     JPY: '¥',
     GBP: '£',
-    THB: '฿'
+    THB: '฿',
   }
 
   const currentRate = exchangeRates[currency] || 1.0
   const currentSymbol = currencySymbols[currency] || 'RM'
 
-  const totalIncome = transactions
-    .filter((t) => t.type === 'income')
-    .reduce((acc, t) => acc + Number(t.amount), 0) * currentRate
+  const totalIncome =
+    transactions
+      .filter((t) => t.type === 'income')
+      .reduce((acc, t) => acc + Number(t.amount), 0) * currentRate
 
-  const totalExpense = transactions
-    .filter((t) => t.type === 'expense')
-    .reduce((acc, t) => acc + Number(t.amount), 0) * currentRate
+  const totalExpense =
+    transactions
+      .filter((t) => t.type === 'expense')
+      .reduce((acc, t) => acc + Number(t.amount), 0) * currentRate
 
   const balance = totalIncome - totalExpense
 
@@ -617,7 +689,8 @@ export default function Home() {
   const rawTotalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
 
   const totalCurrentSavedScaled = rawTotalCurrentSaved * currentRate
-  const overallPercentage = rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
+  const overallPercentage =
+    rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
   const activeGoalTitles = goals.map((g) => g.title).join(' · ') || 'No active goals'
 
   const getProgressColorHex = (percentage) => {
@@ -629,30 +702,37 @@ export default function Home() {
   const getCategoryIcon = (cat, itemType) => {
     if (itemType === 'income' || cat === 'Income') return '💼'
     switch (cat) {
-      case 'Groceries': return '🧺'
-      case 'Food & drink': return '☕'
-      case 'Transport': return '🚆'
-      case 'Utilities': return '⚡'
-      case 'Housing': return '🏠'
-      case 'Savings Goals': return '🎯'
-      default: return '💸'
+      case 'Groceries':
+        return '🧺'
+      case 'Food & drink':
+        return '☕'
+      case 'Transport':
+        return '🚆'
+      case 'Utilities':
+        return '⚡'
+      case 'Housing':
+        return '🏠'
+      case 'Savings Goals':
+        return '🎯'
+      default:
+        return '💸'
     }
   }
 
   const categoryColors = {
-    'Housing': '#6366f1',
-    'Utilities': '#f59e0b',
-    'Groceries': '#10b981',
+    Housing: '#6366f1',
+    Utilities: '#f59e0b',
+    Groceries: '#10b981',
     'Food & drink': '#f43f5e',
-    'Transport': '#0ea5e9',
+    Transport: '#0ea5e9',
     'Savings Goals': '#ccf244',
-    'Other': '#a855f7'
+    Other: '#a855f7',
   }
 
   const expensesList = transactions.filter((t) => t.type === 'expense')
   const categoryTotals = expensesList.reduce((acc, t) => {
     const cat = t.category || 'Other'
-    acc[cat] = (acc[cat] || 0) + (Number(t.amount) * currentRate)
+    acc[cat] = (acc[cat] || 0) + Number(t.amount) * currentRate
     return acc
   }, {})
 
@@ -661,7 +741,7 @@ export default function Home() {
       name: catName,
       amount: amt,
       percentage: totalExpense > 0 ? (amt / totalExpense) * 100 : 0,
-      color: categoryColors[catName] || '#14b8a6'
+      color: categoryColors[catName] || '#14b8a6',
     }))
     .sort((a, b) => b.amount - a.amount)
 
@@ -671,9 +751,10 @@ export default function Home() {
     accumulatedPct += item.percentage
     return `${item.color} ${start}% ${accumulatedPct}%`
   })
-  const conicGradientStyle = gradientStops.length > 0
-    ? `conic-gradient(${gradientStops.join(', ')})`
-    : 'conic-gradient(#e5e7eb 0% 100%)'
+  const conicGradientStyle =
+    gradientStops.length > 0
+      ? `conic-gradient(${gradientStops.join(', ')})`
+      : 'conic-gradient(#e5e7eb 0% 100%)'
 
   const currencyOptions = [
     { code: 'MYR', country: 'Malaysia', flag: 'MY' },
@@ -681,7 +762,7 @@ export default function Home() {
     { code: 'CNY', country: 'China', flag: 'CN' },
     { code: 'JPY', country: 'Japan', flag: 'JP' },
     { code: 'GBP', country: 'United Kingdom', flag: 'GB' },
-    { code: 'THB', country: 'Thailand', flag: 'TH' }
+    { code: 'THB', country: 'Thailand', flag: 'TH' },
   ]
 
   const activeCurrencyMeta = currencyOptions.find((c) => c.code === currency) || currencyOptions[0]
@@ -694,7 +775,6 @@ export default function Home() {
       }`}
     >
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-
         {/* Header Section */}
         <header className="flex justify-between items-start gap-3">
           <div className="min-w-0">
@@ -707,7 +787,7 @@ export default function Home() {
                 isDark ? 'text-gray-400' : 'text-gray-500'
               }`}
             >
-              {mounted ? blessing : "A little clarity for your everyday."}
+              {mounted ? blessing : 'A little clarity for your everyday.'}
             </p>
           </div>
 
@@ -811,9 +891,7 @@ export default function Home() {
                   <p className="text-xs font-semibold leading-tight truncate">
                     {activeCurrencyMeta.country}
                   </p>
-                  <p className="text-[10px] mt-0.5 text-gray-400">
-                    {currency}
-                  </p>
+                  <p className="text-[10px] mt-0.5 text-gray-400">{currency}</p>
                 </div>
               </div>
               <span className="text-gray-400 text-xs shrink-0">
@@ -837,8 +915,12 @@ export default function Home() {
                     }}
                     className={`w-full px-3 py-2.5 text-left text-xs flex items-center gap-2.5 transition-colors ${
                       currency === item.code
-                        ? (isDark ? 'font-bold bg-[#28342f] text-emerald-400' : 'font-bold bg-gray-50/80 text-emerald-800')
-                        : (isDark ? 'text-gray-300 hover:bg-[#28342f]' : 'text-gray-700 hover:bg-gray-50')
+                        ? isDark
+                          ? 'font-bold bg-[#28342f] text-emerald-400'
+                          : 'font-bold bg-gray-50/80 text-emerald-800'
+                        : isDark
+                        ? 'text-gray-300 hover:bg-[#28342f]'
+                        : 'text-gray-700 hover:bg-gray-50'
                     }`}
                   >
                     <span
@@ -871,7 +953,9 @@ export default function Home() {
                 className="w-7 h-7 rounded-full p-0.5 flex items-center justify-center shrink-0"
                 style={{ background: conicGradientStyle }}
               >
-                <div className={`w-full h-full rounded-full ${isDark ? 'bg-[#1e2723]' : 'bg-white'}`} />
+                <div
+                  className={`w-full h-full rounded-full ${isDark ? 'bg-[#1e2723]' : 'bg-white'}`}
+                />
               </div>
               <div className="min-w-0">
                 <p
@@ -893,13 +977,17 @@ export default function Home() {
             <span>Available balance</span>
             <div className="flex items-center gap-1">
               <span>Oct 2026</span>
-              <span>{">"}</span>
+              <span>{'>'}</span>
             </div>
           </div>
 
           <div className="flex items-baseline flex-wrap gap-2 mb-6">
             <h2 className="text-3xl font-bold tracking-tight tabular-nums break-all">
-              {currentSymbol}{balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {currentSymbol}
+              {balance.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
             </h2>
             <span className="text-xs font-semibold tracking-wider text-[#465a12]">{currency}</span>
           </div>
@@ -912,7 +1000,11 @@ export default function Home() {
               <div className="min-w-0">
                 <p className="text-[11px] text-[#465a12] font-medium">Income</p>
                 <p className="text-xs sm:text-sm font-bold tabular-nums truncate">
-                  {currentSymbol}{totalIncome.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {currentSymbol}
+                  {totalIncome.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </p>
               </div>
             </div>
@@ -924,7 +1016,11 @@ export default function Home() {
               <div className="min-w-0">
                 <p className="text-[11px] text-[#465a12] font-medium">Expenses</p>
                 <p className="text-xs sm:text-sm font-bold tabular-nums truncate">
-                  {currentSymbol}{totalExpense.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {currentSymbol}
+                  {totalExpense.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </p>
               </div>
             </div>
@@ -979,14 +1075,22 @@ export default function Home() {
                 <div
                   className="w-7 h-7 aspect-square shrink-0 rounded-full p-[2.5px] flex items-center justify-center"
                   style={{
-                    background: `conic-gradient(${getProgressColorHex(overallPercentage)} ${overallPercentage}%, #e5e7eb 0%)`
+                    background: `conic-gradient(${getProgressColorHex(overallPercentage)} ${overallPercentage}%, #e5e7eb 0%)`,
                   }}
                 >
-                  <div className={`w-full h-full aspect-square rounded-full ${isDark ? 'bg-[#1e2723]' : 'bg-[#f7f4eb]'}`} />
+                  <div
+                    className={`w-full h-full aspect-square rounded-full ${
+                      isDark ? 'bg-[#1e2723]' : 'bg-[#f7f4eb]'
+                    }`}
+                  />
                 </div>
                 <div className="text-[10px] leading-tight tabular-nums">
                   <p className={`font-bold ${isDark ? 'text-white' : 'text-gray-800'}`}>
-                    {currentSymbol}{totalCurrentSavedScaled.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                    {currentSymbol}
+                    {totalCurrentSavedScaled.toLocaleString('en-US', {
+                      minimumFractionDigits: 0,
+                      maximumFractionDigits: 0,
+                    })}
                   </p>
                   <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>saved</p>
                 </div>
@@ -1020,7 +1124,9 @@ export default function Home() {
                 onClick={() => handleTypeChange('expense')}
                 className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   type === 'expense'
-                    ? (isDark ? 'bg-[#3d2426] text-rose-200 shadow-sm font-semibold' : 'bg-[#fcedeb] text-gray-900 shadow-sm font-semibold')
+                    ? isDark
+                      ? 'bg-[#3d2426] text-rose-200 shadow-sm font-semibold'
+                      : 'bg-[#fcedeb] text-gray-900 shadow-sm font-semibold'
                     : 'text-gray-400 hover:text-gray-300'
                 }`}
               >
@@ -1031,7 +1137,9 @@ export default function Home() {
                 onClick={() => handleTypeChange('income')}
                 className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   type === 'income'
-                    ? (isDark ? 'bg-[#1a382b] text-emerald-300 shadow-sm font-semibold' : 'bg-emerald-50 text-emerald-900 shadow-sm font-semibold')
+                    ? isDark
+                      ? 'bg-[#1a382b] text-emerald-300 shadow-sm font-semibold'
+                      : 'bg-emerald-50 text-emerald-900 shadow-sm font-semibold'
                     : 'text-gray-400 hover:text-gray-300'
                 }`}
               >
@@ -1114,7 +1222,7 @@ export default function Home() {
               <label className="block text-xs text-gray-400 font-medium mb-1.5">Description</label>
               <input
                 type="text"
-                placeholder={type === 'income' ? "eg. October salary" : "eg. Weekly groceries"}
+                placeholder={type === 'income' ? 'eg. October salary' : 'eg. Weekly groceries'}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs placeholder-gray-400 focus:outline-none ${
@@ -1142,7 +1250,9 @@ export default function Home() {
         <div ref={historySectionRef} className="space-y-3.5 pt-2 scroll-mt-6">
           <div className="flex justify-between items-center">
             <h3 className="text-lg font-medium tracking-tight">Transaction history</h3>
-            <span className="text-xs text-gray-400 tabular-nums">{filteredTransactions.length} found</span>
+            <span className="text-xs text-gray-400 tabular-nums">
+              {filteredTransactions.length} found
+            </span>
           </div>
 
           <div
@@ -1186,7 +1296,9 @@ export default function Home() {
             {timePreset === 'custom' && (
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <div className="min-w-0">
-                  <label className="block text-[10px] text-gray-400 mb-1 font-medium">From Date</label>
+                  <label className="block text-[10px] text-gray-400 mb-1 font-medium">
+                    From Date
+                  </label>
                   <input
                     type="date"
                     value={startDate}
@@ -1210,7 +1322,11 @@ export default function Home() {
               </div>
             )}
 
-            {(searchQuery || filterCategory !== 'all' || timePreset !== 'all' || startDate || endDate) && (
+            {(searchQuery ||
+              filterCategory !== 'all' ||
+              timePreset !== 'all' ||
+              startDate ||
+              endDate) && (
               <div className="text-right pt-1">
                 <button
                   type="button"
@@ -1235,16 +1351,15 @@ export default function Home() {
             }`}
           >
             {filteredTransactions.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-6">No matching transactions found.</p>
+              <p className="text-xs text-gray-400 text-center py-6">
+                No matching transactions found.
+              </p>
             ) : (
               <div className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'}`}>
                 {filteredTransactions.map((t) => {
                   const convertedAmount = Number(t.amount) * currentRate
                   return (
-                    <div
-                      key={t.id}
-                      className="py-3.5 flex items-center justify-between gap-2.5"
-                    >
+                    <div key={t.id} className="py-3.5 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div
                           className={`w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0 ${
@@ -1266,7 +1381,7 @@ export default function Home() {
                             {new Date(t.created_at).toLocaleDateString('en-US', {
                               month: 'short',
                               day: 'numeric',
-                              year: 'numeric'
+                              year: 'numeric',
                             })}
                           </p>
                         </div>
@@ -1276,8 +1391,12 @@ export default function Home() {
                         <span
                           className={`text-xs font-bold tabular-nums whitespace-nowrap ${
                             t.type === 'income'
-                              ? (isDark ? 'text-emerald-400' : 'text-emerald-700')
-                              : (isDark ? 'text-rose-400' : 'text-rose-600')
+                              ? isDark
+                                ? 'text-emerald-400'
+                                : 'text-emerald-700'
+                              : isDark
+                              ? 'text-rose-400'
+                              : 'text-rose-600'
                           }`}
                         >
                           {t.type === 'income' ? '+' : '-'}
@@ -1311,7 +1430,6 @@ export default function Home() {
             </p>
           </div>
         </div>
-
       </main>
 
       {/* Floating In-App Toast Notification */}
@@ -1350,7 +1468,9 @@ export default function Home() {
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div
             className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border transition-all ${
-              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
             <div className="flex justify-between items-center mb-6">
@@ -1417,11 +1537,17 @@ export default function Home() {
                   <div className="flex items-center gap-2.5">
                     <span className="text-base">🔔</span>
                     <div>
-                      <p className={`text-xs font-semibold ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>
+                      <p
+                        className={`text-xs font-semibold ${
+                          isDark ? 'text-gray-200' : 'text-gray-800'
+                        }`}
+                      >
                         Push Notifications
                       </p>
                       <p className="text-[10px] text-gray-400">
-                        {isPushEnabled ? 'Active on this device' : 'Currently turned off'}
+                        {isPushEnabled
+                          ? `Active for ${displayName}`
+                          : 'Currently turned off for this account'}
                       </p>
                     </div>
                   </div>
@@ -1430,7 +1556,7 @@ export default function Home() {
                     type="button"
                     onClick={handleTogglePush}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                      isPushEnabled ? 'bg-emerald-500' : (isDark ? 'bg-gray-700' : 'bg-gray-300')
+                      isPushEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
                     }`}
                     role="switch"
                     aria-checked={isPushEnabled}
@@ -1450,7 +1576,9 @@ export default function Home() {
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}
                 className={`px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
-                  isDark ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]' : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                  isDark
+                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
+                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
                 }`}
               >
                 Done
@@ -1462,3 +1590,5 @@ export default function Home() {
     </div>
   )
 }
+
+
