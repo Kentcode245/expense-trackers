@@ -233,7 +233,9 @@ export default function Home() {
       }
     }
 
-    checkPushStatus()
+    if (isSettingsOpen) {
+      checkPushStatus()
+    }
   }, [isSettingsOpen, user?.id])
 
   // 📍 Live Geofence Watcher Effect
@@ -325,20 +327,25 @@ export default function Home() {
     }
 
     if (isAndroidBridgeAvailable()) {
+      if (!user?.id) {
+        showToast('Please sign in first to update notifications.', 'Sign In Required')
+        return
+      }
       const key = getAndroidNotifKey(user.id)
+
       if (isPushEnabled) {
         if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
-        showToast('Native notification alerts paused for this account.', 'Notifications Paused')
+        showToast('Notification alerts paused in app.', 'Notifications Paused')
       } else {
         requestNativeNotificationPermission()
         if (key) localStorage.setItem(key, 'true')
         setIsPushEnabled(true)
         triggerNativeNotification(
           'Frog Expense Track',
-          `Native Android notifications active for ${displayName}!`
+          'Your notifications are active!'
         )
-        showToast('Native Android notifications enabled for this account!', 'Notifications Active')
+        showToast('Your notifications are enabled!', 'Notifications Active')
       }
       return
     }
@@ -1545,9 +1552,7 @@ export default function Home() {
                         Push Notifications
                       </p>
                       <p className="text-[10px] text-gray-400">
-                        {isPushEnabled
-                          ? `Active for ${displayName}`
-                          : 'Currently turned off for this account'}
+                        {isPushEnabled ? 'Active on this device' : 'Currently turned off'}
                       </p>
                     </div>
                   </div>
