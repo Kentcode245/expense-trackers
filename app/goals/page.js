@@ -6,10 +6,32 @@ import { supabase } from '@/lib/supabase'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
 
-function triggerGoalNativeNotification(title, message) {
+function getAndroidNotifKey(userId) {
+  return userId ? `android_native_notifications_${userId}` : null
+}
+
+function hasNativeNotificationPermission() {
+  if (
+    typeof window !== 'undefined' &&
+    window.AndroidApp &&
+    typeof window.AndroidApp.hasNotificationPermission === 'function'
+  ) {
+    try {
+      return Boolean(window.AndroidApp.hasNotificationPermission())
+    } catch (err) {
+      console.error('Native Android permission check failed:', err)
+    }
+  }
+  return true
+}
+
+function triggerGoalNativeNotification(title, message, userId = null) {
   if (typeof window === 'undefined') return false
-  const nativePref = localStorage.getItem('android_native_notifications')
-  if (nativePref === 'false') return false
+
+  const key = getAndroidNotifKey(userId)
+  const nativePref = key ? localStorage.getItem(key) : localStorage.getItem('android_native_notifications')
+  if (nativePref !== 'true') return false
+  if (!hasNativeNotificationPermission()) return false
 
   if (
     window.AndroidApp &&
@@ -45,6 +67,16 @@ export default function GoalsPage() {
   const [newIcon, setNewIcon] = useState('🎯')
   const [allocateAmount, setAllocateAmount] = useState('')
 
+  // In-App Toast Notification State
+  const [toast, setToast] = useState(null)
+
+  const showToast = (message, title = 'Success') => {
+    setToast({ title, message })
+    setTimeout(() => {
+      setToast(null)
+    }, 3000)
+  }
+
   // Theme State — Initialized safely via function initializer to prevent flash
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -54,12 +86,23 @@ export default function GoalsPage() {
   })
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    const scopedTheme = user?.id
+      ? localStorage.getItem(`app_theme_${user.id}`) || localStorage.getItem('app_theme') || 'light'
+      : localStorage.getItem('app_theme') || 'light'
+    setTheme(scopedTheme)
+  }, [user?.id])
+
+  useEffect(() => {
     const handleStorageChange = () => {
-      setTheme(localStorage.getItem('app_theme') || 'light')
+      const scopedTheme = user?.id
+        ? localStorage.getItem(`app_theme_${user.id}`) || localStorage.getItem('app_theme') || 'light'
+        : localStorage.getItem('app_theme') || 'light'
+      setTheme(scopedTheme)
     }
     window.addEventListener('storage', handleStorageChange)
     return () => window.removeEventListener('storage', handleStorageChange)
-  }, [])
+  }, [user?.id])
 
   const isDark = theme === 'dark'
   const currencySymbol = 'RM'
@@ -68,6 +111,7 @@ export default function GoalsPage() {
     async function checkUser() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) {
+        setUser(null)
         window.location.href = '/auth'
       } else {
         setUser(session.user)
@@ -79,6 +123,7 @@ export default function GoalsPage() {
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
+        setUser(null)
         window.location.href = '/auth'
       } else {
         setUser(session.user)
@@ -123,13 +168,16 @@ export default function GoalsPage() {
     e.preventDefault()
     if (!newTitle || !newTarget || !user) return
 
+    const createdTitle = newTitle
+    const createdTargetNum = parseFloat(newTarget)
+
     const { error } = await supabase.from('goals').insert([
       {
         user_id: user.id,
-        title: newTitle,
+        title: createdTitle,
         icon: newIcon || '🎯',
         current: 0,
-        target: parseFloat(newTarget),
+        target: createdTargetNum,
       },
     ])
 
@@ -139,8 +187,13 @@ export default function GoalsPage() {
     }
 
     const goalCreatedTitle = 'Savings Goal Created'
-    const goalCreatedBody = `Set up "${newTitle}" (Target: ${currencySymbol}${parseFloat(newTarget).toFixed(2)})`
-    triggerGoalNativeNotification(goalCreatedTitle, goalCreatedBody)
+    const goalCreatedBody = `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)})`
+    triggerGoalNativeNotification(goalCreatedTitle, goalCreatedBody, user.id)
+
+    showToast(
+      `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)}).`,
+      'Goal Created 🎯'
+    )
 
     // Automatically send instant push confirmation for goal creation
     try {
@@ -152,7 +205,7 @@ export default function GoalsPage() {
         body: JSON.stringify({
           userId: user.id,
           title: 'Savings Goal Created 🎯🐸',
-          body: `Successfully set up your goal: "${newTitle}" (Target: RM${newTarget})`
+          body: `Successfully set up your goal: "${createdTitle}" (Target: RM${createdTargetNum.toFixed(2)})`
         })
       })
     } catch (pushErr) {
@@ -199,19 +252,25 @@ export default function GoalsPage() {
       let nativeTitle = `Savings Added to ${targetGoal.title}`
       let nativeBody = `Allocated ${currencySymbol}${added.toFixed(2)} · ${newPercentage}% of goal reached`
 
+      let toastTitle = 'Savings Allocated 🪙'
+      const toastBody = `Added ${currencySymbol}${added.toFixed(2)} to "${targetGoal.title}" (${newPercentage}%).`
+
       if (newPercentage >= 100 && prevPercentage < 100) {
         pushTitle = 'Goal Achieved! 🎉🎯'
         pushBody = `Incredible job! You reached 100% of your goal: "${targetGoal.title}"!`
         nativeTitle = 'Goal Achieved!'
         nativeBody = `You reached 100% of "${targetGoal.title}"!`
+        toastTitle = 'Goal Achieved 🎉'
       } else if (newPercentage >= 50 && prevPercentage < 50) {
         pushTitle = 'Halfway Milestone Reached! 🌟'
         pushBody = `You just crossed 50% on your goal: "${targetGoal.title}"! Half way to go!`
         nativeTitle = 'Halfway Milestone Reached!'
         nativeBody = `You crossed 50% on "${targetGoal.title}"!`
+        toastTitle = 'Halfway Milestone 🌟'
       }
 
-      triggerGoalNativeNotification(nativeTitle, nativeBody)
+      triggerGoalNativeNotification(nativeTitle, nativeBody, user.id)
+      showToast(toastBody, toastTitle)
 
       // Trigger allocation & milestone push notification
       try {
@@ -241,12 +300,17 @@ export default function GoalsPage() {
     }
   }
 
-  const handleDeleteGoal = async (id) => {
+  const handleDeleteGoal = async (id, goalTitle = null) => {
     if (!user) return
+    const existingGoal = goals.find((g) => g.id === id)
+    const resolvedTitle = goalTitle || existingGoal?.title || 'Goal'
+
     const { error } = await supabase.from('goals').delete().eq('id', id).eq('user_id', user.id)
-    if (error) alert('Error deleting goal: ' + error.message)
-    else {
+    if (error) {
+      alert('Error deleting goal: ' + error.message)
+    } else {
       setCompletedGoal(null)
+      showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted 🗑️')
       fetchGoals(user.id)
     }
   }
@@ -282,8 +346,10 @@ export default function GoalsPage() {
     if (deleteError) {
       alert('Expense logged, but error removing goal: ' + deleteError.message)
     } else {
+      const convertedTitle = completedGoal.title
       setCompletedGoal(null)
       setIsExpandInputOpen(false)
+      showToast(`Logged "${convertedTitle}" as a Savings Goals expense.`, 'Expense Logged 🛍️')
       fetchGoals(user.id)
     }
 
@@ -309,9 +375,14 @@ export default function GoalsPage() {
     if (error) {
       alert('Error expanding goal: ' + error.message)
     } else {
+      const expandedTitle = completedGoal.title
       setCompletedGoal(null)
       setIsExpandInputOpen(false)
       setExpandedTarget('')
+      showToast(
+        `Updated "${expandedTitle}" target to ${currencySymbol}${newTargetValue.toFixed(2)}.`,
+        'Target Expanded 🚀'
+      )
       fetchGoals(user.id)
     }
   }
@@ -430,7 +501,7 @@ export default function GoalsPage() {
 
                     <button
                       type="button"
-                      onClick={() => handleDeleteGoal(goal.id)}
+                      onClick={() => handleDeleteGoal(goal.id, goal.title)}
                       className="text-xs text-gray-400 hover:text-rose-500 transition-colors cursor-pointer p-1 shrink-0"
                       title="Delete goal"
                       aria-label={`Delete ${goal.title}`}
@@ -489,6 +560,37 @@ export default function GoalsPage() {
 
       </main>
 
+      {/* Floating In-App Toast Notification */}
+      {toast && (
+        <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
+          <div
+            className={`px-4 py-3 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md transition-all ${
+              isDark
+                ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white'
+                : 'bg-white/95 border-emerald-200 text-gray-900'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center font-bold text-sm shrink-0">
+                ✨
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
+                <p className="text-[10px] text-gray-400 mt-0.5 truncate">{toast.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-gray-400 hover:text-gray-200 text-xs ml-2 cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {completedGoal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div
@@ -530,7 +632,7 @@ export default function GoalsPage() {
 
                 <button
                   type="button"
-                  onClick={() => handleDeleteGoal(completedGoal.id)}
+                  onClick={() => handleDeleteGoal(completedGoal.id, completedGoal.title)}
                   className={`w-full py-2.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                     isDark ? 'text-rose-300 hover:bg-rose-900/30' : 'text-rose-700 hover:bg-rose-50'
                   }`}
@@ -729,3 +831,4 @@ export default function GoalsPage() {
     </div>
   )
 }
+
