@@ -44,13 +44,54 @@ function mapOsmCategory(tags = {}) {
 
 function inferCategoryFromText(text = '') {
   const lower = text.toLowerCase()
-  if (lower.includes('grocer') || lower.includes('mart') || lower.includes('supermarket') || lower.includes('aeon') || lower.includes('jaya') || lower.includes('lotus')) {
+  if (
+    lower.includes('grocer') ||
+    lower.includes('mart') ||
+    lower.includes('supermarket') ||
+    lower.includes('aeon') ||
+    lower.includes('jaya') ||
+    lower.includes('lotus') ||
+    text.includes('超市') ||
+    text.includes('杂货') ||
+    text.includes('雜貨') ||
+    text.includes('菜市场') ||
+    text.includes('菜市場')
+  ) {
     return 'Groceries'
   }
-  if (lower.includes('cafe') || lower.includes('coffee') || lower.includes('starbucks') || lower.includes('zus') || lower.includes('restaurant') || lower.includes('mcd')) {
+  if (
+    lower.includes('cafe') ||
+    lower.includes('coffee') ||
+    lower.includes('starbucks') ||
+    lower.includes('zus') ||
+    lower.includes('restaurant') ||
+    lower.includes('mcd') ||
+    text.includes('咖啡') ||
+    text.includes('茶') ||
+    text.includes('餐') ||
+    text.includes('馆') ||
+    text.includes('館') ||
+    text.includes('面') ||
+    text.includes('麵') ||
+    text.includes('饭') ||
+    text.includes('飯')
+  ) {
     return 'Food & drink'
   }
-  if (lower.includes('mall') || lower.includes('ioi') || lower.includes('sunway') || lower.includes('mid valley') || lower.includes('pavilion') || lower.includes('plaza')) {
+  if (
+    lower.includes('mall') ||
+    lower.includes('ioi') ||
+    lower.includes('sunway') ||
+    lower.includes('mid valley') ||
+    lower.includes('pavilion') ||
+    lower.includes('plaza') ||
+    text.includes('商场') ||
+    text.includes('商場') ||
+    text.includes('广场') ||
+    text.includes('廣場') ||
+    text.includes('百货') ||
+    text.includes('百貨')
+  ) {
     return 'Shopping'
   }
   return 'Shopping'
@@ -60,14 +101,14 @@ export default function NearbyPlacesPage() {
   const [user, setUser] = useState(null)
   const [theme, setTheme] = useState(getInitialTheme)
 
-  // Search state (for searching any mall/store you used to visit)
+  // Search state for malls/stores (English & Chinese)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
   const [searchingGlobal, setSearchingGlobal] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
   const [radiusMeters, setRadiusMeters] = useState(300)
-  const [coords, setCoords] = useState({ lat: 3.1285, lng: 101.6708 })
+  const [coords, setCoords] = useState({ lat: 3.0438, lng: 101.6186 })
   const [gpsStatus, setGpsStatus] = useState('Waiting for GPS...')
   const [savedPlaces, setSavedPlaces] = useState([])
   const [nearbyPlaces, setNearbyPlaces] = useState([])
@@ -212,7 +253,7 @@ export default function NearbyPlacesPage() {
     evaluateGeofences(coords.lat, coords.lng)
   }, [savedPlaces, coords.lat, coords.lng, evaluateGeofences])
 
-  // Debounced search for any mall/store using Geoapify Geocoding Autocomplete
+  // Debounced Geoapify Autocomplete search with Chinese language preference (lang=zh)
   useEffect(() => {
     const q = searchQuery.trim()
     if (q.length < 2) {
@@ -231,7 +272,7 @@ export default function NearbyPlacesPage() {
       try {
         const url = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(
           q
-        )}&bias=proximity:${coords.lng},${coords.lat}&limit=6&apiKey=${apiKey}`
+        )}&bias=proximity:${coords.lng},${coords.lat}&lang=zh&limit=6&apiKey=${apiKey}`
         const res = await fetch(url)
         const data = await res.json()
         if (cancelled) return
@@ -294,15 +335,18 @@ export default function NearbyPlacesPage() {
         if (cancelled) return
 
         const elements = (json.elements || [])
-          .filter((el) => el.tags && el.tags.name && el.lat && el.lon)
-          .map((el) => ({
-            id: `osm-${el.id}`,
-            name: el.tags.name,
-            category: mapOsmCategory(el.tags),
-            lat: el.lat,
-            lng: el.lon,
-            distance: Math.round(getDistanceMeters(coords.lat, coords.lng, el.lat, el.lon)),
-          }))
+          .filter((el) => el.tags && (el.tags['name:zh'] || el.tags.name) && el.lat && el.lon)
+          .map((el) => {
+            const displayName = el.tags['name:zh'] || el.tags.name
+            return {
+              id: `osm-${el.id}`,
+              name: displayName,
+              category: mapOsmCategory(el.tags),
+              lat: el.lat,
+              lng: el.lon,
+              distance: Math.round(getDistanceMeters(coords.lat, coords.lng, el.lat, el.lon)),
+            }
+          })
           .sort((a, b) => a.distance - b.distance)
 
         setNearbyPlaces(elements)
@@ -472,7 +516,6 @@ export default function NearbyPlacesPage() {
     setPinningId(place.id)
     setStatusMsg('')
 
-    // Malls get a slightly wider default geofence (120m) than small stores/cafes (60m)
     const defaultRadius = place.category === 'Shopping' ? 120 : 60
 
     const { error } = await supabase.from('saved_places').insert([
@@ -538,7 +581,7 @@ export default function NearbyPlacesPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Live map &amp; nearby places</h1>
           <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            Search any mall or store you frequent, pin it, and get entry/exit prompts.
+            Search any mall or store in English or Chinese, pin it, and get entry/exit prompts.
           </p>
         </div>
 
@@ -611,7 +654,7 @@ export default function NearbyPlacesPage() {
 
           <input
             type="text"
-            placeholder="e.g. IOI Mall Puchong, Village Grocer, Zus Coffee..."
+            placeholder="e.g. IOI Mall Puchong, Village Grocer, 咖啡 / 超市..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
