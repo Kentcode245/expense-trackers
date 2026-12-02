@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import 'leaflet/dist/leaflet.css'
 
-const PROMPT_COOLDOWN_MS = 5 * 60 * 1000 // 5 minutes per place + enter/exit event
+const PROMPT_COOLDOWN_MS = 5 * 60 * 1000
 
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
@@ -42,13 +42,33 @@ function mapOsmCategory(tags = {}) {
   return 'Other'
 }
 
+function inferCategoryFromText(text = '') {
+  const lower = text.toLowerCase()
+  if (lower.includes('grocer') || lower.includes('mart') || lower.includes('supermarket') || lower.includes('aeon') || lower.includes('jaya') || lower.includes('lotus')) {
+    return 'Groceries'
+  }
+  if (lower.includes('cafe') || lower.includes('coffee') || lower.includes('starbucks') || lower.includes('zus') || lower.includes('restaurant') || lower.includes('mcd')) {
+    return 'Food & drink'
+  }
+  if (lower.includes('mall') || lower.includes('ioi') || lower.includes('sunway') || lower.includes('mid valley') || lower.includes('pavilion') || lower.includes('plaza')) {
+    return 'Shopping'
+  }
+  return 'Shopping'
+}
+
 export default function NearbyPlacesPage() {
   const [user, setUser] = useState(null)
   const [theme, setTheme] = useState(getInitialTheme)
+
+  // Search state (for searching any mall/store you used to visit)
   const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState([])
+  const [searchingGlobal, setSearchingGlobal] = useState(false)
+  const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
+
   const [radiusMeters, setRadiusMeters] = useState(300)
   const [coords, setCoords] = useState({ lat: 3.1285, lng: 101.6708 })
-  const [gpsStatus, setGpsStatus] = useState('Default: Bangsar, KL (waiting for GPS...)')
+  const [gpsStatus, setGpsStatus] = useState('Waiting for GPS...')
   const [savedPlaces, setSavedPlaces] = useState([])
   const [nearbyPlaces, setNearbyPlaces] = useState([])
   const [loadingPlaces, setLoadingPlaces] = useState(false)
@@ -159,7 +179,7 @@ export default function NearbyPlacesPage() {
     }
   }, [])
 
-  // Continuous movement tracking via native/WebView geolocation
+  // Live GPS tracking
   useEffect(() => {
     if (typeof window === 'undefined' || !('geolocation' in navigator)) {
       setGpsStatus('Geolocation not supported')
@@ -192,7 +212,65 @@ export default function NearbyPlacesPage() {
     evaluateGeofences(coords.lat, coords.lng)
   }, [savedPlaces, coords.lat, coords.lng, evaluateGeofences])
 
-  // Fetch nearby stores, cafes, and malls from Overpass API
+  // Debounced search for any mall/store using Geoapify Geocoding Autocomplete
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (q.length < 2) {
+      setSearchResults([])
+      setSearchingGlobal(false)
+      return
+    }
+
+    const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
+    if (!apiKey) return
+
+    let cancelled = false
+    setSearchingGlobal(true)
+
+    const timer = setTimeout(async () => {
+      try {
+        const url = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(
+          q
+        )}&bias=proximity:${coords.lng},${coords.lat}&limit=6&apiKey=${apiKey}`
+        const res = await fetch(url)
+        const data = await res.json()
+        if (cancelled) return
+
+        const formatted = (data.features || []).map((feat, idx) => {
+          const props = feat.properties || {}
+          const lat = props.lat
+          const lng = props.lon
+          const name = props.name || props.address_line1 || q
+          const subtitle = props.address_line2 || props.formatted || ''
+          return {
+            id: `geo-${props.place_id || idx}`,
+            name,
+            subtitle,
+            category: inferCategoryFromText(`${name} ${subtitle}`),
+            lat,
+            lng,
+            distance:
+              Number.isFinite(lat) && Number.isFinite(lng)
+                ? Math.round(getDistanceMeters(coords.lat, coords.lng, lat, lng))
+                : null,
+          }
+        })
+
+        setSearchResults(formatted)
+      } catch (err) {
+        console.error('Geoapify search error:', err)
+      } finally {
+        if (!cancelled) setSearchingGlobal(false)
+      }
+    }, 350)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [searchQuery, coords.lat, coords.lng])
+
+  // Fetch nearby stores, cafes, and malls via Overpass API
   useEffect(() => {
     let cancelled = false
 
@@ -241,7 +319,7 @@ export default function NearbyPlacesPage() {
     }
   }, [coords.lat, coords.lng, radiusMeters])
 
-  // Render Leaflet map with Geoapify tiles + visual radius zones
+  // Render Leaflet + Geoapify map
   useEffect(() => {
     let active = true
 
@@ -279,7 +357,7 @@ export default function NearbyPlacesPage() {
       const group = layersGroupRef.current
       group.clearLayers()
 
-      // Current user position + discovery radius circle
+      // Current GPS position + discovery circle
       L.circleMarker([coords.lat, coords.lng], {
         radius: 8,
         color: '#1c2a23',
@@ -298,7 +376,7 @@ export default function NearbyPlacesPage() {
         fillOpacity: 0.14,
       }).addTo(group)
 
-      // Saved places + individual geofence radius circles
+      // Saved places + individual geofence circles
       savedPlaces.forEach((place) => {
         const pLat = Number(place.latitude)
         const pLng = Number(place.longitude)
@@ -312,7 +390,7 @@ export default function NearbyPlacesPage() {
           fillColor: '#22c55e',
           fillOpacity: 0.95,
         })
-          .bindPopup(`<b>Saved: ${place.place_name}</b><br/>Geofence: ${pRad}m`)
+          .bindPopup(`<b>Pinned: ${place.place_name}</b><br/>Geofence: ${pRad}m`)
           .addTo(group)
 
         L.circle([pLat, pLng], {
@@ -325,7 +403,25 @@ export default function NearbyPlacesPage() {
         }).addTo(group)
       })
 
-      // Nearby Overpass stores / cafes / malls
+      // Highlight searched place if user selected one
+      if (
+        selectedSearchPlace &&
+        Number.isFinite(selectedSearchPlace.lat) &&
+        Number.isFinite(selectedSearchPlace.lng)
+      ) {
+        L.circleMarker([selectedSearchPlace.lat, selectedSearchPlace.lng], {
+          radius: 8,
+          color: '#7c2d12',
+          weight: 2,
+          fillColor: '#fb923c',
+          fillOpacity: 0.95,
+        })
+          .bindPopup(`<b>Search: ${selectedSearchPlace.name}</b>`)
+          .addTo(group)
+          .openPopup()
+      }
+
+      // Nearby Overpass places
       nearbyPlaces.forEach((place) => {
         L.circleMarker([place.lat, place.lng], {
           radius: 5,
@@ -343,7 +439,7 @@ export default function NearbyPlacesPage() {
     return () => {
       active = false
     }
-  }, [coords.lat, coords.lng, radiusMeters, savedPlaces, nearbyPlaces])
+  }, [coords.lat, coords.lng, radiusMeters, savedPlaces, nearbyPlaces, selectedSearchPlace])
 
   useEffect(() => {
     return () => {
@@ -354,6 +450,19 @@ export default function NearbyPlacesPage() {
     }
   }, [])
 
+  const isAlreadyPinned = (place) => {
+    return savedPlaces.some((sp) => {
+      const sameName = sp.place_name.toLowerCase() === place.name.toLowerCase()
+      const dist = getDistanceMeters(
+        Number(sp.latitude),
+        Number(sp.longitude),
+        Number(place.lat),
+        Number(place.lng)
+      )
+      return sameName && dist < 120
+    })
+  }
+
   const handlePinPlace = async (place) => {
     if (!user) {
       setStatusMsg('Please sign in first to pin places.')
@@ -363,6 +472,9 @@ export default function NearbyPlacesPage() {
     setPinningId(place.id)
     setStatusMsg('')
 
+    // Malls get a slightly wider default geofence (120m) than small stores/cafes (60m)
+    const defaultRadius = place.category === 'Shopping' ? 120 : 60
+
     const { error } = await supabase.from('saved_places').insert([
       {
         user_id: user.id,
@@ -370,7 +482,7 @@ export default function NearbyPlacesPage() {
         category: place.category,
         latitude: place.lat,
         longitude: place.lng,
-        radius_meters: 60,
+        radius_meters: defaultRadius,
       },
     ])
 
@@ -379,16 +491,31 @@ export default function NearbyPlacesPage() {
     if (error) {
       setStatusMsg(`Could not pin place: ${error.message}`)
     } else {
-      setStatusMsg(`Pinned "${place.name}" (${place.category})`)
+      setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
       fetchSavedPlaces(user.id)
     }
   }
 
-  const filteredPlaces = nearbyPlaces.filter(
-    (p) =>
-      p.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
-      p.category.toLowerCase().includes(searchQuery.trim().toLowerCase())
-  )
+  const handleUnpinPlace = async (savedId, placeName) => {
+    if (!user) return
+    const { error } = await supabase
+      .from('saved_places')
+      .delete()
+      .eq('id', savedId)
+      .eq('user_id', user.id)
+
+    if (!error) {
+      setStatusMsg(`Removed "${placeName}" from pinned places`)
+      fetchSavedPlaces(user.id)
+    }
+  }
+
+  const handlePreviewOnMap = (place) => {
+    setSelectedSearchPlace(place)
+    if (mapInstanceRef.current && Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
+      mapInstanceRef.current.setView([place.lat, place.lng], 16)
+    }
+  }
 
   const isDark = theme === 'dark'
 
@@ -411,7 +538,7 @@ export default function NearbyPlacesPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Live map &amp; nearby places</h1>
           <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            Live movement via Leaflet + Geoapify, radius zones, and entry/exit prompts.
+            Search any mall or store you frequent, pin it, and get entry/exit prompts.
           </p>
         </div>
 
@@ -459,15 +586,32 @@ export default function NearbyPlacesPage() {
           </div>
         )}
 
-        {/* Search & Radius Controls */}
+        {/* Global Search Box for Malls / Stores You Visit */}
         <div
           className={`rounded-3xl p-4 border shadow-xs space-y-3 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
           }`}
         >
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-bold">Search any mall or store to pin</label>
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setSearchResults([])
+                  setSelectedSearchPlace(null)
+                }}
+                className="text-[11px] text-gray-400 hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
           <input
             type="text"
-            placeholder="Filter nearby stores, cafes, or malls..."
+            placeholder="e.g. IOI Mall Puchong, Village Grocer, Zus Coffee..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
@@ -475,19 +619,83 @@ export default function NearbyPlacesPage() {
             }`}
           />
 
-          <div className="flex items-center justify-between gap-2 text-xs">
+          {/* Search Results Dropdown / Cards */}
+          {searchQuery.trim().length >= 2 && (
+            <div className="space-y-2 pt-1">
+              {searchingGlobal ? (
+                <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
+              ) : searchResults.length === 0 ? (
+                <p className="text-[11px] text-gray-400 px-1">
+                  No places matched &ldquo;{searchQuery}&rdquo;.
+                </p>
+              ) : (
+                searchResults.map((place) => {
+                  const pinned = isAlreadyPinned(place)
+                  return (
+                    <div
+                      key={place.id}
+                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 ${
+                        isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewOnMap(place)}
+                        className="min-w-0 text-left flex-1 cursor-pointer"
+                      >
+                        <p className="text-xs font-bold truncate">{place.name}</p>
+                        <p className="text-[10px] text-gray-400 truncate mt-0.5">
+                          {place.subtitle}
+                          {place.distance !== null ? ` · ${(place.distance / 1000).toFixed(1)} km` : ''}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={pinned || pinningId === place.id}
+                        onClick={() => handlePinPlace(place)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                          pinned
+                            ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
+                            : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
+                        }`}
+                      >
+                        {pinned ? 'Pinned ✓' : pinningId === place.id ? '...' : 'Pin'}
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-gray-500/10">
             <span className="text-gray-400 font-medium truncate">{gpsStatus}</span>
-            <select
-              value={radiusMeters}
-              onChange={(e) => setRadiusMeters(Number(e.target.value))}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer shrink-0 ${
-                isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-800'
-              }`}
-            >
-              <option value={150}>150 m radius</option>
-              <option value={300}>300 m radius</option>
-              <option value={500}>500 m radius</option>
-            </select>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSearchPlace(null)
+                  mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  isDark ? 'bg-[#151c19] text-gray-300' : 'bg-gray-100 text-gray-700'
+                }`}
+              >
+                My GPS
+              </button>
+              <select
+                value={radiusMeters}
+                onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-800'
+                }`}
+              >
+                <option value={150}>150 m</option>
+                <option value={300}>300 m</option>
+                <option value={500}>500 m</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -502,7 +710,7 @@ export default function NearbyPlacesPage() {
               Live Map · Leaflet + Geoapify
             </span>
             <span className="text-[10px] text-gray-400">
-              {savedPlaces.length} saved · {filteredPlaces.length} nearby
+              {savedPlaces.length} pinned · {nearbyPlaces.length} nearby
             </span>
           </div>
 
@@ -512,24 +720,71 @@ export default function NearbyPlacesPage() {
           />
         </div>
 
-        {/* Nearby Places List */}
+        {/* Your Pinned Malls & Stores */}
+        {savedPlaces.length > 0 && (
+          <div className="space-y-2.5">
+            <h2 className="text-sm font-bold tracking-tight">
+              Your Pinned Spots ({savedPlaces.length})
+            </h2>
+            {savedPlaces.map((sp) => {
+              const dist = Math.round(
+                getDistanceMeters(coords.lat, coords.lng, Number(sp.latitude), Number(sp.longitude))
+              )
+              return (
+                <div
+                  key={sp.id}
+                  className={`rounded-3xl p-4 border shadow-xs flex items-center justify-between gap-3 ${
+                    isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePreviewOnMap({
+                        name: sp.place_name,
+                        lat: Number(sp.latitude),
+                        lng: Number(sp.longitude),
+                      })
+                    }
+                    className="min-w-0 text-left flex-1 cursor-pointer"
+                  >
+                    <h3 className="text-sm font-bold truncate">{sp.place_name}</h3>
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                      {sp.category || 'Saved'} · {sp.radius_meters || 60}m zone ·{' '}
+                      {dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${dist} m`} away
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleUnpinPlace(sp.id, sp.place_name)}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold text-red-400 hover:bg-red-500/10 shrink-0 cursor-pointer"
+                  >
+                    Unpin
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* Nearby Places List (Overpass API) */}
         <div className="space-y-2.5">
           <h2 className="text-sm font-bold tracking-tight">Nearby Stores &amp; Malls</h2>
           {loadingPlaces ? (
             <p className="text-xs text-gray-400 py-4 text-center">Scanning nearby places...</p>
-          ) : filteredPlaces.length === 0 ? (
+          ) : nearbyPlaces.length === 0 ? (
             <div
               className={`rounded-3xl p-5 border text-center text-xs text-gray-400 ${
                 isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
               }`}
             >
-              No matching places found within {radiusMeters}m. Try increasing the radius.
+              No matching places found within {radiusMeters}m. Try searching above or increasing the
+              radius.
             </div>
           ) : (
-            filteredPlaces.map((place) => {
-              const alreadyPinned = savedPlaces.some(
-                (sp) => sp.place_name.toLowerCase() === place.name.toLowerCase()
-              )
+            nearbyPlaces.map((place) => {
+              const pinned = isAlreadyPinned(place)
               return (
                 <div
                   key={place.id}
@@ -537,24 +792,28 @@ export default function NearbyPlacesPage() {
                     isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
                   }`}
                 >
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewOnMap(place)}
+                    className="min-w-0 text-left flex-1 cursor-pointer"
+                  >
                     <h3 className="text-sm font-bold truncate">{place.name}</h3>
                     <p className="text-[11px] text-gray-400 mt-0.5">
                       {place.category} · {place.distance} m away
                     </p>
-                  </div>
+                  </button>
 
                   <button
                     type="button"
-                    disabled={alreadyPinned || pinningId === place.id}
+                    disabled={pinned || pinningId === place.id}
                     onClick={() => handlePinPlace(place)}
                     className={`px-3.5 py-2 rounded-2xl text-xs font-bold shrink-0 transition-all cursor-pointer ${
-                      alreadyPinned
+                      pinned
                         ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
                         : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
                     }`}
                   >
-                    {alreadyPinned ? 'Pinned ✓' : pinningId === place.id ? 'Pinning...' : 'Pin place'}
+                    {pinned ? 'Pinned ✓' : pinningId === place.id ? 'Pinning...' : 'Pin place'}
                   </button>
                 </div>
               )
