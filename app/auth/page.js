@@ -274,8 +274,12 @@ export default function AuthPage() {
       <div className="w-full max-w-sm rounded-3xl p-6 border shadow-xl space-y-5 bg-white border-gray-100">
         {/* Header */}
         <div className="text-center space-y-1">
-          <div className="w-12 h-12 rounded-2xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center text-xl font-bold mx-auto mb-3 shadow-md">
-            🌿
+          <div className="w-16 h-16 rounded-2xl bg-[#ccf244] flex items-center justify-center mx-auto mb-3 shadow-md overflow-hidden p-1.5">
+            <img
+              src="/frog_logo_512.png"
+              alt="FrogExpenseTrack logo"
+              className="w-full h-full object-contain rounded-xl"
+            />
           </div>
           <h1 className="text-2xl font-bold tracking-tight">
             {mode === 'signup'
