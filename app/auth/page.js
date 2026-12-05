@@ -270,9 +270,6 @@ export default function AuthPage() {
         {/* In-App Fast Login Switcher */}
         {mode === 'login' && savedAccounts.length > 0 && (
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-              Fast Login
-            </p>
             <div className="space-y-1.5">
               {savedAccounts.map((acc) => (
                 <div
