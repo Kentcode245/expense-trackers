@@ -208,7 +208,6 @@ function SpendingSummaryContent() {
       }
     }
 
-    // Most recent month first
     return monthsList.reverse()
   })()
 
@@ -272,30 +271,13 @@ function SpendingSummaryContent() {
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
           }`}
         >
-          <div className="flex justify-between items-start gap-2">
-            <div className="min-w-0">
-              <h2 className={`text-sm font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
-                Monthly spending
-              </h2>
-              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
-                {categoryBreakdown.length} categories · {currentMonthLabel}
-              </p>
-            </div>
-
-            <div
-              className={`px-3 py-1.5 rounded-2xl flex items-center gap-1.5 shrink-0 ${
-                isDark ? 'bg-[#151c19]' : 'bg-[#f2f5f0]'
-              }`}
-            >
-              <span className="text-xs text-gray-400 font-medium whitespace-nowrap">Total</span>
-              <span className={`text-xs font-bold tabular-nums whitespace-nowrap ${isDark ? 'text-white' : 'text-gray-900'}`}>
-                {currentSymbol}
-                {totalExpense.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2
-                })}
-              </span>
-            </div>
+          <div>
+            <h2 className={`text-sm font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
+              Monthly spending
+            </h2>
+            <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+              {categoryBreakdown.length} categories · {currentMonthLabel}
+            </p>
           </div>
 
           {loading ? (
@@ -366,43 +348,33 @@ function SpendingSummaryContent() {
 
         {/* All-Time Monthly Savings History */}
         <section
-          className={`rounded-3xl p-6 border shadow-sm space-y-4 ${
+          className={`rounded-3xl p-5 border shadow-sm space-y-4 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
           }`}
         >
-          <div className="flex justify-between items-center gap-2">
-            <div className="min-w-0">
-              <h2 className={`text-sm font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
-                Monthly savings history
-              </h2>
-              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
-                {monthlySavingsHistory.length} {monthlySavingsHistory.length === 1 ? 'month' : 'months'} since start
-              </p>
-            </div>
-
-            <div
-              className={`px-3 py-1.5 rounded-2xl flex items-center gap-1.5 shrink-0 ${
-                isDark ? 'bg-[#151c19]' : 'bg-[#f2f5f0]'
+          <div className="min-w-0">
+            <h2 className={`text-sm font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
+              Monthly savings history
+            </h2>
+            <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+              {monthlySavingsHistory.length} {monthlySavingsHistory.length === 1 ? 'month' : 'months'} since start
+            </p>
+            <p
+              className={`text-xs font-bold tabular-nums mt-1 whitespace-nowrap ${
+                cumulativeNetSavings >= 0
+                  ? isDark
+                    ? 'text-[#ccf244]'
+                    : 'text-[#3f5d06]'
+                  : 'text-rose-500'
               }`}
             >
-              <span className="text-xs text-gray-400 font-medium whitespace-nowrap">Net</span>
-              <span
-                className={`text-xs font-bold tabular-nums whitespace-nowrap ${
-                  cumulativeNetSavings >= 0
-                    ? isDark
-                      ? 'text-[#ccf244]'
-                      : 'text-[#3f5d06]'
-                    : 'text-rose-500'
-                }`}
-              >
-                {cumulativeNetSavings < 0 ? '-' : ''}
-                {currentSymbol}
-                {Math.abs(cumulativeNetSavings).toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2
-                })}
-              </span>
-            </div>
+              Net {cumulativeNetSavings < 0 ? '-' : ''}
+              {currentSymbol}
+              {Math.abs(cumulativeNetSavings).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              })}
+            </p>
           </div>
 
           {loading ? (
@@ -416,7 +388,7 @@ function SpendingSummaryContent() {
               {monthlySavingsHistory.map((m) => (
                 <div
                   key={m.key}
-                  className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${
+                  className={`p-3.5 rounded-2xl flex items-center justify-between gap-2.5 ${
                     isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
                   }`}
                 >
@@ -424,18 +396,22 @@ function SpendingSummaryContent() {
                     <p className={`text-xs font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
                       {m.label}
                     </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5 tabular-nums">
-                      In {currentSymbol}
-                      {m.income.toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                      })}{' '}
-                      · Out {currentSymbol}
-                      {m.expense.toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                      })}
-                    </p>
+                    <div className="text-[11px] text-gray-400 mt-0.5 tabular-nums space-y-0.5">
+                      <p className="whitespace-nowrap">
+                        In {currentSymbol}
+                        {m.income.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2
+                        })}
+                      </p>
+                      <p className="whitespace-nowrap">
+                        Out {currentSymbol}
+                        {m.expense.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2
+                        })}
+                      </p>
+                    </div>
                   </div>
 
                   <span
@@ -468,7 +444,7 @@ export default function SpendingSummaryPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#f8f9f5] flex items-center justify-center text-xs text-gray-400">
+        <div className="min-h-screen bg-[#f8f9f5] text-[#1c2a23] flex items-center justify-center text-xs text-gray-400">
           Loading spending summary...
         </div>
       }
