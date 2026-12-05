@@ -568,7 +568,7 @@ export default function NearbyPlacesPage() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-white text-[#1c2a23]'
       }`}
     >
-      <main className="max-w-md mx-auto px-4 pt-6 space-y-5">
+      <main className="max-w-md mx-auto px-4 pt-12 space-y-5">
         <Link
           href="/"
           className={`text-xs font-semibold flex items-center gap-1 ${
