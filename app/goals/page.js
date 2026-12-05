@@ -19,6 +19,10 @@ export default function GoalsPage() {
   const [isAllocateOpen, setIsAllocateOpen] = useState(false)
   const [selectedGoalId, setSelectedGoalId] = useState(null)
 
+  // Double-confirmation state for deleting a goal
+  const [goalPendingDelete, setGoalPendingDelete] = useState(null)
+  const [isDeletingGoal, setIsDeletingGoal] = useState(false)
+
   // Celebration Modal States
   const [completedGoal, setCompletedGoal] = useState(null)
   const [isExpandInputOpen, setIsExpandInputOpen] = useState(false)
@@ -69,7 +73,9 @@ export default function GoalsPage() {
 
   useEffect(() => {
     async function checkUser() {
-      const { data: { session } } = await supabase.auth.getSession()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
       if (!session) {
         setUser(null)
         window.location.href = '/auth'
@@ -207,19 +213,38 @@ export default function GoalsPage() {
     }
   }
 
-  const handleDeleteGoal = async (id, goalTitle = null) => {
-    if (!user) return
-    const existingGoal = goals.find((g) => g.id === id)
-    const resolvedTitle = goalTitle || existingGoal?.title || 'Goal'
+  // Step 1 of double-confirm: opens confirmation prompt with goal details
+  const requestDeleteGoal = (goal) => {
+    if (!goal) return
+    setGoalPendingDelete(goal)
+  }
 
-    const { error } = await supabase.from('goals').delete().eq('id', id).eq('user_id', user.id)
+  // Step 2 of double-confirm: executes deletion after explicit confirmation
+  const confirmDeleteGoal = async () => {
+    if (!user || !goalPendingDelete) return
+
+    const targetId = goalPendingDelete.id
+    const resolvedTitle = goalPendingDelete.title || 'Goal'
+
+    setIsDeletingGoal(true)
+    const { error } = await supabase
+      .from('goals')
+      .delete()
+      .eq('id', targetId)
+      .eq('user_id', user.id)
+
     if (error) {
       alert('Error deleting goal: ' + error.message)
     } else {
-      setCompletedGoal(null)
+      if (completedGoal?.id === targetId) {
+        setCompletedGoal(null)
+        setIsExpandInputOpen(false)
+      }
+      setGoalPendingDelete(null)
       showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted 🗑️')
       fetchGoals(user.id)
     }
+    setIsDeletingGoal(false)
   }
 
   const handleConvertToExpense = async () => {
@@ -296,7 +321,8 @@ export default function GoalsPage() {
 
   const totalSaved = goals.reduce((acc, g) => acc + Number(g.current || 0), 0)
   const totalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
-  const overallPercentage = totalTarget > 0 ? Math.min(Math.round((totalSaved / totalTarget) * 100), 100) : 0
+  const overallPercentage =
+    totalTarget > 0 ? Math.min(Math.round((totalSaved / totalTarget) * 100), 100) : 0
 
   return (
     <div
@@ -305,7 +331,6 @@ export default function GoalsPage() {
       }`}
     >
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-
         <div className="flex items-center justify-between">
           <Link
             href="/"
@@ -323,7 +348,8 @@ export default function GoalsPage() {
               Savings Goals
             </h1>
             <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-              {goals.length} active {goals.length === 1 ? 'goal' : 'goals'} · A little closer, every day.
+              {goals.length} active {goals.length === 1 ? 'goal' : 'goals'} · A little closer, every
+              day.
             </p>
           </div>
 
@@ -332,38 +358,69 @@ export default function GoalsPage() {
             onClick={() => setIsAddGoalOpen(true)}
             className="bg-[#ccf244] text-[#1a2e05] px-4 py-2.5 rounded-2xl text-xs font-bold shadow-md shadow-lime-900/10 transition-all duration-200 hover:scale-105 hover:shadow-lg cursor-pointer shrink-0 whitespace-nowrap"
           >
-             + Add Goal
+            + Add Goal
           </button>
-      </div>
+        </div>
 
         {goals.length > 0 && (
           <div
             className={`rounded-3xl p-5 border shadow-sm space-y-3 ${
-              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-[#f7f4eb] border-[#ebe5d5] text-gray-900'
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-[#f7f4eb] border-[#ebe5d5] text-gray-900'
             }`}
           >
             <div className="flex justify-between items-center gap-2">
               <div className="min-w-0">
-                <p className={`text-[10px] font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                <p
+                  className={`text-[10px] font-semibold uppercase tracking-wider ${
+                    isDark ? 'text-gray-400' : 'text-gray-500'
+                  }`}
+                >
                   Overall Progress
                 </p>
-                <h3 className={`text-sm font-bold mt-0.5 tabular-nums ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
-                  {currencySymbol} {totalSaved.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  <span className={`text-xs font-normal ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                    {' '}/ {currencySymbol} {totalTarget.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                <h3
+                  className={`text-sm font-bold mt-0.5 tabular-nums ${
+                    isDark ? 'text-gray-100' : 'text-gray-800'
+                  }`}
+                >
+                  {currencySymbol}{' '}
+                  {totalSaved.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                  <span
+                    className={`text-xs font-normal ${
+                      isDark ? 'text-gray-400' : 'text-gray-500'
+                    }`}
+                  >
+                    {' '}
+                    / {currencySymbol}{' '}
+                    {totalTarget.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </span>
                 </h3>
               </div>
-              <span className={`text-xs font-bold px-2.5 py-1 rounded-xl tabular-nums shrink-0 ${
-                isDark ? 'bg-[#28342f] text-[#ccf244]' : 'bg-[#eae3d2] text-[#1a2e05]'
-              }`}>
+              <span
+                className={`text-xs font-bold px-2.5 py-1 rounded-xl tabular-nums shrink-0 ${
+                  isDark ? 'bg-[#28342f] text-[#ccf244]' : 'bg-[#eae3d2] text-[#1a2e05]'
+                }`}
+              >
                 {overallPercentage}%
               </span>
             </div>
 
-            <div className={`h-3 rounded-full overflow-hidden p-0.5 ${isDark ? 'bg-[#151c19]' : 'bg-[#eae3d2]'}`}>
+            <div
+              className={`h-3 rounded-full overflow-hidden p-0.5 ${
+                isDark ? 'bg-[#151c19]' : 'bg-[#eae3d2]'
+              }`}
+            >
               <div
-                className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(overallPercentage)}`}
+                className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
+                  overallPercentage
+                )}`}
                 style={{ width: `${overallPercentage}%` }}
               />
             </div>
@@ -372,7 +429,13 @@ export default function GoalsPage() {
 
         <div className="space-y-4">
           {loading ? (
-            <p className={`text-xs text-center py-8 ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>Loading goals...</p>
+            <p
+              className={`text-xs text-center py-8 ${
+                isDark ? 'text-gray-500' : 'text-gray-400'
+              }`}
+            >
+              Loading goals...
+            </p>
           ) : goals.length === 0 ? (
             <div
               className={`rounded-3xl p-8 border text-center space-y-2 ${
@@ -380,8 +443,16 @@ export default function GoalsPage() {
               }`}
             >
               <p className="text-2xl">🌱</p>
-              <p className={`text-sm font-semibold ${isDark ? 'text-gray-200' : 'text-gray-700'}`}>No savings goals yet</p>
-              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-400'}`}>Tap &quot;+ Add Goal&quot; above to set your first target.</p>
+              <p
+                className={`text-sm font-semibold ${
+                  isDark ? 'text-gray-200' : 'text-gray-700'
+                }`}
+              >
+                No savings goals yet
+              </p>
+              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-400'}`}>
+                Tap &quot;+ Add Goal&quot; above to set your first target.
+              </p>
             </div>
           ) : (
             goals.map((goal) => {
@@ -403,14 +474,18 @@ export default function GoalsPage() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="text-2xl leading-none shrink-0">{goal.icon}</span>
-                      <h2 className={`text-xl font-bold tracking-tight truncate ${isDark ? 'text-gray-100' : 'text-gray-800'}`}>
+                      <h2
+                        className={`text-xl font-bold tracking-tight truncate ${
+                          isDark ? 'text-gray-100' : 'text-gray-800'
+                        }`}
+                      >
                         {goal.title}
                       </h2>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => handleDeleteGoal(goal.id, goal.title)}
+                      onClick={() => requestDeleteGoal(goal)}
                       className="text-xs text-gray-400 hover:text-rose-500 transition-colors cursor-pointer p-1 shrink-0"
                       title="Delete goal"
                       aria-label={`Delete ${goal.title}`}
@@ -419,19 +494,37 @@ export default function GoalsPage() {
                     </button>
                   </div>
 
-                  <div className={`text-xs font-semibold tabular-nums ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-                    {currencySymbol} {Number(goal.current).toLocaleString('en-US')} / {currencySymbol} {Number(goal.target).toLocaleString('en-US')}
+                  <div
+                    className={`text-xs font-semibold tabular-nums ${
+                      isDark ? 'text-gray-300' : 'text-gray-600'
+                    }`}
+                  >
+                    {currencySymbol} {Number(goal.current).toLocaleString('en-US')} /{' '}
+                    {currencySymbol} {Number(goal.target).toLocaleString('en-US')}
                   </div>
 
-                  <div className={`h-3 rounded-full overflow-hidden p-0.5 ${isDark ? 'bg-[#151c19]' : 'bg-[#eae3d2]'}`}>
+                  <div
+                    className={`h-3 rounded-full overflow-hidden p-0.5 ${
+                      isDark ? 'bg-[#151c19]' : 'bg-[#eae3d2]'
+                    }`}
+                  >
                     <div
                       className={`h-full rounded-full transition-all duration-500 ${barColorClass}`}
                       style={{ width: `${percentage}%` }}
                     />
                   </div>
 
-                  <div className={`text-xs font-medium flex justify-between items-center tabular-nums ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                    <span>{percentage}% saved · {isCompleted ? 'Target Achieved! 🎉' : `${currencySymbol} ${remaining.toLocaleString('en-US')} to go`}</span>
+                  <div
+                    className={`text-xs font-medium flex justify-between items-center tabular-nums ${
+                      isDark ? 'text-gray-400' : 'text-gray-500'
+                    }`}
+                  >
+                    <span>
+                      {percentage}% saved ·{' '}
+                      {isCompleted
+                        ? 'Target Achieved! 🎉'
+                        : `${currencySymbol} ${remaining.toLocaleString('en-US')} to go`}
+                    </span>
                   </div>
 
                   {isCompleted ? (
@@ -466,7 +559,6 @@ export default function GoalsPage() {
             })
           )}
         </div>
-
       </main>
 
       {/* Floating In-App Toast Notification */}
@@ -500,67 +592,164 @@ export default function GoalsPage() {
         </div>
       )}
 
-      {completedGoal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+      {/* Double-Confirmation Modal Before Deleting a Goal */}
+      {goalPendingDelete && (
+        <div className="fixed inset-0 z-60 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
           <div
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 text-center ${
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-4 text-center ${
               isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
-            <div className="space-y-2">
-              <div className="text-5xl animate-bounce">🥳</div>
-              <h3 className="text-xl font-bold tracking-tight">Congratulations!</h3>
-              <p className={`text-xs ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-                You reached your target for <span className="font-bold text-[#ccf244]">{completedGoal.icon} {completedGoal.title}</span>!
+            <div className="space-y-1.5">
+              <div className="text-3xl">⚠️</div>
+              <h3 className="text-lg font-bold tracking-tight">Delete this goal?</h3>
+              <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
+                Are you sure you want to permanently remove{' '}
+                <span className="font-bold">
+                  {goalPendingDelete.icon} {goalPendingDelete.title}
+                </span>
+                ? This action cannot be undone.
               </p>
-              <div className={`p-3 rounded-2xl text-xs font-bold tabular-nums ${isDark ? 'bg-[#151c19] text-emerald-400' : 'bg-[#f8f9f5] text-emerald-700'}`}>
+              <div
+                className={`mt-2 p-2.5 rounded-2xl text-xs font-semibold tabular-nums ${
+                  isDark ? 'bg-[#151c19] text-gray-300' : 'bg-[#f6f6f3] text-[#3f5747]'
+                }`}
+              >
+                Current Progress: {currencySymbol}{' '}
+                {Number(goalPendingDelete.current).toLocaleString('en-US')} / {currencySymbol}{' '}
+                {Number(goalPendingDelete.target).toLocaleString('en-US')}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isDeletingGoal}
+                onClick={() => setGoalPendingDelete(null)}
+                className={`py-3 rounded-2xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  isDark
+                    ? 'bg-[#28342f] text-gray-200 hover:bg-[#32423c]'
+                    : 'bg-[#f2f4f0] text-[#374151] hover:bg-[#e5e9e2]'
+                }`}
+              >
+                Keep Goal
+              </button>
+
+              <button
+                type="button"
+                disabled={isDeletingGoal}
+                onClick={confirmDeleteGoal}
+                className="py-3 rounded-2xl text-xs font-bold bg-[#a62b46] text-white hover:bg-[#8e223a] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingGoal ? 'Deleting...' : 'Yes, Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Achieved Goal Celebration Modal (Styled to Match Reference) */}
+      {completedGoal && (
+        <div className="fixed inset-0 z-50 bg-[#1f2924]/70 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-[340px] rounded-[28px] px-6 py-7 shadow-2xl border space-y-5 text-center transition-colors ${
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-white border-gray-100/80 text-[#111827]'
+            }`}
+          >
+            <div className="space-y-2.5">
+              <div className="text-[46px] leading-none">🥳</div>
+              <h3
+                className={`text-[21px] font-bold tracking-tight ${
+                  isDark ? 'text-white' : 'text-[#111827]'
+                }`}
+              >
+                Congratulations!
+              </h3>
+              <p
+                className={`text-xs leading-relaxed ${
+                  isDark ? 'text-gray-300' : 'text-[#6b7280]'
+                }`}
+              >
+                You reached your target for{' '}
+                <span
+                  className={`font-bold ${
+                    isDark ? 'text-emerald-300' : 'text-[#1f2937]'
+                  }`}
+                >
+                  {completedGoal.icon} {completedGoal.title}!
+                </span>
+              </p>
+              <div
+                className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold tabular-nums ${
+                  isDark
+                    ? 'bg-[#151c19] text-emerald-300'
+                    : 'bg-[#f6f6f3] text-[#3f5747]'
+                }`}
+              >
                 Saved: {currencySymbol} {Number(completedGoal.target).toLocaleString('en-US')}
               </div>
             </div>
 
             {!isExpandInputOpen ? (
-              <div className="space-y-2 pt-2">
+              <div className="space-y-2.5 pt-0.5">
                 <button
                   type="button"
                   onClick={handleConvertToExpense}
                   disabled={isLoggingExpense}
-                  className="w-full bg-[#ccf244] text-[#1a2e05] py-3.5 rounded-2xl text-xs font-bold hover:bg-[#bce431] transition-all cursor-pointer shadow-md disabled:opacity-50"
+                  className="w-full bg-[#3c633f] text-white py-3 rounded-xl text-xs font-semibold hover:bg-[#325435] transition-all cursor-pointer shadow-xs disabled:opacity-50 flex items-center justify-center gap-1.5"
                 >
-                  {isLoggingExpense ? 'Logging Expense...' : '🛍️ Spent it? Log as Expense'}
+                  <span>🛍️</span>
+                  <span>{isLoggingExpense ? 'Logging Expense...' : 'Spent it? Log as Expense'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsExpandInputOpen(true)}
-                  className={`w-full py-3.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
-                    isDark ? 'bg-[#28342f] text-gray-200 hover:bg-[#32423c]' : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                  className={`w-full py-3 rounded-xl text-xs font-semibold transition-all cursor-pointer border flex items-center justify-center gap-1.5 ${
+                    isDark
+                      ? 'bg-[#24322c] border-emerald-700/50 text-emerald-200 hover:bg-[#2b3c35]'
+                      : 'bg-[#f2f9f2] border-[#d3e8d4] text-[#1f2937] hover:bg-[#e7f3e7]'
                   }`}
                 >
-                  🚀 Expand Target & Keep Saving
+                  <span>🚀</span>
+                  <span>Expand Target &amp; Keep Saving</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => handleDeleteGoal(completedGoal.id, completedGoal.title)}
-                  className={`w-full py-2.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
-                    isDark ? 'text-rose-300 hover:bg-rose-900/30' : 'text-rose-700 hover:bg-rose-50'
+                  onClick={() => requestDeleteGoal(completedGoal)}
+                  className={`w-full py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    isDark
+                      ? 'text-rose-400 hover:bg-rose-950/30'
+                      : 'text-[#a62b46] hover:bg-rose-50/70'
                   }`}
                 >
-                  🗑️ Remove Goal Without Expense
+                  <span>🗑️</span>
+                  <span>Remove Goal Without Expense</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setCompletedGoal(null)}
-                  className={`w-full py-2 text-xs font-medium cursor-pointer ${isDark ? 'text-gray-400 hover:text-white' : 'text-gray-500 hover:text-gray-900'}`}
+                  className={`w-full pt-1 pb-0.5 text-xs font-medium cursor-pointer transition-colors ${
+                    isDark
+                      ? 'text-gray-400 hover:text-white'
+                      : 'text-[#6b7280] hover:text-[#111827]'
+                  }`}
                 >
                   Keep active for now
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleExpandTarget} className="space-y-3 pt-2 text-left">
+              <form onSubmit={handleExpandTarget} className="space-y-3 pt-1 text-left">
                 <div>
-                  <label className="block text-xs font-medium text-gray-400 mb-1">
+                  <label
+                    className={`block text-xs font-medium mb-1 ${
+                      isDark ? 'text-gray-400' : 'text-[#6b7280]'
+                    }`}
+                  >
                     New Higher Target ({currencySymbol})
                   </label>
                   <input
@@ -570,8 +759,10 @@ export default function GoalsPage() {
                     placeholder={`e.g. ${Number(completedGoal.target) + 1000}`}
                     value={expandedTarget}
                     onChange={(e) => setExpandedTarget(e.target.value)}
-                    className={`w-full border border-transparent rounded-2xl p-3 text-xs font-bold focus:outline-none ${
-                      isDark ? 'bg-[#1e2723] text-white' : 'bg-[#f8f9f5] text-gray-900'
+                    className={`w-full rounded-xl p-3 text-xs font-bold focus:outline-none border ${
+                      isDark
+                        ? 'bg-[#151c19] border-gray-700 text-white'
+                        : 'bg-[#f6f6f3] border-[#e5e7eb] text-[#111827]'
                     }`}
                     required
                   />
@@ -581,15 +772,17 @@ export default function GoalsPage() {
                   <button
                     type="button"
                     onClick={() => setIsExpandInputOpen(false)}
-                    className={`py-3 rounded-2xl text-xs font-semibold cursor-pointer ${
-                      isDark ? 'bg-[#151c19] text-gray-300' : 'bg-gray-100 text-gray-600'
+                    className={`py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                      isDark
+                        ? 'bg-[#151c19] text-gray-300'
+                        : 'bg-[#f6f6f3] text-[#4b5563] hover:bg-[#ecece7]'
                     }`}
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="bg-[#ccf244] text-[#1a2e05] py-3 rounded-2xl text-xs font-bold hover:bg-[#bce431] transition-all cursor-pointer"
+                    className="bg-[#3c633f] text-white py-2.5 rounded-xl text-xs font-semibold hover:bg-[#325435] transition-all cursor-pointer"
                   >
                     Confirm Target
                   </button>
@@ -613,7 +806,9 @@ export default function GoalsPage() {
                 type="button"
                 onClick={() => setIsAddGoalOpen(false)}
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
-                  isDark ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  isDark
+                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                 }`}
               >
                 ✕
@@ -622,7 +817,9 @@ export default function GoalsPage() {
 
             <form onSubmit={handleAddGoal} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-2">Select Goal Icon</label>
+                <label className="block text-xs font-medium text-gray-400 mb-2">
+                  Select Goal Icon
+                </label>
                 <div className="grid grid-cols-6 gap-2">
                   {GOAL_EMOJI_OPTIONS.map((emoji) => (
                     <button
@@ -658,7 +855,9 @@ export default function GoalsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1">Target Amount ({currencySymbol})</label>
+                <label className="block text-xs font-medium text-gray-400 mb-1">
+                  Target Amount ({currencySymbol})
+                </label>
                 <input
                   type="number"
                   min="1"
@@ -677,7 +876,9 @@ export default function GoalsPage() {
                 <button
                   type="submit"
                   className={`w-full py-3.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
-                    isDark ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d]' : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                    isDark
+                      ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d]'
+                      : 'bg-[#234232] text-white hover:bg-[#1a3327]'
                   }`}
                 >
                   Create Goal Card
@@ -701,7 +902,9 @@ export default function GoalsPage() {
                 type="button"
                 onClick={() => setIsAllocateOpen(false)}
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
-                  isDark ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  isDark
+                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                 }`}
               >
                 ✕
@@ -710,7 +913,9 @@ export default function GoalsPage() {
 
             <form onSubmit={handleAllocateFunds} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1">Amount to Add ({currencySymbol})</label>
+                <label className="block text-xs font-medium text-gray-400 mb-1">
+                  Amount to Add ({currencySymbol})
+                </label>
                 <input
                   type="number"
                   min="1"
