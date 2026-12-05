@@ -37,5 +37,5 @@ body {
 }
 
 .animate-pulse-subtle {
-  animation: pulseSubtle 1s ease-in-out infinite;
+  animation: pulseSubtle 2.6s ease-in-out infinite;
 }
