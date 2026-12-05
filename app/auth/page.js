@@ -485,7 +485,7 @@ export default function AuthPage() {
                 onChange={(e) => setSaveForFastLogin(e.target.checked)}
                 className="accent-[#ccf244] w-3.5 h-3.5 rounded cursor-pointer"
               />
-              Save account for 1-tap fast login
+              Save account for fast login
             </label>
 
             <button
