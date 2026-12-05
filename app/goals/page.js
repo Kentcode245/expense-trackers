@@ -412,7 +412,9 @@ export default function GoalsPage() {
 
         <div className="flex justify-between items-start gap-3">
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight">Savings Goals</h1>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap">
+              Savings Goals
+            </h1>
             <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
               {goals.length} active {goals.length === 1 ? 'goal' : 'goals'} · A little closer, every day.
             </p>
@@ -423,9 +425,9 @@ export default function GoalsPage() {
             onClick={() => setIsAddGoalOpen(true)}
             className="bg-[#ccf244] text-[#1a2e05] px-4 py-2.5 rounded-2xl text-xs font-bold shadow-md shadow-lime-900/10 transition-all duration-200 hover:scale-105 hover:shadow-lg cursor-pointer shrink-0 whitespace-nowrap"
           >
-            + Add Goal
+             + Add Goal
           </button>
-        </div>
+      </div>
 
         {goals.length > 0 && (
           <div

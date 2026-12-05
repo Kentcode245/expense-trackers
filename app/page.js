@@ -680,6 +680,11 @@ export default function Home() {
   const currentRate = exchangeRates[currency] || 1.0
   const currentSymbol = currencySymbols[currency] || 'RM'
 
+  const currentMonthLabel = new Date().toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric',
+  })
+
   const totalIncome =
     transactions
       .filter((t) => t.type === 'income')
@@ -949,47 +954,51 @@ export default function Home() {
 
           <Link
             href={`/spending?currency=${currency}`}
-            className={`w-full min-w-0 backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center justify-between gap-2 text-left transition-all cursor-pointer group ${
+            className={`w-full min-w-0 backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center gap-2.5 text-left transition-all cursor-pointer group ${
               isDark
                 ? 'bg-[#1e2723]/90 border-gray-800 hover:bg-[#28342f]'
                 : 'bg-white/85 border-gray-100 hover:bg-white'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-7 h-7 rounded-full p-0.5 flex items-center justify-center shrink-0"
+              style={{ background: conicGradientStyle }}
+            >
               <div
-                className="w-7 h-7 rounded-full p-0.5 flex items-center justify-center shrink-0"
-                style={{ background: conicGradientStyle }}
+                className={`w-full h-full rounded-full ${isDark ? 'bg-[#1e2723]' : 'bg-white'}`}
+              />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <p
+                className={`text-xs font-semibold ${
+                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
+                }`}
               >
-                <div
-                  className={`w-full h-full rounded-full ${isDark ? 'bg-[#1e2723]' : 'bg-white'}`}
-                />
-              </div>
-              <div className="min-w-0">
-                <p
-                  className={`text-[11px] font-semibold leading-tight truncate ${
-                    isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
-                  }`}
-                >
-                  Monthly spending
-                </p>
-                <p className="text-[10px] text-gray-400 mt-0.5 truncate">View details {'>'}</p>
-              </div>
+                Monthly
+              </p>
+              <p
+                className={`text-xs font-semibold ${
+                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
+                }`}
+              >
+                spending
+              </p>
             </div>
           </Link>
         </div>
 
         {/* Balance Card */}
-        <div className="bg-[#ccf244] rounded-3xl p-6 shadow-md shadow-lime-900/10 text-[#1a2e05] transition-all">
+        <div className="bg-[#ccf244] rounded-3xl p-5 shadow-md shadow-lime-900/10 text-[#1a2e05] transition-all">
           <div className="flex justify-between items-center text-xs font-medium text-[#465a12] mb-2">
             <span>Available balance</span>
-            <div className="flex items-center gap-1">
-              <span>Oct 2026</span>
+            <div className="flex items-center gap-1 whitespace-nowrap">
+              <span>{currentMonthLabel}</span>
               <span>{'>'}</span>
             </div>
           </div>
 
-          <div className="flex items-baseline flex-wrap gap-2 mb-6">
-            <h2 className="text-3xl font-bold tracking-tight tabular-nums break-all">
+          <div className="flex items-baseline flex-wrap gap-2 mb-5">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums">
               {currentSymbol}
               {balance.toLocaleString('en-US', {
                 minimumFractionDigits: 2,
@@ -999,14 +1008,14 @@ export default function Home() {
             <span className="text-xs font-semibold tracking-wider text-[#465a12]">{currency}</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#b2db2a]">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-[#20402c] text-white flex items-center justify-center text-sm shrink-0">
+          <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#b2db2a]">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-full bg-[#20402c] text-white flex items-center justify-center text-sm shrink-0">
                 +
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] text-[#465a12] font-medium">Income</p>
-                <p className="text-xs sm:text-sm font-bold tabular-nums truncate">
+                <p className="text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap">
                   {currentSymbol}
                   {totalIncome.toLocaleString('en-US', {
                     minimumFractionDigits: 2,
@@ -1016,13 +1025,13 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-rose-200/80 text-rose-800 flex items-center justify-center text-sm font-bold shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-full bg-rose-200/80 text-rose-800 flex items-center justify-center text-sm font-bold shrink-0">
                 −
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] text-[#465a12] font-medium">Expenses</p>
-                <p className="text-xs sm:text-sm font-bold tabular-nums truncate">
+                <p className="text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap">
                   {currentSymbol}
                   {totalExpense.toLocaleString('en-US', {
                     minimumFractionDigits: 2,
@@ -1595,5 +1604,3 @@ export default function Home() {
     </div>
   )
 }
-
-

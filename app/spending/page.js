@@ -34,6 +34,24 @@ const categoryColors = {
   'Other': '#a855f7'
 }
 
+function getMonthKey(dateInput) {
+  const d = new Date(dateInput || Date.now())
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+function formatMonthKeyLabel(monthKey) {
+  const [yearStr, monthStr] = monthKey.split('-')
+  const d = new Date(Number(yearStr), Number(monthStr) - 1, 1)
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric'
+  })
+}
+
 function SpendingSummaryContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -98,6 +116,11 @@ function SpendingSummaryContent() {
   const currentRate = exchangeRates[currency] || 1.0
   const currentSymbol = currencySymbols[currency] || 'RM'
 
+  const currentMonthLabel = new Date().toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric'
+  })
+
   const expensesList = transactions.filter((t) => t.type === 'expense')
   const totalExpense = expensesList.reduce(
     (acc, t) => acc + Number(t.amount) * currentRate,
@@ -133,6 +156,67 @@ function SpendingSummaryContent() {
         ? 'conic-gradient(#28342f 0% 100%)'
         : 'conic-gradient(#e5e7eb 0% 100%)'
 
+  // Build monthly summary for every month from earliest transaction to current month
+  const monthlySavingsHistory = (() => {
+    const now = new Date()
+    const currentKey = getMonthKey(now)
+    const buckets = {}
+
+    transactions.forEach((t) => {
+      const key = getMonthKey(t.created_at)
+      if (!buckets[key]) {
+        buckets[key] = { income: 0, expense: 0 }
+      }
+      const converted = Number(t.amount) * currentRate
+      if (t.type === 'income') {
+        buckets[key].income += converted
+      } else if (t.type === 'expense') {
+        buckets[key].expense += converted
+      }
+    })
+
+    const allKeys = Object.keys(buckets)
+    if (allKeys.length === 0) {
+      return []
+    }
+
+    const sortedKeys = [...allKeys, currentKey].sort()
+    const [startYear, startMonth] = sortedKeys[0].split('-').map(Number)
+    const endYear = now.getFullYear()
+    const endMonth = now.getMonth() + 1
+
+    const monthsList = []
+    let y = startYear
+    let m = startMonth
+
+    while (y < endYear || (y === endYear && m <= endMonth)) {
+      const key = `${y}-${String(m).padStart(2, '0')}`
+      const inc = buckets[key]?.income || 0
+      const exp = buckets[key]?.expense || 0
+      monthsList.push({
+        key,
+        label: formatMonthKeyLabel(key),
+        income: inc,
+        expense: exp,
+        netSavings: inc - exp
+      })
+
+      m += 1
+      if (m > 12) {
+        m = 1
+        y += 1
+      }
+    }
+
+    // Most recent month first
+    return monthsList.reverse()
+  })()
+
+  const cumulativeNetSavings = monthlySavingsHistory.reduce(
+    (sum, item) => sum + item.netSavings,
+    0
+  )
+
   return (
     <div
       className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
@@ -141,8 +225,8 @@ function SpendingSummaryContent() {
     >
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         {/* Top Bar */}
-        <header className="flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Link
               href="/"
               className={`w-10 h-10 rounded-full border flex items-center justify-center text-sm font-semibold shadow-sm shrink-0 transition-colors ${
@@ -155,11 +239,11 @@ function SpendingSummaryContent() {
               ←
             </Link>
             <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight truncate">
+              <h1 className="text-base sm:text-lg font-semibold tracking-tight whitespace-nowrap">
                 Monthly spending
               </h1>
-              <p className="text-xs text-gray-400">
-                Oct 2026 · {currency}
+              <p className="text-xs text-gray-400 whitespace-nowrap">
+                {currentMonthLabel} · {currency}
               </p>
             </div>
           </div>
@@ -189,22 +273,22 @@ function SpendingSummaryContent() {
           }`}
         >
           <div className="flex justify-between items-start gap-2">
-            <div>
-              <h2 className={`text-sm font-bold ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
+            <div className="min-w-0">
+              <h2 className={`text-sm font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
                 Monthly spending
               </h2>
-              <p className="text-xs text-gray-400 mt-0.5">
-                {categoryBreakdown.length} categories · Oct 2026
+              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+                {categoryBreakdown.length} categories · {currentMonthLabel}
               </p>
             </div>
 
             <div
-              className={`px-3 py-1.5 rounded-2xl flex items-center gap-2 shrink-0 ${
+              className={`px-3 py-1.5 rounded-2xl flex items-center gap-1.5 shrink-0 ${
                 isDark ? 'bg-[#151c19]' : 'bg-[#f2f5f0]'
               }`}
             >
-              <span className="text-xs text-gray-400 font-medium">Total</span>
-              <span className={`text-xs font-bold tabular-nums ${isDark ? 'text-white' : 'text-gray-900'}`}>
+              <span className="text-xs text-gray-400 font-medium whitespace-nowrap">Total</span>
+              <span className={`text-xs font-bold tabular-nums whitespace-nowrap ${isDark ? 'text-white' : 'text-gray-900'}`}>
                 {currentSymbol}
                 {totalExpense.toLocaleString('en-US', {
                   minimumFractionDigits: 2,
@@ -279,6 +363,102 @@ function SpendingSummaryContent() {
             </>
           )}
         </section>
+
+        {/* All-Time Monthly Savings History */}
+        <section
+          className={`rounded-3xl p-6 border shadow-sm space-y-4 ${
+            isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
+          }`}
+        >
+          <div className="flex justify-between items-center gap-2">
+            <div className="min-w-0">
+              <h2 className={`text-sm font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
+                Monthly savings history
+              </h2>
+              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+                {monthlySavingsHistory.length} {monthlySavingsHistory.length === 1 ? 'month' : 'months'} since start
+              </p>
+            </div>
+
+            <div
+              className={`px-3 py-1.5 rounded-2xl flex items-center gap-1.5 shrink-0 ${
+                isDark ? 'bg-[#151c19]' : 'bg-[#f2f5f0]'
+              }`}
+            >
+              <span className="text-xs text-gray-400 font-medium whitespace-nowrap">Net</span>
+              <span
+                className={`text-xs font-bold tabular-nums whitespace-nowrap ${
+                  cumulativeNetSavings >= 0
+                    ? isDark
+                      ? 'text-[#ccf244]'
+                      : 'text-[#3f5d06]'
+                    : 'text-rose-500'
+                }`}
+              >
+                {cumulativeNetSavings < 0 ? '-' : ''}
+                {currentSymbol}
+                {Math.abs(cumulativeNetSavings).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })}
+              </span>
+            </div>
+          </div>
+
+          {loading ? (
+            <p className="text-xs text-gray-400 text-center py-6">Loading monthly history...</p>
+          ) : monthlySavingsHistory.length === 0 ? (
+            <p className="text-xs text-gray-400 text-center py-4">
+              No monthly savings history yet.
+            </p>
+          ) : (
+            <div className="space-y-3 pt-1">
+              {monthlySavingsHistory.map((m) => (
+                <div
+                  key={m.key}
+                  className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${
+                    isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className={`text-xs font-bold whitespace-nowrap ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
+                      {m.label}
+                    </p>
+                    <p className="text-[11px] text-gray-400 mt-0.5 tabular-nums">
+                      In {currentSymbol}
+                      {m.income.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                      })}{' '}
+                      · Out {currentSymbol}
+                      {m.expense.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                      })}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`text-xs font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                      m.netSavings >= 0
+                        ? isDark
+                          ? 'text-[#ccf244]'
+                          : 'text-[#3f5d06]'
+                        : 'text-rose-500'
+                    }`}
+                  >
+                    {m.netSavings >= 0 ? '+' : '-'}
+                    {currentSymbol}
+                    {Math.abs(m.netSavings).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
     </div>
   )
@@ -288,7 +468,7 @@ export default function SpendingSummaryPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#f8f9f5] text-[#1c2a23] flex items-center justify-center text-xs text-gray-400">
+        <div className="min-h-screen bg-[#f8f9f5] flex items-center justify-center text-xs text-gray-400">
           Loading spending summary...
         </div>
       }

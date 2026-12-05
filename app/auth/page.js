@@ -281,7 +281,7 @@ export default function AuthPage() {
               className="w-full h-full object-contain rounded-xl"
             />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">
+          <h1 className="text-xl font-bold tracking-tight whitespace-nowrap">
             {mode === 'signup'
               ? 'Create an Account'
               : mode === 'forgot'
