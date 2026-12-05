@@ -32,10 +32,10 @@ body {
     transform: scale(1);
   }
   50% {
-    transform: scale(1.035);
+    transform: scale(1.02);
   }
 }
 
 .animate-pulse-subtle {
-  animation: pulseSubtle 2s ease-in-out infinite;
+  animation: pulseSubtle 1s ease-in-out infinite;
 }
