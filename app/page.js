@@ -65,6 +65,8 @@ function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   return R * c
 }
 
+const INITIAL_HISTORY_LIMIT = 10
+
 export default function Home() {
   const [user, setUser] = useState(null)
   const [profile, setProfile] = useState(null)
@@ -127,6 +129,7 @@ export default function Home() {
 
   // Filtered transactions (powers search & filter history list)
   const [filteredTransactions, setFilteredTransactions] = useState([])
+  const [showAllHistory, setShowAllHistory] = useState(false)
 
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
@@ -554,6 +557,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!user?.id) return
+    setShowAllHistory(false)
     fetchFilteredTransactions(user.id)
   }, [user?.id, searchQuery, filterCategory, startDate, endDate])
 
@@ -745,6 +749,14 @@ export default function Home() {
 
   const activeCurrencyMeta = currencyOptions.find((c) => c.code === currency) || currencyOptions[0]
   const isDark = theme === 'dark'
+
+  const visibleTransactions = showAllHistory
+    ? filteredTransactions
+    : filteredTransactions.slice(0, INITIAL_HISTORY_LIMIT)
+  const remainingTransactionsCount = Math.max(
+    filteredTransactions.length - INITIAL_HISTORY_LIMIT,
+    0
+  )
 
   return (
     <div
@@ -1337,72 +1349,96 @@ export default function Home() {
                 No matching transactions found.
               </p>
             ) : (
-              <div className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'}`}>
-                {filteredTransactions.map((t) => {
-                  const convertedAmount = Number(t.amount) * currentRate
-                  return (
-                    <div key={t.id} className="py-3.5 flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div
-                          className={`w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0 ${
-                            isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
-                          }`}
-                        >
-                          {getCategoryIcon(t.category, t.type)}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs font-semibold truncate ${
-                              isDark ? 'text-gray-200' : 'text-gray-800'
+              <>
+                <div className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'}`}>
+                  {visibleTransactions.map((t) => {
+                    const convertedAmount = Number(t.amount) * currentRate
+                    return (
+                      <div key={t.id} className="py-3.5 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div
+                            className={`w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0 ${
+                              isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
                             }`}
                           >
-                            {t.description}
-                          </p>
-                          <p className="text-[10px] text-gray-400 mt-0.5 truncate">
-                            {t.category || 'General'} ·{' '}
-                            {new Date(t.created_at).toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                            })}
-                          </p>
+                            {getCategoryIcon(t.category, t.type)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className={`text-xs font-semibold truncate ${
+                                isDark ? 'text-gray-200' : 'text-gray-800'
+                              }`}
+                            >
+                              {t.description}
+                            </p>
+                            <p className="text-[10px] text-gray-400 mt-0.5 truncate">
+                              {t.category || 'General'} ·{' '}
+                              {new Date(t.created_at).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-bold tabular-nums whitespace-nowrap ${
+                              t.type === 'income'
+                                ? isDark
+                                  ? 'text-emerald-400'
+                                  : 'text-emerald-700'
+                                : isDark
+                                ? 'text-rose-400'
+                                : 'text-rose-600'
+                            }`}
+                          >
+                            {t.type === 'income' ? '+' : '-'}
+                            {currentSymbol}
+                            {Math.abs(convertedAmount).toFixed(2)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(t.id)}
+                            aria-label={`Delete ${t.description}`}
+                            title="Delete transaction"
+                            className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                              isDark
+                                ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
+                                : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
+                            }`}
+                          >
+                            ✕
+                          </button>
                         </div>
                       </div>
+                    )
+                  })}
+                </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`text-xs font-bold tabular-nums whitespace-nowrap ${
-                            t.type === 'income'
-                              ? isDark
-                                ? 'text-emerald-400'
-                                : 'text-emerald-700'
-                              : isDark
-                              ? 'text-rose-400'
-                              : 'text-rose-600'
-                          }`}
-                        >
-                          {t.type === 'income' ? '+' : '-'}
-                          {currentSymbol}
-                          {Math.abs(convertedAmount).toFixed(2)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(t.id)}
-                          aria-label={`Delete ${t.description}`}
-                          title="Delete transaction"
-                          className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                            isDark
-                              ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
-                              : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
-                          }`}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+                {filteredTransactions.length > INITIAL_HISTORY_LIMIT && (
+                  <div
+                    className={`pt-3 mt-1 border-t text-center ${
+                      isDark ? 'border-gray-800' : 'border-gray-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setShowAllHistory((prev) => !prev)}
+                      className={`w-full py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
+                        isDark
+                          ? 'bg-[#151c19] text-emerald-400 hover:bg-[#28342f]'
+                          : 'bg-[#f8f9f5] text-emerald-800 hover:bg-[#eef1ea]'
+                      }`}
+                    >
+                      {showAllHistory
+                        ? 'Show less'
+                        : `View more (${remainingTransactionsCount} more)`}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
