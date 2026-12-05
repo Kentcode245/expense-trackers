@@ -1024,7 +1024,7 @@ export default function Home() {
         {/* Savings Goals Banner */}
         <Link href="/goals" className="block">
           <div
-            className={`px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 transition-all ${
+            className={`animate-pulse-subtle px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
                 : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
