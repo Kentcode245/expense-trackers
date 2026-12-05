@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 
@@ -19,9 +19,11 @@ export default function AuthPage() {
   const [mode, setMode] = useState('login')
   const [linkSent, setLinkSent] = useState(false)
 
-  // Fast Login Saved Accounts
+  // Fast Login Saved Accounts & Dropdown State
   const [savedAccounts, setSavedAccounts] = useState([])
   const [saveForFastLogin, setSaveForFastLogin] = useState(true)
+  const [showAccountDropdown, setShowAccountDropdown] = useState(false)
+  const emailBoxRef = useRef(null)
 
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
@@ -41,7 +43,12 @@ export default function AuthPage() {
     }
   }
 
-  const persistSavedAccount = (userEmail, userName, userPassword = '', existingList = savedAccounts) => {
+  const persistSavedAccount = (
+    userEmail,
+    userName,
+    userPassword = '',
+    existingList = savedAccounts
+  ) => {
     const cleanEmail = userEmail.trim().toLowerCase()
     const updated = [
       {
@@ -51,7 +58,7 @@ export default function AuthPage() {
         lastUsed: Date.now(),
       },
       ...existingList.filter((acc) => acc.email !== cleanEmail),
-    ].slice(0, 5)
+    ].slice(0, 20)
 
     setSavedAccounts(updated)
     localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated))
@@ -74,7 +81,6 @@ export default function AuthPage() {
       }
     }
 
-    // Complete Magic Link sign-in when user returns from email link
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user?.email) {
         const signedInEmail = session.user.email.toLowerCase()
@@ -85,8 +91,17 @@ export default function AuthPage() {
       }
     })
 
+    const handleOutsideClick = (e) => {
+      if (emailBoxRef.current && !emailBoxRef.current.contains(e.target)) {
+        setShowAccountDropdown(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick)
+
     return () => {
       authListener?.subscription?.unsubscribe()
+      document.removeEventListener('mousedown', handleOutsideClick)
     }
   }, [router])
 
@@ -97,7 +112,8 @@ export default function AuthPage() {
     localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated))
   }
 
-  const handleFastLogin = async (account) => {
+  const handleSelectSavedAccount = async (account) => {
+    setShowAccountDropdown(false)
     setErrorMsg('')
     setInfoMsg('')
     setEmail(account.email)
@@ -133,8 +149,18 @@ export default function AuthPage() {
     }
   }
 
+  const filteredAccounts = savedAccounts.filter((acc) => {
+    const query = email.trim().toLowerCase()
+    if (!query) return true
+    return (
+      acc.email.toLowerCase().includes(query) ||
+      (acc.name && acc.name.toLowerCase().includes(query))
+    )
+  })
+
   const handleAuth = async (e) => {
     e.preventDefault()
+    setShowAccountDropdown(false)
     setLoading(true)
     setErrorMsg('')
     setInfoMsg('')
@@ -267,48 +293,6 @@ export default function AuthPage() {
           </p>
         </div>
 
-        {/* In-App Fast Login Switcher */}
-        {mode === 'login' && savedAccounts.length > 0 && (
-          <div className="space-y-2">
-            <div className="space-y-1.5">
-              {savedAccounts.map((acc) => (
-                <div
-                  key={acc.email}
-                  onClick={() => handleFastLogin(acc)}
-                  className="flex items-center justify-between p-2.5 rounded-2xl bg-[#f8f9f5] hover:bg-[#eef4dc] border border-gray-200/70 transition-all cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center text-xs font-bold shrink-0">
-                      {(acc.name || acc.email)[0]?.toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#1c2a23] truncate">
-                        {acc.name}
-                      </p>
-                      <p className="text-[11px] text-gray-500 truncate">
-                        {acc.email}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white text-[#1a2e05] border border-gray-200">
-                      {acc.token ? 'Tap to Login' : 'Fill'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => removeSavedAccount(e, acc.email)}
-                      title="Remove saved account"
-                      className="text-gray-400 hover:text-rose-500 text-xs px-1 cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {errorMsg && (
           <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs text-center font-medium">
             {errorMsg}
@@ -432,41 +416,95 @@ export default function AuthPage() {
               </>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">
-                Email Address
-              </label>
+            {/* Email Input with Dropdown Fast Login */}
+            <div ref={emailBoxRef} className="relative">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-gray-500">
+                  Email Address
+                </label>
+                {mode === 'login' && savedAccounts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAccountDropdown((prev) => !prev)}
+                    className="text-[11px] font-semibold text-[#4d6b08] hover:underline cursor-pointer"
+                  >
+                    {showAccountDropdown ? 'Hide list' : `Saved (${savedAccounts.length})`}
+                  </button>
+                )}
+              </div>
+
               <input
                 type="email"
                 autoComplete="off"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onFocus={() => {
+                  if (mode === 'login' && savedAccounts.length > 0) {
+                    setShowAccountDropdown(true)
+                  }
+                }}
+                onClick={() => {
+                  if (mode === 'login' && savedAccounts.length > 0) {
+                    setShowAccountDropdown(true)
+                  }
+                }}
+                onChange={(e) => {
+                  setEmail(e.target.value)
+                  if (mode === 'login' && savedAccounts.length > 0) {
+                    setShowAccountDropdown(true)
+                  }
+                }}
                 placeholder="you@example.com"
                 className="w-full border border-transparent rounded-2xl p-3 text-xs focus:outline-none bg-[#f8f9f5] text-gray-900"
                 required
               />
+
+              {mode === 'login' && showAccountDropdown && filteredAccounts.length > 0 && (
+                <div className="absolute left-0 right-0 mt-1.5 z-30 max-h-48 overflow-y-auto rounded-2xl bg-white border border-gray-200 shadow-lg divide-y divide-gray-100">
+                  {filteredAccounts.map((acc) => (
+                    <div
+                      key={acc.email}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        handleSelectSavedAccount(acc)
+                      }}
+                      className="flex items-center justify-between px-3 py-2.5 hover:bg-[#f8f9f5] transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-7 h-7 rounded-xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center text-[11px] font-bold shrink-0">
+                          {(acc.name || acc.email)[0]?.toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#1c2a23] truncate">
+                            {acc.email}
+                          </p>
+                          <p className="text-[10px] text-gray-400 truncate">
+                            {acc.name} · {acc.token ? '1-tap login' : 'Fill email'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          removeSavedAccount(e, acc.email)
+                        }}
+                        title="Remove saved account"
+                        className="text-gray-400 hover:text-rose-500 text-xs px-1.5 py-0.5 cursor-pointer shrink-0"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
+            {/* Password Input with Forgot Password underneath */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-medium text-gray-500">
-                  Password
-                </label>
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('forgot')
-                      setErrorMsg('')
-                      setInfoMsg('')
-                      setLinkSent(false)
-                    }}
-                    className="text-[11px] font-semibold text-[#4d6b08] hover:underline cursor-pointer"
-                  >
-                    Forgot password?
-                  </button>
-                )}
-              </div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">
+                Password
+              </label>
               <input
                 type="password"
                 autoComplete="new-password"
@@ -476,6 +514,23 @@ export default function AuthPage() {
                 className="w-full border border-transparent rounded-2xl p-3 text-xs focus:outline-none bg-[#f8f9f5] text-gray-900"
                 required
               />
+              {mode === 'login' && (
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot')
+                      setShowAccountDropdown(false)
+                      setErrorMsg('')
+                      setInfoMsg('')
+                      setLinkSent(false)
+                    }}
+                    className="text-[11px] font-semibold text-[#4d6b08] hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
             </div>
 
             <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer select-none">
@@ -508,6 +563,7 @@ export default function AuthPage() {
               type="button"
               onClick={() => {
                 setMode(mode === 'signup' ? 'login' : 'signup')
+                setShowAccountDropdown(false)
                 setErrorMsg('')
                 setInfoMsg('')
                 setEmail('')
