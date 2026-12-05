@@ -6,45 +6,8 @@ import { supabase } from '@/lib/supabase'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
 
-function getAndroidNotifKey(userId) {
-  return userId ? `android_native_notifications_${userId}` : null
-}
-
-function hasNativeNotificationPermission() {
-  if (
-    typeof window !== 'undefined' &&
-    window.AndroidApp &&
-    typeof window.AndroidApp.hasNotificationPermission === 'function'
-  ) {
-    try {
-      return Boolean(window.AndroidApp.hasNotificationPermission())
-    } catch (err) {
-      console.error('Native Android permission check failed:', err)
-    }
-  }
-  return true
-}
-
-function triggerGoalNativeNotification(title, message, userId = null) {
-  if (typeof window === 'undefined') return false
-
-  const key = getAndroidNotifKey(userId)
-  const nativePref = key ? localStorage.getItem(key) : localStorage.getItem('android_native_notifications')
-  if (nativePref !== 'true') return false
-  if (!hasNativeNotificationPermission()) return false
-
-  if (
-    window.AndroidApp &&
-    typeof window.AndroidApp.showNotification === 'function'
-  ) {
-    try {
-      window.AndroidApp.showNotification(String(title), String(message))
-      return true
-    } catch (err) {
-      console.error('Native Android goal notification failed:', err)
-    }
-  }
-  return false
+function getThemeKey(userId) {
+  return userId ? `app_theme_${userId}` : 'app_theme'
 }
 
 export default function GoalsPage() {
@@ -87,18 +50,15 @@ export default function GoalsPage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const scopedTheme = user?.id
-      ? localStorage.getItem(`app_theme_${user.id}`) || localStorage.getItem('app_theme') || 'light'
-      : localStorage.getItem('app_theme') || 'light'
+    const key = getThemeKey(user?.id)
+    const scopedTheme = localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light'
     setTheme(scopedTheme)
   }, [user?.id])
 
   useEffect(() => {
     const handleStorageChange = () => {
-      const scopedTheme = user?.id
-        ? localStorage.getItem(`app_theme_${user.id}`) || localStorage.getItem('app_theme') || 'light'
-        : localStorage.getItem('app_theme') || 'light'
-      setTheme(scopedTheme)
+      const key = getThemeKey(user?.id)
+      setTheme(localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light')
     }
     window.addEventListener('storage', handleStorageChange)
     return () => window.removeEventListener('storage', handleStorageChange)
@@ -186,31 +146,10 @@ export default function GoalsPage() {
       return
     }
 
-    const goalCreatedTitle = 'Savings Goal Created'
-    const goalCreatedBody = `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)})`
-    triggerGoalNativeNotification(goalCreatedTitle, goalCreatedBody, user.id)
-
     showToast(
       `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)}).`,
       'Goal Created 🎯'
     )
-
-    // Automatically send instant push confirmation for goal creation
-    try {
-      await fetch('/api/send-push', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          userId: user.id,
-          title: 'Savings Goal Created 🎯🐸',
-          body: `Successfully set up your goal: "${createdTitle}" (Target: RM${createdTargetNum.toFixed(2)})`
-        })
-      })
-    } catch (pushErr) {
-      console.error('Failed to send goal creation push:', pushErr)
-    }
 
     setNewTitle('')
     setNewTarget('')
@@ -246,48 +185,16 @@ export default function GoalsPage() {
       const prevPercentage = (prevCurrent / targetAmount) * 100
       const newPercentage = Math.min(Math.round((finalCurrent / targetAmount) * 100), 100)
 
-      let pushTitle = `Savings Added to "${targetGoal.title}" 🪙🐸`
-      let pushBody = `Allocated RM${added.toFixed(2)} · ${newPercentage}% of goal reached`
-
-      let nativeTitle = `Savings Added to ${targetGoal.title}`
-      let nativeBody = `Allocated ${currencySymbol}${added.toFixed(2)} · ${newPercentage}% of goal reached`
-
       let toastTitle = 'Savings Allocated 🪙'
       const toastBody = `Added ${currencySymbol}${added.toFixed(2)} to "${targetGoal.title}" (${newPercentage}%).`
 
       if (newPercentage >= 100 && prevPercentage < 100) {
-        pushTitle = 'Goal Achieved! 🎉🎯'
-        pushBody = `Incredible job! You reached 100% of your goal: "${targetGoal.title}"!`
-        nativeTitle = 'Goal Achieved!'
-        nativeBody = `You reached 100% of "${targetGoal.title}"!`
         toastTitle = 'Goal Achieved 🎉'
       } else if (newPercentage >= 50 && prevPercentage < 50) {
-        pushTitle = 'Halfway Milestone Reached! 🌟'
-        pushBody = `You just crossed 50% on your goal: "${targetGoal.title}"! Half way to go!`
-        nativeTitle = 'Halfway Milestone Reached!'
-        nativeBody = `You crossed 50% on "${targetGoal.title}"!`
         toastTitle = 'Halfway Milestone 🌟'
       }
 
-      triggerGoalNativeNotification(nativeTitle, nativeBody, user.id)
       showToast(toastBody, toastTitle)
-
-      // Trigger allocation & milestone push notification
-      try {
-        await fetch('/api/send-push', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            userId: user.id,
-            title: pushTitle,
-            body: pushBody
-          })
-        })
-      } catch (pushErr) {
-        console.error('Failed to send allocation push:', pushErr)
-      }
 
       setAllocateAmount('')
       setSelectedGoalId(null)
@@ -833,4 +740,3 @@ export default function GoalsPage() {
     </div>
   )
 }
-

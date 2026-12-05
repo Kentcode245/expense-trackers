@@ -327,10 +327,6 @@ export default function Home() {
     }
 
     if (isAndroidBridgeAvailable()) {
-      if (!user?.id) {
-        showToast('Please sign in first to update notifications.', 'Sign In Required')
-        return
-      }
       const key = getAndroidNotifKey(user.id)
 
       if (isPushEnabled) {
@@ -598,45 +594,15 @@ export default function Home() {
     if (error) {
       alert('Error adding transaction: ' + error.message)
     } else {
-      showToast(
-        `${type === 'income' ? '+' : '-'}${currentSymbol}${parseFloat(amount).toFixed(2)} logged under ${type === 'income' ? 'Income' : category}.`,
-        'Transaction Added ✨'
-      )
-
-      const alertTitle =
+      const formattedAmt = `${currentSymbol}${parseFloat(amount).toFixed(2)}`
+      const toastTitle =
         type === 'income'
-          ? 'New Income Logged!'
+          ? 'New Income Logged ✨'
           : category === 'Savings Goals'
-          ? 'Savings Added'
-          : 'New Expense Logged!'
-      const alertBody = `${description} — ${currentSymbol}${parseFloat(amount).toFixed(2)}`
+          ? 'Savings Allocated 🎯'
+          : 'New Expense Logged 💸'
 
-      const key = getAndroidNotifKey(user.id)
-      const nativePref = key && typeof window !== 'undefined' ? localStorage.getItem(key) : null
-      if (nativePref === 'true') {
-        triggerNativeNotification(alertTitle, alertBody)
-      }
-
-      try {
-        await fetch('/api/send-push', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            userId: user.id,
-            title:
-              type === 'income'
-                ? 'New Income 💰 Logged!'
-                : category === 'Savings Goals'
-                ? 'Savings Added 🎯'
-                : 'New Expense 💸 Logged!',
-            body: alertBody,
-          }),
-        })
-      } catch (pushErr) {
-        console.error('Failed to send automatic push notification:', pushErr)
-      }
+      showToast(`${description} — ${formattedAmt}`, toastTitle)
 
       setDescription('')
       setAmount('')
