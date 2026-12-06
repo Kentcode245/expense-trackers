@@ -190,6 +190,7 @@ export default function NearbyPlacesPage() {
 
   const [radiusMeters, setRadiusMeters] = useState(300)
   const [coords, setCoords] = useState({ lat: 3.0438, lng: 101.6186 })
+  const [hasGpsFix, setHasGpsFix] = useState(false)
   const [savedPlaces, setSavedPlaces] = useState([])
   const [nearbyPlaces, setNearbyPlaces] = useState([])
   const [loadingPlaces, setLoadingPlaces] = useState(false)
@@ -272,8 +273,9 @@ export default function NearbyPlacesPage() {
       localStorage.setItem(getGpsPrefKey(user?.id), 'true')
     }
     hasCenteredOnceRef.current = false
+    setHasGpsFix(false)
     setGpsEnabled(true)
-    setStatusMsg('GPS turned on. Activating map...')
+    setStatusMsg('GPS turned on. Locating your position...')
   }
 
   const fetchSavedPlaces = useCallback(async (userId) => {
@@ -357,38 +359,50 @@ export default function NearbyPlacesPage() {
     }
   }, [])
 
-  // Live GPS tracking (paused when user turns off GPS)
+  // Request initial GPS position immediately + watch live movement
   useEffect(() => {
-    if (!gpsEnabled) return
+    if (!gpsEnabled) {
+      setHasGpsFix(false)
+      return
+    }
     if (typeof window === 'undefined' || !('geolocation' in navigator)) {
       return
     }
 
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const { latitude, longitude } = pos.coords
-        setCoords({ lat: latitude, lng: longitude })
-        evaluateGeofences(latitude, longitude)
-      },
-      () => {},
-      {
-        enableHighAccuracy: true,
-        maximumAge: 5000,
-        timeout: 15000,
+    const applyPosition = (pos) => {
+      const { latitude, longitude } = pos.coords
+      setCoords({ lat: latitude, lng: longitude })
+      setHasGpsFix(true)
+      evaluateGeofences(latitude, longitude)
+      if (mapInstanceRef.current && !hasCenteredOnceRef.current && !selectedSearchPlace) {
+        mapInstanceRef.current.setView([latitude, longitude], 16)
+        hasCenteredOnceRef.current = true
       }
-    )
+    }
+
+    navigator.geolocation.getCurrentPosition(applyPosition, () => {}, {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 10000,
+    })
+
+    const watchId = navigator.geolocation.watchPosition(applyPosition, () => {}, {
+      enableHighAccuracy: true,
+      maximumAge: 5000,
+      timeout: 15000,
+    })
 
     return () => {
       navigator.geolocation.clearWatch(watchId)
     }
-  }, [gpsEnabled, evaluateGeofences])
+  }, [gpsEnabled, evaluateGeofences, selectedSearchPlace])
 
   useEffect(() => {
     if (!gpsEnabled) return
     evaluateGeofences(coords.lat, coords.lng)
   }, [gpsEnabled, savedPlaces, coords.lat, coords.lng, evaluateGeofences])
 
-  // Debounced Geoapify Autocomplete search — ONLY keyed on searchQuery so GPS ticks don't cause flashing
+  // Debounced Geoapify Autocomplete search — ONLY keyed on searchQuery & gpsEnabled so GPS ticks don't flash
   useEffect(() => {
     const q = searchQuery.trim()
     if (q.length < 2) {
@@ -652,8 +666,10 @@ export default function NearbyPlacesPage() {
         })
 
         layersGroupRef.current = L.layerGroup().addTo(mapInstanceRef.current)
-        hasCenteredOnceRef.current = true
-      } else if (!hasCenteredOnceRef.current) {
+        if (hasGpsFix) {
+          hasCenteredOnceRef.current = true
+        }
+      } else if (hasGpsFix && !hasCenteredOnceRef.current && !selectedSearchPlace) {
         mapInstanceRef.current.setView([coords.lat, coords.lng], 16)
         hasCenteredOnceRef.current = true
       }
@@ -670,7 +686,7 @@ export default function NearbyPlacesPage() {
         fillColor: '#ccf244',
         fillOpacity: 1,
       })
-        .bindPopup('You are here')
+        .bindPopup('My GPS location')
         .addTo(group)
 
       L.circle([coords.lat, coords.lng], {
@@ -775,6 +791,7 @@ export default function NearbyPlacesPage() {
     }
   }, [
     gpsEnabled,
+    hasGpsFix,
     coords.lat,
     coords.lng,
     radiusMeters,
@@ -894,6 +911,9 @@ export default function NearbyPlacesPage() {
   const handleClearSelection = () => {
     setSelectedSearchPlace(null)
     setRouteData(null)
+    if (mapInstanceRef.current) {
+      mapInstanceRef.current.setView([coords.lat, coords.lng], 16)
+    }
   }
 
   const isDark = theme === 'dark'
@@ -1142,8 +1162,8 @@ export default function NearbyPlacesPage() {
             </form>
           )}
 
-          {/* Controls Bar */}
-          <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-gray-500/10">
+          {/* Single-line Controls Bar on Mobile */}
+          <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-500/10">
             <button
               type="button"
               disabled={!gpsEnabled}
@@ -1154,16 +1174,16 @@ export default function NearbyPlacesPage() {
                 }
                 setIsCustomPinOpen((prev) => !prev)
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+              className={`px-2 py-1.5 rounded-lg text-[10px] leading-none font-bold whitespace-nowrap shrink-0 ${
                 gpsEnabled
                   ? 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
                   : 'bg-gray-200/70 text-gray-400 cursor-not-allowed'
               }`}
             >
-              + Pin current spot
+              + Pin spot
             </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 disabled={!gpsEnabled}
@@ -1171,7 +1191,7 @@ export default function NearbyPlacesPage() {
                   handleClearSelection()
                   mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                 }}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+                className={`px-2 py-1.5 rounded-lg text-[10px] leading-none font-bold whitespace-nowrap shrink-0 ${
                   !gpsEnabled
                     ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
                     : isDark
@@ -1185,7 +1205,7 @@ export default function NearbyPlacesPage() {
                 disabled={!gpsEnabled}
                 value={radiusMeters}
                 onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+                className={`px-2 py-1 rounded-lg text-[10px] leading-tight font-bold whitespace-nowrap shrink-0 ${
                   !gpsEnabled
                     ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
                     : isDark
@@ -1209,7 +1229,7 @@ export default function NearbyPlacesPage() {
         >
           <div className="flex justify-between items-center px-1">
             <span className="text-[10px] text-gray-400">
-              {gpsEnabled ? 'Tap map to pinpoint a spot' : 'Map inactive · GPS off'}
+              {gpsEnabled ? 'Centered on My GPS · Tap map to pin' : 'Map inactive · GPS off'}
             </span>
             <span className="text-[10px] text-gray-400">
               {savedPlaces.length} pinned · {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
@@ -1246,7 +1266,7 @@ export default function NearbyPlacesPage() {
                 </button>
                 <Link
                   href="/"
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold ${
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold ${
                     isDark
                       ? 'bg-[#1e2723] text-gray-300 border border-gray-700'
                       : 'bg-white text-gray-700 border border-gray-200'
@@ -1421,7 +1441,7 @@ export default function NearbyPlacesPage() {
               }`}
             >
               No matching places found within {radiusMeters}m. Try searching above, increasing the
-              radius, or tapping &ldquo;+ Pin current spot&rdquo;.
+              radius, or tapping &ldquo;+ Pin spot&rdquo;.
             </div>
           ) : (
             nearbyPlaces.map((place) => {
