@@ -194,6 +194,27 @@ export default function Home() {
     }
   }
 
+  // Currency selection state (declared early so displayName/sync effects can reference safely)
+  const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
+
+  // Sync active account email & display name to Android ReminderReceiver
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.AndroidApp || !user?.email) return
+
+    const resolvedName = (profile?.display_name || user.email.split('@')[0] || 'there').trim()
+
+    try {
+      if (typeof window.AndroidApp.setActiveAccountEmail === 'function') {
+        window.AndroidApp.setActiveAccountEmail(user.email)
+      }
+      if (typeof window.AndroidApp.setActiveAccountName === 'function') {
+        window.AndroidApp.setActiveAccountName(user.email, resolvedName)
+      }
+    } catch (err) {
+      console.error('Failed to sync active account to Android:', err)
+    }
+  }, [user?.email, profile?.display_name])
+
   // Push Notification Toggle State & Handlers (scoped per user.id)
   const [isPushEnabled, setIsPushEnabled] = useState(false)
 
@@ -333,9 +354,21 @@ export default function Home() {
       const key = getAndroidNotifKey(user.id)
 
       if (isPushEnabled) {
+        if (typeof window.AndroidApp.disableNotificationsWithAlert === 'function') {
+          window.AndroidApp.disableNotificationsWithAlert(
+            user?.email || null,
+            'Frog Expense Track',
+            'Your notification is disabled'
+          )
+        } else {
+          triggerNativeNotification(
+            'Frog Expense Track',
+            'Your notification is disabled'
+          )
+        }
         if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
-        showToast('Notification alerts paused in app.', 'Notifications Paused')
+        showToast('Your notification is disabled', 'Notifications Disabled')
       } else {
         requestNativeNotificationPermission()
         if (key) localStorage.setItem(key, 'true')
@@ -360,7 +393,7 @@ export default function Home() {
         await supabase.from('push_subscriptions').delete().eq('user_id', user.id)
 
         setIsPushEnabled(false)
-        showToast('Successfully disabled push notifications for this account.', 'Push Disabled 🔕')
+        showToast('Your notification is disabled', 'Push Disabled 🔕')
       } catch (err) {
         console.error('Failed to unsubscribe: ', err)
         alert('Failed to disable: ' + err.message)
@@ -447,7 +480,6 @@ export default function Home() {
     setBlessing(blessings[randomIndex])
   }, [])
 
-  const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
   const userInitials =
     displayName
       .split(' ')
