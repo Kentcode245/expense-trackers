@@ -1180,7 +1180,7 @@ export default function NearbyPlacesPage() {
                   : 'bg-gray-200/70 text-gray-400 cursor-not-allowed'
               }`}
             >
-              + Pin spot
+              + Pin current spot
             </button>
 
             <div className="flex items-center gap-1 shrink-0">
