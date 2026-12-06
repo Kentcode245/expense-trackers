@@ -105,6 +105,7 @@ export default function NearbyPlacesPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
   const [searchingGlobal, setSearchingGlobal] = useState(false)
+  const [isSearchListOpen, setIsSearchListOpen] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
   const [radiusMeters, setRadiusMeters] = useState(300)
@@ -120,6 +121,7 @@ export default function NearbyPlacesPage() {
   const insideStateRef = useRef({})
   const lastAlertTimeRef = useRef({})
   const savedPlacesRef = useRef([])
+  const latestCoordsRef = useRef(coords)
   const hasCenteredOnceRef = useRef(false)
 
   const mapContainerRef = useRef(null)
@@ -130,6 +132,10 @@ export default function NearbyPlacesPage() {
   useEffect(() => {
     savedPlacesRef.current = savedPlaces
   }, [savedPlaces])
+
+  useEffect(() => {
+    latestCoordsRef.current = coords
+  }, [coords])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -253,27 +259,32 @@ export default function NearbyPlacesPage() {
     evaluateGeofences(coords.lat, coords.lng)
   }, [savedPlaces, coords.lat, coords.lng, evaluateGeofences])
 
-  // Debounced Geoapify Autocomplete search with Chinese language preference (lang=zh)
+  // Debounced Geoapify Autocomplete search — ONLY keyed on searchQuery so GPS ticks don't cause flashing
   useEffect(() => {
     const q = searchQuery.trim()
     if (q.length < 2) {
       setSearchResults([])
       setSearchingGlobal(false)
+      setIsSearchListOpen(false)
       return
     }
 
     const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
     if (!apiKey) return
 
+    const controller = new AbortController()
     let cancelled = false
-    setSearchingGlobal(true)
+    setIsSearchListOpen(true)
 
     const timer = setTimeout(async () => {
+      setSearchingGlobal(true)
+      const { lat: refLat, lng: refLng } = latestCoordsRef.current
+
       try {
         const url = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(
           q
-        )}&bias=proximity:${coords.lng},${coords.lat}&lang=zh&limit=6&apiKey=${apiKey}`
-        const res = await fetch(url)
+        )}&bias=proximity:${refLng},${refLat}&lang=zh&limit=6&apiKey=${apiKey}`
+        const res = await fetch(url, { signal: controller.signal })
         const data = await res.json()
         if (cancelled) return
 
@@ -292,24 +303,27 @@ export default function NearbyPlacesPage() {
             lng,
             distance:
               Number.isFinite(lat) && Number.isFinite(lng)
-                ? Math.round(getDistanceMeters(coords.lat, coords.lng, lat, lng))
+                ? Math.round(getDistanceMeters(refLat, refLng, lat, lng))
                 : null,
           }
         })
 
         setSearchResults(formatted)
       } catch (err) {
-        console.error('Geoapify search error:', err)
+        if (err?.name !== 'AbortError' && !cancelled) {
+          console.error('Geoapify search error:', err)
+        }
       } finally {
         if (!cancelled) setSearchingGlobal(false)
       }
-    }, 350)
+    }, 400)
 
     return () => {
       cancelled = true
       clearTimeout(timer)
+      controller.abort()
     }
-  }, [searchQuery, coords.lat, coords.lng])
+  }, [searchQuery])
 
   // Fetch nearby stores, cafes, and malls via Overpass API
   useEffect(() => {
@@ -555,6 +569,7 @@ export default function NearbyPlacesPage() {
 
   const handlePreviewOnMap = (place) => {
     setSelectedSearchPlace(place)
+    setIsSearchListOpen(false)
     if (mapInstanceRef.current && Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
       mapInstanceRef.current.setView([place.lat, place.lng], 16)
     }
@@ -579,7 +594,9 @@ export default function NearbyPlacesPage() {
         </Link>
 
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap">Live map &amp; nearby places</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap">
+            Live map &amp; nearby places
+          </h1>
           <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             Search any mall or store around you, pin them, and get notified when you enter or leave there.
           </p>
@@ -643,6 +660,7 @@ export default function NearbyPlacesPage() {
                 onClick={() => {
                   setSearchQuery('')
                   setSearchResults([])
+                  setIsSearchListOpen(false)
                   setSelectedSearchPlace(null)
                 }}
                 className="text-[11px] text-gray-400 hover:underline cursor-pointer"
@@ -656,18 +674,21 @@ export default function NearbyPlacesPage() {
             type="text"
             placeholder="e.g. IOI Mall Puchong, Village Grocer, 咖啡 / 超市..."
             value={searchQuery}
+            onFocus={() => {
+              if (searchQuery.trim().length >= 2) setIsSearchListOpen(true)
+            }}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
               isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'
             }`}
           />
 
-          {/* Search Results Dropdown / Cards */}
-          {searchQuery.trim().length >= 2 && (
+          {/* Search Results Cards */}
+          {searchQuery.trim().length >= 2 && isSearchListOpen && (
             <div className="space-y-2 pt-1">
-              {searchingGlobal ? (
+              {searchingGlobal && searchResults.length === 0 ? (
                 <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
-              ) : searchResults.length === 0 ? (
+              ) : !searchingGlobal && searchResults.length === 0 ? (
                 <p className="text-[11px] text-gray-400 px-1">
                   No places matched &ldquo;{searchQuery}&rdquo;.
                 </p>
