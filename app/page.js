@@ -215,6 +215,22 @@ export default function Home() {
     setIsGpsEnabled(boolVal)
     if (typeof window !== 'undefined') {
       localStorage.setItem(getGpsPrefKey(user?.id), String(boolVal))
+      const bridge = window.AndroidApp
+      if (bridge) {
+        const alertTitle = 'Frog Expense Track'
+        const alertMessage = boolVal
+          ? 'Your GPS location is active.'
+          : 'Your GPS location is turned off.'
+        try {
+          if (typeof bridge.setGpsEnabledWithAlert === 'function') {
+            bridge.setGpsEnabledWithAlert(boolVal, alertTitle, alertMessage)
+          } else if (typeof bridge.showNotification === 'function') {
+            bridge.showNotification(alertTitle, alertMessage)
+          }
+        } catch (err) {
+          console.error('Failed to send GPS status notification:', err)
+        }
+      }
     }
     if (boolVal && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
