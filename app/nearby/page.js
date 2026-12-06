@@ -11,6 +11,17 @@ function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
 }
 
+function getGpsPrefKey(userId) {
+  return userId ? `gps_enabled_${userId}` : 'gps_enabled_default'
+}
+
+function readGpsPreference(userId) {
+  if (typeof window === 'undefined') return true
+  const raw = localStorage.getItem(getGpsPrefKey(userId))
+  if (raw === null) return true
+  return raw === 'true'
+}
+
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'light'
   return localStorage.getItem('app_theme') || 'light'
@@ -158,6 +169,7 @@ function buildGoogleMapsPlaceUrl(place) {
 export default function NearbyPlacesPage() {
   const [user, setUser] = useState(null)
   const [theme, setTheme] = useState(getInitialTheme)
+  const [gpsEnabled, setGpsEnabled] = useState(() => readGpsPreference(null))
 
   // Search state for malls/stores (English & Chinese)
   const [searchQuery, setSearchQuery] = useState('')
@@ -234,7 +246,35 @@ export default function NearbyPlacesPage() {
       localStorage.getItem('app_theme') ||
       'light'
     setTheme(savedTheme)
+    setGpsEnabled(readGpsPreference(user?.id))
   }, [user?.id])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncPrefs = () => {
+      setGpsEnabled(readGpsPreference(user?.id))
+      setTheme(
+        localStorage.getItem(getThemeKey(user?.id)) ||
+          localStorage.getItem('app_theme') ||
+          'light'
+      )
+    }
+    window.addEventListener('storage', syncPrefs)
+    window.addEventListener('focus', syncPrefs)
+    return () => {
+      window.removeEventListener('storage', syncPrefs)
+      window.removeEventListener('focus', syncPrefs)
+    }
+  }, [user?.id])
+
+  const handleEnableGpsNow = () => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(getGpsPrefKey(user?.id), 'true')
+    }
+    hasCenteredOnceRef.current = false
+    setGpsEnabled(true)
+    setStatusMsg('GPS turned on. Activating map...')
+  }
 
   const fetchSavedPlaces = useCallback(async (userId) => {
     const { data, error } = await supabase
@@ -259,6 +299,7 @@ export default function NearbyPlacesPage() {
           localStorage.getItem('app_theme') ||
           'light'
         setTheme(userTheme)
+        setGpsEnabled(readGpsPreference(session.user.id))
         fetchSavedPlaces(session.user.id)
       }
     }
@@ -316,8 +357,9 @@ export default function NearbyPlacesPage() {
     }
   }, [])
 
-  // Live GPS tracking
+  // Live GPS tracking (paused when user turns off GPS)
   useEffect(() => {
+    if (!gpsEnabled) return
     if (typeof window === 'undefined' || !('geolocation' in navigator)) {
       return
     }
@@ -339,11 +381,12 @@ export default function NearbyPlacesPage() {
     return () => {
       navigator.geolocation.clearWatch(watchId)
     }
-  }, [evaluateGeofences])
+  }, [gpsEnabled, evaluateGeofences])
 
   useEffect(() => {
+    if (!gpsEnabled) return
     evaluateGeofences(coords.lat, coords.lng)
-  }, [savedPlaces, coords.lat, coords.lng, evaluateGeofences])
+  }, [gpsEnabled, savedPlaces, coords.lat, coords.lng, evaluateGeofences])
 
   // Debounced Geoapify Autocomplete search — ONLY keyed on searchQuery so GPS ticks don't cause flashing
   useEffect(() => {
@@ -388,7 +431,7 @@ export default function NearbyPlacesPage() {
             lat,
             lng,
             distance:
-              Number.isFinite(lat) && Number.isFinite(lng)
+              gpsEnabled && Number.isFinite(lat) && Number.isFinite(lng)
                 ? Math.round(getDistanceMeters(refLat, refLng, lat, lng))
                 : null,
           }
@@ -409,10 +452,16 @@ export default function NearbyPlacesPage() {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [searchQuery])
+  }, [searchQuery, gpsEnabled])
 
   // Fetch driving route from current GPS to selected place when a place is chosen
   useEffect(() => {
+    if (!gpsEnabled) {
+      setRouteData(null)
+      setLoadingRoute(false)
+      return
+    }
+
     const targetLat = Number(selectedSearchPlace?.lat)
     const targetLng = Number(selectedSearchPlace?.lng)
 
@@ -496,10 +545,16 @@ export default function NearbyPlacesPage() {
       cancelled = true
       controller.abort()
     }
-  }, [selectedSearchPlace])
+  }, [selectedSearchPlace, gpsEnabled])
 
-  // Fetch nearby stores, cafes, and malls via Overpass API
+  // Fetch nearby stores, cafes, and malls via Overpass API when GPS is active
   useEffect(() => {
+    if (!gpsEnabled) {
+      setNearbyPlaces([])
+      setLoadingPlaces(false)
+      return
+    }
+
     let cancelled = false
 
     async function loadOverpassPlaces() {
@@ -548,10 +603,21 @@ export default function NearbyPlacesPage() {
     return () => {
       cancelled = true
     }
-  }, [coords.lat, coords.lng, radiusMeters])
+  }, [gpsEnabled, coords.lat, coords.lng, radiusMeters])
 
-  // Render Leaflet + Geoapify map (including route line & custom pin preview)
+  // Tear down Leaflet map instance when GPS is turned off so it cleanly re-initializes later
   useEffect(() => {
+    if (!gpsEnabled && mapInstanceRef.current) {
+      mapInstanceRef.current.remove()
+      mapInstanceRef.current = null
+      layersGroupRef.current = null
+      hasCenteredOnceRef.current = false
+    }
+  }, [gpsEnabled])
+
+  // Render Leaflet + Geoapify map only when GPS is enabled
+  useEffect(() => {
+    if (!gpsEnabled) return
     let active = true
 
     async function renderMap() {
@@ -563,7 +629,7 @@ export default function NearbyPlacesPage() {
       }
 
       const L = leafletRef.current
-      if (!active) return
+      if (!active || !mapContainerRef.current) return
 
       const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
       const tileUrl = apiKey
@@ -579,7 +645,6 @@ export default function NearbyPlacesPage() {
           maxZoom: 20,
         }).addTo(mapInstanceRef.current)
 
-        // Tap anywhere on the map to pinpoint an untrackable location
         mapInstanceRef.current.on('click', (e) => {
           const { lat, lng } = e.latlng
           setCustomPinCoords({ lat, lng })
@@ -594,6 +659,7 @@ export default function NearbyPlacesPage() {
       }
 
       const group = layersGroupRef.current
+      if (!group) return
       group.clearLayers()
 
       // Current GPS position + discovery circle
@@ -708,6 +774,7 @@ export default function NearbyPlacesPage() {
       active = false
     }
   }, [
+    gpsEnabled,
     coords.lat,
     coords.lng,
     radiusMeters,
@@ -853,12 +920,14 @@ export default function NearbyPlacesPage() {
             Live map &amp; nearby places
           </h1>
           <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            Search any mall or store around you, or pinpoint &amp; name any spot directly when you arrive.
+            {gpsEnabled
+              ? 'Search any mall or store around you, or pinpoint & name any spot directly when you arrive.'
+              : 'GPS is turned off — map is inactive until location is enabled.'}
           </p>
         </div>
 
         {/* Location-Based Enter / Exit Prompt */}
-        {activePrompt && (
+        {gpsEnabled && activePrompt && (
           <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
             <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider">
               <span>
@@ -948,18 +1017,20 @@ export default function NearbyPlacesPage() {
                   <p className="text-[11px] text-gray-400">
                     No places matched &ldquo;{searchQuery}&rdquo;.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomPinName(searchQuery.trim())
-                      setCustomPinCoords(null)
-                      setIsCustomPinOpen(true)
-                      setIsSearchListOpen(false)
-                    }}
-                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
-                  >
-                    + Pin &ldquo;{searchQuery.trim()}&rdquo; at my current spot
-                  </button>
+                  {gpsEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomPinName(searchQuery.trim())
+                        setCustomPinCoords(null)
+                        setIsCustomPinOpen(true)
+                        setIsSearchListOpen(false)
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
+                    >
+                      + Pin &ldquo;{searchQuery.trim()}&rdquo; at my current spot
+                    </button>
+                  )}
                 </div>
               ) : (
                 searchResults.map((place) => {
@@ -978,7 +1049,7 @@ export default function NearbyPlacesPage() {
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <p className="text-xs font-bold truncate">{place.name}</p>
-                          {place.distance !== null && (
+                          {gpsEnabled && place.distance !== null && (
                             <span
                               className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
                                 isDark
@@ -1013,7 +1084,7 @@ export default function NearbyPlacesPage() {
           )}
 
           {/* Custom Pin Form for Untrackable Spots */}
-          {isCustomPinOpen && (
+          {gpsEnabled && isCustomPinOpen && (
             <form
               onSubmit={handleSaveCustomPin}
               className={`p-3 rounded-2xl border space-y-2.5 ${
@@ -1075,6 +1146,7 @@ export default function NearbyPlacesPage() {
           <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-gray-500/10">
             <button
               type="button"
+              disabled={!gpsEnabled}
               onClick={() => {
                 setCustomPinCoords(null)
                 if (!customPinName && searchQuery.trim()) {
@@ -1082,7 +1154,11 @@ export default function NearbyPlacesPage() {
                 }
                 setIsCustomPinOpen((prev) => !prev)
               }}
-              className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+                gpsEnabled
+                  ? 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
+                  : 'bg-gray-200/70 text-gray-400 cursor-not-allowed'
+              }`}
             >
               + Pin current spot
             </button>
@@ -1090,21 +1166,31 @@ export default function NearbyPlacesPage() {
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                disabled={!gpsEnabled}
                 onClick={() => {
                   handleClearSelection()
                   mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                 }}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
-                  isDark ? 'bg-[#151c19] text-gray-300' : 'bg-gray-100 text-gray-700'
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+                  !gpsEnabled
+                    ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
+                    : isDark
+                    ? 'bg-[#151c19] text-gray-300 cursor-pointer'
+                    : 'bg-gray-100 text-gray-700 cursor-pointer'
                 }`}
               >
                 My GPS
               </button>
               <select
+                disabled={!gpsEnabled}
                 value={radiusMeters}
                 onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
-                  isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-800'
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+                  !gpsEnabled
+                    ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
+                    : isDark
+                    ? 'bg-[#151c19] text-emerald-300 cursor-pointer'
+                    : 'bg-gray-100 text-gray-800 cursor-pointer'
                 }`}
               >
                 <option value={150}>150 m</option>
@@ -1115,23 +1201,67 @@ export default function NearbyPlacesPage() {
           </div>
         </div>
 
-        {/* Map Container */}
+        {/* Map Container or Inactive GPS State */}
         <div
           className={`rounded-3xl p-3 border space-y-2.5 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#f7f8f4] border-[#eaebe5]'
           }`}
         >
           <div className="flex justify-between items-center px-1">
-            <span className="text-[10px] text-gray-400">Tap map to pinpoint a spot</span>
             <span className="text-[10px] text-gray-400">
-              {savedPlaces.length} pinned · {nearbyPlaces.length} nearby
+              {gpsEnabled ? 'Tap map to pinpoint a spot' : 'Map inactive · GPS off'}
+            </span>
+            <span className="text-[10px] text-gray-400">
+              {savedPlaces.length} pinned · {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
             </span>
           </div>
 
-          <div
-            ref={mapContainerRef}
-            className="h-64 w-full rounded-2xl overflow-hidden border border-black/10 z-0"
-          />
+          {!gpsEnabled ? (
+            <div
+              className={`h-64 w-full rounded-2xl border border-dashed flex flex-col items-center justify-center p-5 text-center space-y-2.5 ${
+                isDark
+                  ? 'bg-[#151c19] border-amber-500/40 text-gray-200'
+                  : 'bg-amber-50/75 border-amber-300 text-gray-800'
+              }`}
+            >
+              <span className="w-10 h-10 rounded-2xl bg-amber-400/20 text-amber-500 flex items-center justify-center text-lg">
+                📍
+              </span>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-amber-500">
+                Map Inactive · GPS Off
+              </p>
+              <p className="text-xs font-bold">
+                Live map and nearby scan are disabled while GPS is off
+              </p>
+              <p className="text-[11px] text-gray-400 max-w-xs">
+                Turn on GPS location to view the interactive map, scan nearby places, and pin spots.
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleEnableGpsNow}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+                >
+                  Turn on GPS now
+                </button>
+                <Link
+                  href="/"
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold ${
+                    isDark
+                      ? 'bg-[#1e2723] text-gray-300 border border-gray-700'
+                      : 'bg-white text-gray-700 border border-gray-200'
+                  }`}
+                >
+                  Settings
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div
+              ref={mapContainerRef}
+              className="h-64 w-full rounded-2xl overflow-hidden border border-black/10 z-0"
+            />
+          )}
 
           {/* Selected Place Route & Google Maps Preview Bar */}
           {selectedSearchPlace && (
@@ -1144,12 +1274,14 @@ export default function NearbyPlacesPage() {
                 <div className="min-w-0">
                   <p className="text-xs font-bold truncate">{selectedSearchPlace.name}</p>
                   <p className="text-[11px] text-gray-400 mt-0.5">
-                    {loadingRoute
+                    {!gpsEnabled
+                      ? 'GPS is off — route preview unavailable'
+                      : loadingRoute
                       ? 'Calculating route...'
                       : routeData
-                      ? `${routeData.isStraightLine ? 'Straight line' : 'Drive route'} · ${formatDistanceLabel(
-                          routeData.distanceMeters
-                        )}${
+                      ? `${
+                          routeData.isStraightLine ? 'Straight line' : 'Drive route'
+                        } · ${formatDistanceLabel(routeData.distanceMeters)}${
                           routeData.durationSeconds
                             ? ` · ~${formatDurationLabel(routeData.durationSeconds)}`
                             : ''
@@ -1209,9 +1341,16 @@ export default function NearbyPlacesPage() {
               Your Pinned Spots ({savedPlaces.length})
             </h2>
             {savedPlaces.map((sp) => {
-              const dist = Math.round(
-                getDistanceMeters(coords.lat, coords.lng, Number(sp.latitude), Number(sp.longitude))
-              )
+              const dist = gpsEnabled
+                ? Math.round(
+                    getDistanceMeters(
+                      coords.lat,
+                      coords.lng,
+                      Number(sp.latitude),
+                      Number(sp.longitude)
+                    )
+                  )
+                : null
               return (
                 <div
                   key={sp.id}
@@ -1234,13 +1373,15 @@ export default function NearbyPlacesPage() {
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <h3 className="text-sm font-bold truncate">{sp.place_name}</h3>
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                          isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
-                        }`}
-                      >
-                        {formatDistanceLabel(dist)}
-                      </span>
+                      {dist !== null && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                            isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
+                          }`}
+                        >
+                          {formatDistanceLabel(dist)}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-gray-400 mt-0.5">
                       {sp.category || 'Saved'} · {sp.radius_meters || 60}m zone
@@ -1263,7 +1404,15 @@ export default function NearbyPlacesPage() {
         {/* Nearby Places List (Overpass API) */}
         <div className="space-y-2.5">
           <h2 className="text-sm font-bold tracking-tight">Nearby Stores &amp; Malls</h2>
-          {loadingPlaces ? (
+          {!gpsEnabled ? (
+            <div
+              className={`rounded-3xl p-5 border text-center text-xs text-gray-400 ${
+                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
+              }`}
+            >
+              Nearby scanning is paused because GPS is turned off.
+            </div>
+          ) : loadingPlaces ? (
             <p className="text-xs text-gray-400 py-4 text-center">Scanning nearby places...</p>
           ) : nearbyPlaces.length === 0 ? (
             <div

@@ -46,6 +46,17 @@ function getAndroidNotifKey(userId) {
   return userId ? `android_native_notifications_${userId}` : null
 }
 
+function getGpsPrefKey(userId) {
+  return userId ? `gps_enabled_${userId}` : 'gps_enabled_default'
+}
+
+function readGpsPreference(userId) {
+  if (typeof window === 'undefined') return true
+  const raw = localStorage.getItem(getGpsPrefKey(userId))
+  if (raw === null) return true
+  return raw === 'true'
+}
+
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
 }
@@ -161,8 +172,11 @@ export default function Home() {
   // Ref to target history section
   const historySectionRef = useRef(null)
 
-  // Settings & Theme State — Synced per user when logged in
+  // Settings, Theme & GPS Toggle State — Synced per user when logged in
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [isGpsEnabled, setIsGpsEnabled] = useState(() => readGpsPreference(null))
+  const [isGpsPromptOpen, setIsGpsPromptOpen] = useState(false)
+
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('app_theme') || 'light'
@@ -175,12 +189,14 @@ export default function Home() {
     const key = getThemeKey(user?.id)
     const savedTheme = localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light'
     setTheme(savedTheme)
+    setIsGpsEnabled(readGpsPreference(user?.id))
   }, [user?.id])
 
   useEffect(() => {
     const handleStorageChange = () => {
       const key = getThemeKey(user?.id)
       setTheme(localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light')
+      setIsGpsEnabled(readGpsPreference(user?.id))
     }
     window.addEventListener('storage', handleStorageChange)
     return () => window.removeEventListener('storage', handleStorageChange)
@@ -191,6 +207,37 @@ export default function Home() {
     if (typeof window !== 'undefined') {
       localStorage.setItem(getThemeKey(user?.id), newTheme)
       localStorage.setItem('app_theme', newTheme)
+    }
+  }
+
+  const setUserGpsEnabled = (nextEnabled) => {
+    const boolVal = Boolean(nextEnabled)
+    setIsGpsEnabled(boolVal)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(getGpsPrefKey(user?.id), String(boolVal))
+    }
+    if (boolVal && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        () => {},
+        () => {},
+        { enableHighAccuracy: true, timeout: 10000 }
+      )
+    }
+  }
+
+  const handleToggleGps = () => {
+    const nextVal = !isGpsEnabled
+    setUserGpsEnabled(nextVal)
+    showToast(
+      nextVal ? 'GPS location tracking turned on.' : 'GPS location tracking turned off.',
+      nextVal ? 'GPS Enabled' : 'GPS Disabled'
+    )
+  }
+
+  const handleNearbyClick = (e) => {
+    if (!isGpsEnabled) {
+      e.preventDefault()
+      setIsGpsPromptOpen(true)
     }
   }
 
@@ -262,13 +309,13 @@ export default function Home() {
     }
   }, [isSettingsOpen, user?.id])
 
-  // 📍 Live Geofence Watcher Effect
+  // 📍 Live Geofence Watcher Effect (only runs when user has GPS turned on)
   useEffect(() => {
     let watchId
     let lastTriggeredPlaceId = null
 
     async function startGeofenceWatcher() {
-      if (!user?.id) return
+      if (!user?.id || !isGpsEnabled) return
 
       const { data: savedPlaces } = await supabase
         .from('saved_places')
@@ -331,7 +378,7 @@ export default function Home() {
     return () => {
       if (watchId) navigator.geolocation.clearWatch(watchId)
     }
-  }, [user?.id])
+  }, [user?.id, isGpsEnabled])
 
   const urlBase64ToUint8Array = (base64String) => {
     const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
@@ -879,6 +926,7 @@ export default function Home() {
 
           <Link
             href="/nearby"
+            onClick={handleNearbyClick}
             className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 ${
               isDark ? 'text-emerald-400 hover:bg-[#28342f]' : 'text-emerald-800 hover:bg-gray-50'
             }`}
@@ -1482,6 +1530,78 @@ export default function Home() {
         </div>
       </main>
 
+      {/* GPS Off Prompt Modal When Clicking Nearby */}
+      {isGpsPromptOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-4 ${
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-white border-gray-100 text-gray-900'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-10 h-10 rounded-2xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center text-lg shrink-0">
+                  📍
+                </span>
+                <div>
+                  <h2 className="text-base font-bold">GPS is turned off</h2>
+                  <p className="text-[11px] text-gray-400">
+                    Turn on location for live map &amp; nearby spots
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGpsPromptOpen(false)}
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
+                  isDark
+                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+                aria-label="Close GPS prompt"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
+              Your GPS toggle is currently off. Turn it on now to view the active map and nearby places, or open Nearby anyway with the map inactive.
+            </p>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setUserGpsEnabled(true)
+                  setIsGpsPromptOpen(false)
+                  router.push('/nearby')
+                }}
+                className="w-full py-3 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+              >
+                Turn on GPS &amp; open Nearby
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsGpsPromptOpen(false)
+                  router.push('/nearby')
+                }}
+                className={`w-full py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                Continue with map inactive
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Floating In-App Toast Notification */}
       {toast && (
         <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
@@ -1576,45 +1696,87 @@ export default function Home() {
 
               <div className="pt-2">
                 <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-3">
-                  Device Push Alerts
+                  Location &amp; Alerts
                 </label>
 
-                <div
-                  className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                    isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-base">🔔</span>
-                    <div>
-                      <p
-                        className={`text-xs font-semibold ${
-                          isDark ? 'text-gray-200' : 'text-gray-800'
-                        }`}
-                      >
-                        Push Notifications
-                      </p>
-                      <p className="text-[10px] text-gray-400">
-                        {isPushEnabled ? 'Active on this device' : 'Currently turned off'}
-                      </p>
+                <div className="space-y-2.5">
+                  <div
+                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
+                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-base">📍</span>
+                      <div>
+                        <p
+                          className={`text-xs font-semibold ${
+                            isDark ? 'text-gray-200' : 'text-gray-800'
+                          }`}
+                        >
+                          GPS Location
+                        </p>
+                        <p className="text-[10px] text-gray-400">
+                          {isGpsEnabled ? 'Enabled for map & nearby' : 'Turned off (map inactive)'}
+                        </p>
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleGps}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        isGpsEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
+                      }`}
+                      role="switch"
+                      aria-checked={isGpsEnabled}
+                      aria-label="Toggle GPS Location"
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                          isGpsEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleTogglePush}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                      isPushEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
+                  <div
+                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
+                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
                     }`}
-                    role="switch"
-                    aria-checked={isPushEnabled}
                   >
-                    <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                        isPushEnabled ? 'translate-x-5' : 'translate-x-0'
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-base">🔔</span>
+                      <div>
+                        <p
+                          className={`text-xs font-semibold ${
+                            isDark ? 'text-gray-200' : 'text-gray-800'
+                          }`}
+                        >
+                          Push Notifications
+                        </p>
+                        <p className="text-[10px] text-gray-400">
+                          {isPushEnabled ? 'Active on this device' : 'Currently turned off'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleTogglePush}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        isPushEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
                       }`}
-                    />
-                  </button>
+                      role="switch"
+                      aria-checked={isPushEnabled}
+                      aria-label="Toggle Push Notifications"
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                          isPushEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
