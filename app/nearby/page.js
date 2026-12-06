@@ -29,6 +29,54 @@ function getDistanceMeters(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+function normalizePlaceName(name = '') {
+  return name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function deduplicatePlaces(places = [], maxSameSpotMeters = 100) {
+  const unique = []
+
+  for (const place of places) {
+    const lat = Number(place.lat)
+    const lng = Number(place.lng)
+    const normName = normalizePlaceName(place.name)
+
+    const isDuplicate = unique.some((existing) => {
+      if (existing.id && place.id && existing.id === place.id) return true
+
+      const exLat = Number(existing.lat)
+      const exLng = Number(existing.lng)
+      const hasCoords =
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        Number.isFinite(exLat) &&
+        Number.isFinite(exLng)
+
+      if (!hasCoords) {
+        return existing.normName && normName && existing.normName === normName
+      }
+
+      const dist = getDistanceMeters(lat, lng, exLat, exLng)
+      if (dist <= maxSameSpotMeters) return true
+      if (existing.normName && normName && existing.normName === normName && dist <= 500) {
+        return true
+      }
+
+      return false
+    })
+
+    if (!isDuplicate) {
+      unique.push({ ...place, normName })
+    }
+  }
+
+  return unique
+}
+
 function mapOsmCategory(tags = {}) {
   if (tags.shop === 'supermarket' || tags.shop === 'groceries' || tags.shop === 'convenience') {
     return 'Groceries'
@@ -44,21 +92,6 @@ function mapOsmCategory(tags = {}) {
 
 function inferCategoryFromText(text = '') {
   const lower = text.toLowerCase()
-  if (
-    lower.includes('grocer') ||
-    lower.includes('mart') ||
-    lower.includes('supermarket') ||
-    lower.includes('aeon') ||
-    lower.includes('jaya') ||
-    lower.includes('lotus') ||
-    text.includes('超市') ||
-    text.includes('杂货') ||
-    text.includes('雜貨') ||
-    text.includes('菜市场') ||
-    text.includes('菜市場')
-  ) {
-    return 'Groceries'
-  }
   if (
     lower.includes('cafe') ||
     lower.includes('coffee') ||
@@ -97,6 +130,31 @@ function inferCategoryFromText(text = '') {
   return 'Shopping'
 }
 
+function formatDistanceLabel(meters) {
+  if (!Number.isFinite(meters) || meters < 0) return ''
+  return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`
+}
+
+function formatDurationLabel(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return ''
+  const mins = Math.round(seconds / 60)
+  if (mins < 60) return `${mins} min`
+  const hrs = Math.floor(mins / 60)
+  const remMins = mins % 60
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`
+}
+
+function buildGoogleMapsPlaceUrl(place) {
+  const lat = Number(place?.lat)
+  const lng = Number(place?.lng)
+  const name = place?.name || ''
+  const query =
+    Number.isFinite(lat) && Number.isFinite(lng)
+      ? `${name} ${lat},${lng}`.trim()
+      : name
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`
+}
+
 export default function NearbyPlacesPage() {
   const [user, setUser] = useState(null)
   const [theme, setTheme] = useState(getInitialTheme)
@@ -107,6 +165,10 @@ export default function NearbyPlacesPage() {
   const [searchingGlobal, setSearchingGlobal] = useState(false)
   const [isSearchListOpen, setIsSearchListOpen] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
+
+  // Route state on Leaflet map
+  const [routeData, setRouteData] = useState(null)
+  const [loadingRoute, setLoadingRoute] = useState(false)
 
   const [radiusMeters, setRadiusMeters] = useState(300)
   const [coords, setCoords] = useState({ lat: 3.0438, lng: 101.6186 })
@@ -283,7 +345,7 @@ export default function NearbyPlacesPage() {
       try {
         const url = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(
           q
-        )}&bias=proximity:${refLng},${refLat}&lang=zh&limit=6&apiKey=${apiKey}`
+        )}&bias=proximity:${refLng},${refLat}&lang=zh&limit=12&apiKey=${apiKey}`
         const res = await fetch(url, { signal: controller.signal })
         const data = await res.json()
         if (cancelled) return
@@ -308,7 +370,7 @@ export default function NearbyPlacesPage() {
           }
         })
 
-        setSearchResults(formatted)
+        setSearchResults(deduplicatePlaces(formatted, 100).slice(0, 6))
       } catch (err) {
         if (err?.name !== 'AbortError' && !cancelled) {
           console.error('Geoapify search error:', err)
@@ -324,6 +386,93 @@ export default function NearbyPlacesPage() {
       controller.abort()
     }
   }, [searchQuery])
+
+  // Fetch driving route from current GPS to selected place when a place is chosen
+  useEffect(() => {
+    const targetLat = Number(selectedSearchPlace?.lat)
+    const targetLng = Number(selectedSearchPlace?.lng)
+
+    if (!selectedSearchPlace || !Number.isFinite(targetLat) || !Number.isFinite(targetLng)) {
+      setRouteData(null)
+      setLoadingRoute(false)
+      return
+    }
+
+    const { lat: startLat, lng: startLng } = latestCoordsRef.current
+    const fallbackMeters = Math.round(getDistanceMeters(startLat, startLng, targetLat, targetLng))
+    const fallbackPoints = [
+      [startLat, startLng],
+      [targetLat, targetLng],
+    ]
+
+    const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
+    if (!apiKey) {
+      setRouteData({
+        points: fallbackPoints,
+        distanceMeters: fallbackMeters,
+        durationSeconds: null,
+        isStraightLine: true,
+      })
+      return
+    }
+
+    const controller = new AbortController()
+    let cancelled = false
+    setLoadingRoute(true)
+
+    async function loadRoute() {
+      try {
+        const url = `https://api.geoapify.com/v1/routing?waypoints=${startLat},${startLng}|${targetLat},${targetLng}&mode=drive&apiKey=${apiKey}`
+        const res = await fetch(url, { signal: controller.signal })
+        const json = await res.json()
+        if (cancelled) return
+
+        const feature = json?.features?.[0]
+        const geometry = feature?.geometry
+        const props = feature?.properties || {}
+
+        let lineCoords = []
+        if (geometry?.type === 'LineString' && Array.isArray(geometry.coordinates)) {
+          lineCoords = geometry.coordinates.map(([lon, lat]) => [lat, lon])
+        } else if (geometry?.type === 'MultiLineString' && Array.isArray(geometry.coordinates)) {
+          lineCoords = geometry.coordinates.flat().map(([lon, lat]) => [lat, lon])
+        }
+
+        if (lineCoords.length >= 2) {
+          setRouteData({
+            points: lineCoords,
+            distanceMeters: Number.isFinite(props.distance) ? props.distance : fallbackMeters,
+            durationSeconds: Number.isFinite(props.time) ? props.time : null,
+            isStraightLine: false,
+          })
+        } else {
+          setRouteData({
+            points: fallbackPoints,
+            distanceMeters: fallbackMeters,
+            durationSeconds: null,
+            isStraightLine: true,
+          })
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError' && !cancelled) {
+          setRouteData({
+            points: fallbackPoints,
+            distanceMeters: fallbackMeters,
+            durationSeconds: null,
+            isStraightLine: true,
+          })
+        }
+      } finally {
+        if (!cancelled) setLoadingRoute(false)
+      }
+    }
+
+    loadRoute()
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [selectedSearchPlace])
 
   // Fetch nearby stores, cafes, and malls via Overpass API
   useEffect(() => {
@@ -363,7 +512,7 @@ export default function NearbyPlacesPage() {
           })
           .sort((a, b) => a.distance - b.distance)
 
-        setNearbyPlaces(elements)
+        setNearbyPlaces(deduplicatePlaces(elements, 80))
       } catch (err) {
         console.error('Overpass fetch error:', err)
       } finally {
@@ -377,7 +526,7 @@ export default function NearbyPlacesPage() {
     }
   }, [coords.lat, coords.lng, radiusMeters])
 
-  // Render Leaflet + Geoapify map
+  // Render Leaflet + Geoapify map (including route line when a place is selected)
   useEffect(() => {
     let active = true
 
@@ -461,20 +610,34 @@ export default function NearbyPlacesPage() {
         }).addTo(group)
       })
 
-      // Highlight searched place if user selected one
+      // Route line from GPS to selected location
+      if (routeData && Array.isArray(routeData.points) && routeData.points.length >= 2) {
+        const routeLine = L.polyline(routeData.points, {
+          color: '#2563eb',
+          weight: 4,
+          opacity: 0.88,
+          dashArray: routeData.isStraightLine ? '6 6' : undefined,
+        }).addTo(group)
+
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.fitBounds(routeLine.getBounds(), { padding: [28, 28] })
+        }
+      }
+
+      // Highlight selected place
       if (
         selectedSearchPlace &&
-        Number.isFinite(selectedSearchPlace.lat) &&
-        Number.isFinite(selectedSearchPlace.lng)
+        Number.isFinite(Number(selectedSearchPlace.lat)) &&
+        Number.isFinite(Number(selectedSearchPlace.lng))
       ) {
-        L.circleMarker([selectedSearchPlace.lat, selectedSearchPlace.lng], {
+        L.circleMarker([Number(selectedSearchPlace.lat), Number(selectedSearchPlace.lng)], {
           radius: 8,
           color: '#7c2d12',
           weight: 2,
           fillColor: '#fb923c',
           fillOpacity: 0.95,
         })
-          .bindPopup(`<b>Search: ${selectedSearchPlace.name}</b>`)
+          .bindPopup(`<b>Selected: ${selectedSearchPlace.name}</b>`)
           .addTo(group)
           .openPopup()
       }
@@ -497,7 +660,15 @@ export default function NearbyPlacesPage() {
     return () => {
       active = false
     }
-  }, [coords.lat, coords.lng, radiusMeters, savedPlaces, nearbyPlaces, selectedSearchPlace])
+  }, [
+    coords.lat,
+    coords.lng,
+    radiusMeters,
+    savedPlaces,
+    nearbyPlaces,
+    selectedSearchPlace,
+    routeData,
+  ])
 
   useEffect(() => {
     return () => {
@@ -568,14 +739,20 @@ export default function NearbyPlacesPage() {
   }
 
   const handlePreviewOnMap = (place) => {
-    setSelectedSearchPlace(place)
+    setSelectedSearchPlace({
+      ...place,
+      category: place.category || inferCategoryFromText(place.name || ''),
+    })
     setIsSearchListOpen(false)
-    if (mapInstanceRef.current && Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
-      mapInstanceRef.current.setView([place.lat, place.lng], 16)
-    }
+  }
+
+  const handleClearSelection = () => {
+    setSelectedSearchPlace(null)
+    setRouteData(null)
   }
 
   const isDark = theme === 'dark'
+  const selectedPinned = selectedSearchPlace ? isAlreadyPinned(selectedSearchPlace) : false
 
   return (
     <div
@@ -598,7 +775,7 @@ export default function NearbyPlacesPage() {
             Live map &amp; nearby places
           </h1>
           <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            Search any mall or store around you, pin them, and get notified when you enter or leave there.
+            Search any mall or store around you, preview the route, check Google Maps, and pin geofences.
           </p>
         </div>
 
@@ -654,14 +831,14 @@ export default function NearbyPlacesPage() {
         >
           <div className="flex items-center justify-between">
             <label className="text-xs font-bold">Search any mall or store to pin</label>
-            {searchQuery && (
+            {(searchQuery || selectedSearchPlace) && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('')
                   setSearchResults([])
                   setIsSearchListOpen(false)
-                  setSelectedSearchPlace(null)
+                  handleClearSelection()
                 }}
                 className="text-[11px] text-gray-400 hover:underline cursor-pointer"
               >
@@ -710,7 +887,7 @@ export default function NearbyPlacesPage() {
                         <p className="text-xs font-bold truncate">{place.name}</p>
                         <p className="text-[10px] text-gray-400 truncate mt-0.5">
                           {place.subtitle}
-                          {place.distance !== null ? ` · ${(place.distance / 1000).toFixed(1)} km` : ''}
+                          {place.distance !== null ? ` · ${formatDistanceLabel(place.distance)}` : ''}
                         </p>
                       </button>
 
@@ -739,7 +916,7 @@ export default function NearbyPlacesPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedSearchPlace(null)
+                  handleClearSelection()
                   mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                 }}
                 className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
@@ -782,6 +959,74 @@ export default function NearbyPlacesPage() {
             ref={mapContainerRef}
             className="h-64 w-full rounded-2xl overflow-hidden border border-black/10 z-0"
           />
+
+          {/* Selected Place Route & Google Maps Preview Bar */}
+          {selectedSearchPlace && (
+            <div
+              className={`p-3 rounded-2xl border space-y-2.5 ${
+                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200/80'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">{selectedSearchPlace.name}</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">
+                    {loadingRoute
+                      ? 'Calculating route...'
+                      : routeData
+                      ? `${routeData.isStraightLine ? 'Straight line' : 'Drive route'} · ${formatDistanceLabel(
+                          routeData.distanceMeters
+                        )}${
+                          routeData.durationSeconds
+                            ? ` · ~${formatDurationLabel(routeData.durationSeconds)}`
+                            : ''
+                        }`
+                      : 'Route preview'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="text-[11px] font-semibold text-gray-400 hover:underline shrink-0 cursor-pointer"
+                >
+                  Hide route
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <a
+                  href={buildGoogleMapsPlaceUrl(selectedSearchPlace)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`flex-1 text-center py-2 px-3 rounded-xl text-[11px] font-bold border ${
+                    isDark
+                      ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
+                      : 'bg-gray-50 border-gray-200 text-gray-800'
+                  }`}
+                >
+                  Photos &amp; Google Maps ↗
+                </a>
+
+                <button
+                  type="button"
+                  disabled={selectedPinned || pinningId === selectedSearchPlace.id}
+                  onClick={() => handlePinPlace(selectedSearchPlace)}
+                  className={`py-2 px-3.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                    selectedPinned
+                      ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
+                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
+                  }`}
+                >
+                  {selectedPinned
+                    ? 'Pinned ✓'
+                    : pinningId === selectedSearchPlace.id
+                    ? 'Pinning...'
+                    : 'Pin place'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Your Pinned Malls & Stores */}
@@ -805,7 +1050,9 @@ export default function NearbyPlacesPage() {
                     type="button"
                     onClick={() =>
                       handlePreviewOnMap({
+                        id: `saved-${sp.id}`,
                         name: sp.place_name,
+                        category: sp.category,
                         lat: Number(sp.latitude),
                         lng: Number(sp.longitude),
                       })
@@ -815,7 +1062,7 @@ export default function NearbyPlacesPage() {
                     <h3 className="text-sm font-bold truncate">{sp.place_name}</h3>
                     <p className="text-[11px] text-gray-400 mt-0.5">
                       {sp.category || 'Saved'} · {sp.radius_meters || 60}m zone ·{' '}
-                      {dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${dist} m`} away
+                      {formatDistanceLabel(dist)} away
                     </p>
                   </button>
 
