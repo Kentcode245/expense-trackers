@@ -166,13 +166,18 @@ export default function NearbyPlacesPage() {
   const [isSearchListOpen, setIsSearchListOpen] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
+  // Custom manual pin state (for untrackable spots at current GPS or tapped map coordinate)
+  const [isCustomPinOpen, setIsCustomPinOpen] = useState(false)
+  const [customPinName, setCustomPinName] = useState('')
+  const [customPinCategory, setCustomPinCategory] = useState('Food & drink')
+  const [customPinCoords, setCustomPinCoords] = useState(null)
+
   // Route state on Leaflet map
   const [routeData, setRouteData] = useState(null)
   const [loadingRoute, setLoadingRoute] = useState(false)
 
   const [radiusMeters, setRadiusMeters] = useState(300)
   const [coords, setCoords] = useState({ lat: 3.0438, lng: 101.6186 })
-  const [gpsStatus, setGpsStatus] = useState('Waiting for GPS...')
   const [savedPlaces, setSavedPlaces] = useState([])
   const [nearbyPlaces, setNearbyPlaces] = useState([])
   const [loadingPlaces, setLoadingPlaces] = useState(false)
@@ -291,20 +296,16 @@ export default function NearbyPlacesPage() {
   // Live GPS tracking
   useEffect(() => {
     if (typeof window === 'undefined' || !('geolocation' in navigator)) {
-      setGpsStatus('Geolocation not supported')
       return
     }
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const { latitude, longitude, accuracy } = pos.coords
+        const { latitude, longitude } = pos.coords
         setCoords({ lat: latitude, lng: longitude })
-        setGpsStatus(`Live GPS (±${Math.round(accuracy || 0)} m)`)
         evaluateGeofences(latitude, longitude)
       },
-      (err) => {
-        setGpsStatus(`Fallback location · ${err.message}`)
-      },
+      () => {},
       {
         enableHighAccuracy: true,
         maximumAge: 5000,
@@ -526,7 +527,7 @@ export default function NearbyPlacesPage() {
     }
   }, [coords.lat, coords.lng, radiusMeters])
 
-  // Render Leaflet + Geoapify map (including route line when a place is selected)
+  // Render Leaflet + Geoapify map (including route line & custom pin preview)
   useEffect(() => {
     let active = true
 
@@ -554,6 +555,14 @@ export default function NearbyPlacesPage() {
             : '&copy; OpenStreetMap contributors',
           maxZoom: 20,
         }).addTo(mapInstanceRef.current)
+
+        // Tap anywhere on the map to pinpoint an untrackable location
+        mapInstanceRef.current.on('click', (e) => {
+          const { lat, lng } = e.latlng
+          setCustomPinCoords({ lat, lng })
+          setIsCustomPinOpen(true)
+        })
+
         layersGroupRef.current = L.layerGroup().addTo(mapInstanceRef.current)
         hasCenteredOnceRef.current = true
       } else if (!hasCenteredOnceRef.current) {
@@ -582,6 +591,21 @@ export default function NearbyPlacesPage() {
         fillColor: '#ccf244',
         fillOpacity: 0.14,
       }).addTo(group)
+
+      // Custom pin draft marker when user taps map or opens "Pin current spot"
+      if (isCustomPinOpen) {
+        const draftLat = customPinCoords ? customPinCoords.lat : coords.lat
+        const draftLng = customPinCoords ? customPinCoords.lng : coords.lng
+        L.circleMarker([draftLat, draftLng], {
+          radius: 9,
+          color: '#7c2d12',
+          weight: 2.5,
+          fillColor: '#facc15',
+          fillOpacity: 0.95,
+        })
+          .bindPopup(`<b>New custom pin</b><br/>${customPinName.trim() || 'Name this spot above'}`)
+          .addTo(group)
+      }
 
       // Saved places + individual geofence circles
       savedPlaces.forEach((place) => {
@@ -668,6 +692,9 @@ export default function NearbyPlacesPage() {
     nearbyPlaces,
     selectedSearchPlace,
     routeData,
+    isCustomPinOpen,
+    customPinCoords,
+    customPinName,
   ])
 
   useEffect(() => {
@@ -695,7 +722,7 @@ export default function NearbyPlacesPage() {
   const handlePinPlace = async (place) => {
     if (!user) {
       setStatusMsg('Please sign in first to pin places.')
-      return
+      return false
     }
 
     setPinningId(place.id)
@@ -718,9 +745,37 @@ export default function NearbyPlacesPage() {
 
     if (error) {
       setStatusMsg(`Could not pin place: ${error.message}`)
+      return false
     } else {
       setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
       fetchSavedPlaces(user.id)
+      return true
+    }
+  }
+
+  const handleSaveCustomPin = async (e) => {
+    e.preventDefault()
+    const trimmedName = customPinName.trim()
+    if (!trimmedName) {
+      setStatusMsg('Enter a name for this spot first.')
+      return
+    }
+
+    const targetLat = customPinCoords ? customPinCoords.lat : coords.lat
+    const targetLng = customPinCoords ? customPinCoords.lng : coords.lng
+
+    const ok = await handlePinPlace({
+      id: 'custom-spot',
+      name: trimmedName,
+      category: customPinCategory,
+      lat: targetLat,
+      lng: targetLng,
+    })
+
+    if (ok) {
+      setCustomPinName('')
+      setCustomPinCoords(null)
+      setIsCustomPinOpen(false)
     }
   }
 
@@ -775,7 +830,7 @@ export default function NearbyPlacesPage() {
             Live map &amp; nearby places
           </h1>
           <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            Search any mall or store around you, preview the route, check Google Maps, and pin geofences.
+            Search any mall or store around you, or pinpoint &amp; name any spot directly when you arrive.
           </p>
         </div>
 
@@ -823,7 +878,7 @@ export default function NearbyPlacesPage() {
           </div>
         )}
 
-        {/* Global Search Box for Malls / Stores You Visit */}
+        {/* Global Search Box + Pin Untrackable Current Spot */}
         <div
           className={`rounded-3xl p-4 border shadow-xs space-y-3 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
@@ -866,9 +921,23 @@ export default function NearbyPlacesPage() {
               {searchingGlobal && searchResults.length === 0 ? (
                 <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
               ) : !searchingGlobal && searchResults.length === 0 ? (
-                <p className="text-[11px] text-gray-400 px-1">
-                  No places matched &ldquo;{searchQuery}&rdquo;.
-                </p>
+                <div className="px-1 space-y-2">
+                  <p className="text-[11px] text-gray-400">
+                    No places matched &ldquo;{searchQuery}&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomPinName(searchQuery.trim())
+                      setCustomPinCoords(null)
+                      setIsCustomPinOpen(true)
+                      setIsSearchListOpen(false)
+                    }}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
+                  >
+                    + Pin &ldquo;{searchQuery.trim()}&rdquo; at my current spot
+                  </button>
+                </div>
               ) : (
                 searchResults.map((place) => {
                   const pinned = isAlreadyPinned(place)
@@ -884,11 +953,21 @@ export default function NearbyPlacesPage() {
                         onClick={() => handlePreviewOnMap(place)}
                         className="min-w-0 text-left flex-1 cursor-pointer"
                       >
-                        <p className="text-xs font-bold truncate">{place.name}</p>
-                        <p className="text-[10px] text-gray-400 truncate mt-0.5">
-                          {place.subtitle}
-                          {place.distance !== null ? ` · ${formatDistanceLabel(place.distance)}` : ''}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-xs font-bold truncate">{place.name}</p>
+                          {place.distance !== null && (
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                                isDark
+                                  ? 'bg-[#1e2723] text-emerald-300'
+                                  : 'bg-gray-100 text-gray-700'
+                              }`}
+                            >
+                              {formatDistanceLabel(place.distance)}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-gray-400 truncate mt-0.5">{place.subtitle}</p>
                       </button>
 
                       <button
@@ -910,8 +989,81 @@ export default function NearbyPlacesPage() {
             </div>
           )}
 
+          {/* Custom Pin Form for Untrackable Spots */}
+          {isCustomPinOpen && (
+            <form
+              onSubmit={handleSaveCustomPin}
+              className={`p-3 rounded-2xl border space-y-2.5 ${
+                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold">
+                  {customPinCoords ? 'Name tapped map spot' : 'Name your current spot'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCustomPinOpen(false)
+                    setCustomPinCoords(null)
+                  }}
+                  className="text-[11px] text-gray-400 hover:underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <input
+                type="text"
+                placeholder="e.g. Kedai Kopi Puchong Jaya, Restoran..."
+                value={customPinName}
+                onChange={(e) => setCustomPinName(e.target.value)}
+                className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
+                  isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'
+                }`}
+              />
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={customPinCategory}
+                  onChange={(e) => setCustomPinCategory(e.target.value)}
+                  className={`flex-1 p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                    isDark ? 'bg-[#1e2723] text-gray-200' : 'bg-gray-100 text-gray-800'
+                  }`}
+                >
+                  <option value="Food & drink">Food &amp; drink</option>
+                  <option value="Shopping">Shopping</option>
+                  <option value="Groceries">Groceries</option>
+                  <option value="Other">Other</option>
+                </select>
+
+                <button
+                  type="submit"
+                  disabled={pinningId === 'custom-spot'}
+                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0"
+                >
+                  {pinningId === 'custom-spot' ? 'Saving...' : 'Save pin'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Controls Bar (Live GPS text removed) */}
           <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-gray-500/10">
-            <span className="text-gray-400 font-medium truncate">{gpsStatus}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomPinCoords(null)
+                if (!customPinName && searchQuery.trim()) {
+                  setCustomPinName(searchQuery.trim())
+                }
+                setIsCustomPinOpen((prev) => !prev)
+              }}
+              className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+            >
+              + Pin current spot
+            </button>
+
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -940,16 +1092,14 @@ export default function NearbyPlacesPage() {
           </div>
         </div>
 
-        {/* Live Leaflet + Geoapify Map */}
+        {/* Map Container (Leaflet + Geoapify header removed) */}
         <div
           className={`rounded-3xl p-3 border space-y-2.5 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#f7f8f4] border-[#eaebe5]'
           }`}
         >
           <div className="flex justify-between items-center px-1">
-            <span className="text-[10px] font-bold tracking-wider uppercase text-gray-400">
-              Live Map · Leaflet + Geoapify
-            </span>
+            <span className="text-[10px] text-gray-400">Tap map to pinpoint a spot</span>
             <span className="text-[10px] text-gray-400">
               {savedPlaces.length} pinned · {nearbyPlaces.length} nearby
             </span>
@@ -1059,10 +1209,18 @@ export default function NearbyPlacesPage() {
                     }
                     className="min-w-0 text-left flex-1 cursor-pointer"
                   >
-                    <h3 className="text-sm font-bold truncate">{sp.place_name}</h3>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h3 className="text-sm font-bold truncate">{sp.place_name}</h3>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                          isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        {formatDistanceLabel(dist)}
+                      </span>
+                    </div>
                     <p className="text-[11px] text-gray-400 mt-0.5">
-                      {sp.category || 'Saved'} · {sp.radius_meters || 60}m zone ·{' '}
-                      {formatDistanceLabel(dist)} away
+                      {sp.category || 'Saved'} · {sp.radius_meters || 60}m zone
                     </p>
                   </button>
 
@@ -1090,8 +1248,8 @@ export default function NearbyPlacesPage() {
                 isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
               }`}
             >
-              No matching places found within {radiusMeters}m. Try searching above or increasing the
-              radius.
+              No matching places found within {radiusMeters}m. Try searching above, increasing the
+              radius, or tapping &ldquo;+ Pin current spot&rdquo;.
             </div>
           ) : (
             nearbyPlaces.map((place) => {
@@ -1108,10 +1266,17 @@ export default function NearbyPlacesPage() {
                     onClick={() => handlePreviewOnMap(place)}
                     className="min-w-0 text-left flex-1 cursor-pointer"
                   >
-                    <h3 className="text-sm font-bold truncate">{place.name}</h3>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      {place.category} · {place.distance} m away
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h3 className="text-sm font-bold truncate">{place.name}</h3>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                          isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        {formatDistanceLabel(place.distance)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-400 mt-0.5">{place.category}</p>
                   </button>
 
                   <button
