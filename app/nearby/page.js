@@ -200,6 +200,29 @@ export default function NearbyPlacesPage() {
     savedPlacesRef.current = savedPlaces
   }, [savedPlaces])
 
+  // Sync pinned spots to Android WebView bridge for background enter/exit geofence notifications
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const bridge = window.AndroidApp
+    if (bridge && typeof bridge.syncPinnedPlaces === 'function') {
+      try {
+        bridge.syncPinnedPlaces(
+          JSON.stringify(
+            savedPlaces.map((p) => ({
+              id: String(p.id),
+              name: p.place_name,
+              lat: Number(p.latitude),
+              lng: Number(p.longitude),
+              radiusMeters: Number(p.radius_meters || 60),
+            }))
+          )
+        )
+      } catch (err) {
+        console.error('Failed to sync pinned places to AndroidApp:', err)
+      }
+    }
+  }, [savedPlaces])
+
   useEffect(() => {
     latestCoordsRef.current = coords
   }, [coords])
@@ -1048,7 +1071,7 @@ export default function NearbyPlacesPage() {
             </form>
           )}
 
-          {/* Controls Bar (Live GPS text removed) */}
+          {/* Controls Bar */}
           <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-gray-500/10">
             <button
               type="button"
@@ -1092,7 +1115,7 @@ export default function NearbyPlacesPage() {
           </div>
         </div>
 
-        {/* Map Container (Leaflet + Geoapify header removed) */}
+        {/* Map Container */}
         <div
           className={`rounded-3xl p-3 border space-y-2.5 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#f7f8f4] border-[#eaebe5]'
