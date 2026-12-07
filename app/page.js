@@ -142,6 +142,9 @@ export default function Home() {
   const [filteredTransactions, setFilteredTransactions] = useState([])
   const [showAllHistory, setShowAllHistory] = useState(false)
 
+  // Selected transaction for full details modal
+  const [selectedTransaction, setSelectedTransaction] = useState(null)
+
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
   const [type, setType] = useState('expense')
@@ -719,6 +722,9 @@ export default function Home() {
       .eq('user_id', user.id)
     if (error) alert('Error deleting transaction: ' + error.message)
     else {
+      if (selectedTransaction?.id === id) {
+        setSelectedTransaction(null)
+      }
       showToast('Transaction removed successfully.', 'Removed')
       fetchAllTransactions(user.id)
     }
@@ -889,7 +895,7 @@ export default function Home() {
               aria-label="Open settings"
             >
               <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
+                <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l-2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
               </svg>
             </button>
             <button
@@ -1350,11 +1356,11 @@ export default function Home() {
               isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
             }`}
           >
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <select
                 value={filterCategory}
                 onChange={(e) => setFilterCategory(e.target.value)}
-                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer truncate ${
+                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
                   isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
                 }`}
               >
@@ -1371,7 +1377,7 @@ export default function Home() {
               <select
                 value={timePreset}
                 onChange={(e) => handleTimePresetChange(e.target.value)}
-                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer truncate ${
+                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
                   isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
                 }`}
               >
@@ -1450,7 +1456,21 @@ export default function Home() {
                   {visibleTransactions.map((t) => {
                     const convertedAmount = Number(t.amount) * currentRate
                     return (
-                      <div key={t.id} className="py-3.5 flex items-center justify-between gap-2.5">
+                      <div
+                        key={t.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedTransaction(t)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setSelectedTransaction(t)
+                          }
+                        }}
+                        className={`py-3.5 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                          isDark ? 'hover:bg-[#24302b]' : 'hover:bg-[#f8f9f5]'
+                        }`}
+                      >
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div
                             className={`w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0 ${
@@ -1496,7 +1516,10 @@ export default function Home() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleDelete(t.id)}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleDelete(t.id)
+                            }}
                             aria-label={`Delete ${t.description}`}
                             title="Delete transaction"
                             className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
@@ -1545,6 +1568,145 @@ export default function Home() {
           </div>
         </div>
       </main>
+
+      {/* Transaction Details Modal */}
+      {selectedTransaction && (
+        <div
+          onClick={() => setSelectedTransaction(null)}
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 ${
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-white border-gray-100 text-gray-900'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
+                    isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
+                  }`}
+                >
+                  {getCategoryIcon(selectedTransaction.category, selectedTransaction.type)}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                    Transaction Details
+                  </p>
+                  <p
+                    className={`text-lg font-bold tabular-nums mt-0.5 ${
+                      selectedTransaction.type === 'income'
+                        ? isDark
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700'
+                        : isDark
+                        ? 'text-rose-400'
+                        : 'text-rose-600'
+                    }`}
+                  >
+                    {selectedTransaction.type === 'income' ? '+' : '-'}
+                    {currentSymbol}
+                    {Math.abs(Number(selectedTransaction.amount) * currentRate).toFixed(2)}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedTransaction(null)}
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
+                  isDark
+                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+                aria-label="Close transaction details"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              className={`rounded-2xl p-4 space-y-3 border ${
+                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
+              }`}
+            >
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                  Name
+                </p>
+                <p
+                  className={`text-sm font-semibold mt-0.5 wrap-break-word ${
+                    isDark ? 'text-gray-100' : 'text-gray-900'
+                  }`}
+                >
+                  {selectedTransaction.description}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-gray-700/20">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Category
+                  </p>
+                  <p
+                    className={`text-xs font-semibold mt-0.5 ${
+                      isDark ? 'text-gray-200' : 'text-gray-800'
+                    }`}
+                  >
+                    {selectedTransaction.category || 'General'}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Date
+                  </p>
+                  <p
+                    className={`text-xs font-semibold mt-0.5 tabular-nums ${
+                      isDark ? 'text-gray-200' : 'text-gray-800'
+                    }`}
+                  >
+                    {new Date(selectedTransaction.created_at).toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleDelete(selectedTransaction.id)}
+                className={`px-4 py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900/80'
+                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                }`}
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedTransaction(null)}
+                className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
+                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                }`}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* GPS Off Prompt Modal When Clicking Nearby */}
       {isGpsPromptOpen && (
