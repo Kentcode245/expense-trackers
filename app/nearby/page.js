@@ -286,6 +286,7 @@ export default function NearbyPlacesPage() {
   const latestCoordsRef = useRef(coords)
   const hasCenteredOnceRef = useRef(false)
   const fittedRouteKeyRef = useRef(null)
+  const userMovedMapRef = useRef(false)
 
   const mapSectionRef = useRef(null)
   const mapContainerRef = useRef(null)
@@ -368,6 +369,7 @@ export default function NearbyPlacesPage() {
       localStorage.setItem(getGpsPrefKey(user?.id), 'true')
     }
     hasCenteredOnceRef.current = false
+    userMovedMapRef.current = false
     setHasGpsFix(false)
     setGpsEnabled(true)
     setStatusMsg('GPS turned on. Locating your position...')
@@ -469,7 +471,12 @@ export default function NearbyPlacesPage() {
       setCoords({ lat: latitude, lng: longitude })
       setHasGpsFix(true)
       evaluateGeofences(latitude, longitude)
-      if (mapInstanceRef.current && !hasCenteredOnceRef.current && !selectedSearchPlace) {
+      if (
+        mapInstanceRef.current &&
+        !hasCenteredOnceRef.current &&
+        !userMovedMapRef.current &&
+        !selectedSearchPlace
+      ) {
         mapInstanceRef.current.setView([latitude, longitude], 16)
         hasCenteredOnceRef.current = true
       }
@@ -723,6 +730,7 @@ export default function NearbyPlacesPage() {
       layersGroupRef.current = null
       hasCenteredOnceRef.current = false
       fittedRouteKeyRef.current = null
+      userMovedMapRef.current = false
     }
   }, [gpsEnabled])
 
@@ -765,6 +773,14 @@ export default function NearbyPlacesPage() {
           maxZoom: 20,
         }).addTo(mapInstanceRef.current)
 
+        mapInstanceRef.current.on('movestart', () => {
+          userMovedMapRef.current = true
+        })
+
+        mapInstanceRef.current.on('zoomstart', () => {
+          userMovedMapRef.current = true
+        })
+
         mapInstanceRef.current.on('click', (e) => {
           const { lat, lng } = e.latlng
           setCustomPinCoords({ lat, lng })
@@ -777,7 +793,12 @@ export default function NearbyPlacesPage() {
         if (hasGpsFix) {
           hasCenteredOnceRef.current = true
         }
-      } else if (hasGpsFix && !hasCenteredOnceRef.current && !selectedSearchPlace) {
+      } else if (
+        hasGpsFix &&
+        !hasCenteredOnceRef.current &&
+        !userMovedMapRef.current &&
+        !selectedSearchPlace
+      ) {
         mapInstanceRef.current.setView([coords.lat, coords.lng], 16)
         hasCenteredOnceRef.current = true
       }
@@ -879,7 +900,12 @@ export default function NearbyPlacesPage() {
             ? `${selectedSearchPlace?.id || ''}:${targetLat.toFixed(6)},${targetLng.toFixed(6)}`
             : null
 
-        if (mapInstanceRef.current && routeKey && fittedRouteKeyRef.current !== routeKey) {
+        if (
+          mapInstanceRef.current &&
+          routeKey &&
+          fittedRouteKeyRef.current !== routeKey &&
+          !userMovedMapRef.current
+        ) {
           fittedRouteKeyRef.current = routeKey
           hasCenteredOnceRef.current = true
           mapInstanceRef.current.fitBounds(routeLine.getBounds(), { padding: [28, 28] })
@@ -907,7 +933,12 @@ export default function NearbyPlacesPage() {
           .addTo(group)
           .openPopup()
 
-        if (mapInstanceRef.current && !routeData && fittedRouteKeyRef.current !== focusKey) {
+        if (
+          mapInstanceRef.current &&
+          !routeData &&
+          fittedRouteKeyRef.current !== focusKey &&
+          !userMovedMapRef.current
+        ) {
           fittedRouteKeyRef.current = focusKey
           hasCenteredOnceRef.current = true
           mapInstanceRef.current.setView([sLat, sLng], 16)
@@ -962,9 +993,6 @@ export default function NearbyPlacesPage() {
     if (typeof window === 'undefined') return
     requestAnimationFrame(() => {
       mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      setTimeout(() => {
-        mapInstanceRef.current?.invalidateSize()
-      }, 300)
     })
   }, [])
 
@@ -1100,6 +1128,7 @@ export default function NearbyPlacesPage() {
     if (!resolved) return
 
     fittedRouteKeyRef.current = null
+    userMovedMapRef.current = false
     setPreviewDraftPlace(resolved)
     setSelectedSearchPlace(resolved)
     setStatusMsg(
@@ -1161,6 +1190,7 @@ export default function NearbyPlacesPage() {
   const handlePreviewOnMap = (place, { shouldScroll = false } = {}) => {
     fittedRouteKeyRef.current = null
     hasCenteredOnceRef.current = true
+    userMovedMapRef.current = false
     setSelectedSearchPlace({
       ...place,
       category: place.category || inferCategoryFromText(place.name || ''),
@@ -1173,6 +1203,7 @@ export default function NearbyPlacesPage() {
 
   const handleClearSelection = () => {
     fittedRouteKeyRef.current = null
+    userMovedMapRef.current = false
     setSelectedSearchPlace(null)
     setPreviewDraftPlace(null)
     setRouteData(null)
@@ -1642,7 +1673,7 @@ export default function NearbyPlacesPage() {
           ) : (
             <div
               ref={mapContainerRef}
-              style={{ touchAction: 'manipulation' }}
+              style={{ touchAction: 'none' }}
               className="h-64 w-full rounded-2xl overflow-hidden border border-black/10 z-0"
             />
           )}
