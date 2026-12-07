@@ -815,7 +815,7 @@ export default function NearbyPlacesPage() {
         fillColor: '#ccf244',
         fillOpacity: 1,
       })
-        .bindPopup('My GPS location')
+        .bindPopup('My GPS location', { autoPan: false })
         .addTo(group)
 
       L.circle([coords.lat, coords.lng], {
@@ -852,7 +852,8 @@ export default function NearbyPlacesPage() {
           fillOpacity: 0.95,
         })
           .bindPopup(
-            `<b>Draft pin: ${customPinName.trim() || previewDraftPlace?.name || 'Spot'}</b>`
+            `<b>Draft pin: ${customPinName.trim() || previewDraftPlace?.name || 'Spot'}</b>`,
+            { autoPan: false }
           )
           .addTo(group)
       }
@@ -871,7 +872,9 @@ export default function NearbyPlacesPage() {
           fillColor: '#22c55e',
           fillOpacity: 0.95,
         })
-          .bindPopup(`<b>Pinned: ${place.place_name}</b><br/>Geofence: ${pRad}m`)
+          .bindPopup(`<b>Pinned: ${place.place_name}</b><br/>Geofence: ${pRad}m`, {
+            autoPan: false,
+          })
           .addTo(group)
 
         L.circle([pLat, pLng], {
@@ -912,7 +915,7 @@ export default function NearbyPlacesPage() {
         }
       }
 
-      // Highlight selected place
+      // Highlight selected place (autoPan: false + one-time popup focus guard)
       if (
         selectedSearchPlace &&
         Number.isFinite(Number(selectedSearchPlace.lat)) &&
@@ -921,27 +924,28 @@ export default function NearbyPlacesPage() {
         const sLat = Number(selectedSearchPlace.lat)
         const sLng = Number(selectedSearchPlace.lng)
         const focusKey = `${selectedSearchPlace?.id || ''}:${sLat.toFixed(6)},${sLng.toFixed(6)}`
+        const shouldFocusNow =
+          mapInstanceRef.current &&
+          fittedRouteKeyRef.current !== focusKey &&
+          !userMovedMapRef.current
 
-        L.circleMarker([sLat, sLng], {
+        const selectedMarker = L.circleMarker([sLat, sLng], {
           radius: 8,
           color: '#7c2d12',
           weight: 2,
           fillColor: '#fb923c',
           fillOpacity: 0.95,
         })
-          .bindPopup(`<b>Selected: ${selectedSearchPlace.name}</b>`)
+          .bindPopup(`<b>Selected: ${selectedSearchPlace.name}</b>`, { autoPan: false })
           .addTo(group)
-          .openPopup()
 
-        if (
-          mapInstanceRef.current &&
-          !routeData &&
-          fittedRouteKeyRef.current !== focusKey &&
-          !userMovedMapRef.current
-        ) {
+        if (shouldFocusNow) {
           fittedRouteKeyRef.current = focusKey
           hasCenteredOnceRef.current = true
-          mapInstanceRef.current.setView([sLat, sLng], 16)
+          selectedMarker.openPopup()
+          if (!routeData) {
+            mapInstanceRef.current.setView([sLat, sLng], 16)
+          }
         }
       }
 
@@ -954,7 +958,9 @@ export default function NearbyPlacesPage() {
           fillColor: '#38bdf8',
           fillOpacity: 0.9,
         })
-          .bindPopup(`<b>${place.name}</b><br/>${place.category} · ${place.distance}m`)
+          .bindPopup(`<b>${place.name}</b><br/>${place.category} · ${place.distance}m`, {
+            autoPan: false,
+          })
           .addTo(group)
       })
     }
