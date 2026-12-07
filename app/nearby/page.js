@@ -921,11 +921,11 @@ export default function NearbyPlacesPage() {
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased pb-24 ${
+      className={`min-h-screen font-sans antialiased pb-32 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-white text-[#1c2a23]'
       }`}
     >
-      <main className="max-w-md mx-auto px-4 pt-12 space-y-5">
+      <main className="max-w-md mx-auto px-4 pt-10 space-y-5">
         <Link
           href="/"
           className={`text-xs font-semibold flex items-center gap-1 ${
@@ -936,10 +936,10 @@ export default function NearbyPlacesPage() {
         </Link>
 
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
             Live map &amp; nearby places
           </h1>
-          <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+          <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {gpsEnabled
               ? 'Search any mall or store around you, or pinpoint & name any spot directly when you arrive.'
               : 'GPS is turned off — map is inactive until location is enabled.'}
@@ -1016,7 +1016,7 @@ export default function NearbyPlacesPage() {
 
           <input
             type="text"
-            placeholder="e.g. IOI Mall Puchong, Village Grocer, 咖啡 / 超市..."
+            placeholder="Search mall, store, or 咖啡 / 超市..."
             value={searchQuery}
             onFocus={() => {
               if (searchQuery.trim().length >= 2) setIsSearchListOpen(true)
@@ -1162,8 +1162,8 @@ export default function NearbyPlacesPage() {
             </form>
           )}
 
-          {/* Single-line Controls Bar on Mobile */}
-          <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-500/10">
+          {/* Mobile-friendly Controls Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10">
             <button
               type="button"
               disabled={!gpsEnabled}
@@ -1174,7 +1174,7 @@ export default function NearbyPlacesPage() {
                 }
                 setIsCustomPinOpen((prev) => !prev)
               }}
-              className={`px-2 py-1.5 rounded-lg text-[10px] leading-none font-bold whitespace-nowrap shrink-0 ${
+              className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 ${
                 gpsEnabled
                   ? 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
                   : 'bg-gray-200/70 text-gray-400 cursor-not-allowed'
@@ -1183,7 +1183,7 @@ export default function NearbyPlacesPage() {
               + Pin current spot
             </button>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 disabled={!gpsEnabled}
@@ -1191,7 +1191,7 @@ export default function NearbyPlacesPage() {
                   handleClearSelection()
                   mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                 }}
-                className={`px-2 py-1.5 rounded-lg text-[10px] leading-none font-bold whitespace-nowrap shrink-0 ${
+                className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 ${
                   !gpsEnabled
                     ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
                     : isDark
@@ -1205,7 +1205,7 @@ export default function NearbyPlacesPage() {
                 disabled={!gpsEnabled}
                 value={radiusMeters}
                 onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className={`px-2 py-1 rounded-lg text-[10px] leading-tight font-bold whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs leading-tight font-bold whitespace-nowrap shrink-0 ${
                   !gpsEnabled
                     ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
                     : isDark
@@ -1223,22 +1223,22 @@ export default function NearbyPlacesPage() {
 
         {/* Map Container or Inactive GPS State */}
         <div
-          className={`rounded-3xl p-3 border space-y-2.5 ${
+          className={`rounded-3xl p-3.5 border space-y-2.5 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#f7f8f4] border-[#eaebe5]'
           }`}
         >
-          <div className="flex justify-between items-center px-1">
-            <span className="text-[10px] text-gray-400">
+          <div className="flex justify-between items-center gap-2 px-1">
+            <span className="text-[11px] text-gray-400 truncate">
               {gpsEnabled ? 'Centered on My GPS · Tap map to pin' : 'Map inactive · GPS off'}
             </span>
-            <span className="text-[10px] text-gray-400">
+            <span className="text-[11px] text-gray-400 whitespace-nowrap shrink-0">
               {savedPlaces.length} pinned · {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
             </span>
           </div>
 
           {!gpsEnabled ? (
             <div
-              className={`h-64 w-full rounded-2xl border border-dashed flex flex-col items-center justify-center p-5 text-center space-y-2.5 ${
+              className={`min-h-64 w-full rounded-2xl border border-dashed flex flex-col items-center justify-center p-5 text-center space-y-2.5 ${
                 isDark
                   ? 'bg-[#151c19] border-amber-500/40 text-gray-200'
                   : 'bg-amber-50/75 border-amber-300 text-gray-800'
@@ -1253,20 +1253,20 @@ export default function NearbyPlacesPage() {
               <p className="text-xs font-bold">
                 Live map and nearby scan are disabled while GPS is off
               </p>
-              <p className="text-[11px] text-gray-400 max-w-xs">
+              <p className="text-[11px] text-gray-400 max-w-xs leading-relaxed">
                 Turn on GPS location to view the interactive map, scan nearby places, and pin spots.
               </p>
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
                 <button
                   type="button"
                   onClick={handleEnableGpsNow}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
                 >
                   Turn on GPS now
                 </button>
                 <Link
                   href="/"
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold ${
+                  className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
                     isDark
                       ? 'bg-[#1e2723] text-gray-300 border border-gray-700'
                       : 'bg-white text-gray-700 border border-gray-200'
