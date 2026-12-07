@@ -147,7 +147,6 @@ function parseGoogleMapsCoords(input = '') {
   const cleaned = input.trim()
   if (!cleaned) return null
 
-  // 1. Explicit Google Maps URL coordinates (@lat,lng or !3dlat!4dlng)
   const atMatch = cleaned.match(/@\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/)
   if (atMatch) {
     const lat = Number(atMatch[1])
@@ -180,15 +179,13 @@ function parseGoogleMapsCoords(input = '') {
     }
   }
 
-  // Reject obvious street/location addresses that happen to contain house/lot/unit numbers
   const looksLikeAddress =
-    /\b(jalan|jln|lorong|lrg|persiaran|lebuh|taman|bandar|kampung|kg|mukim|daerah|negeri|selangor|kuala lumpur|putrajaya|johor|penang|perak|kedah|kelantan|terengganu|pahang|melaka|sabah|sarawak|malaysia|street|st|road|rd|avenue|ave|boulevard|blvd|lot|no|block|blk|unit|level|floor|suite|suite|plaza|mall)\b/i.test(
+    /\b(jalan|jln|lorong|lrg|persiaran|lebuh|taman|bandar|kampung|kg|mukim|daerah|negeri|selangor|kuala lumpur|putrajaya|johor|penang|perak|kedah|kelantan|terengganu|pahang|melaka|sabah|sarawak|malaysia|street|st|road|rd|avenue|ave|boulevard|blvd|lot|no|block|blk|unit|level|floor|suite|plaza|mall|batu)\b/i.test(
       cleaned
     ) || /[\u4e00-\u9fff]/.test(cleaned)
 
   if (looksLikeAddress) return null
 
-  // 2. Standalone coordinate pair (e.g., "3.0468375, 101.3184723" or "3.0468, 101.3185")
   const pairMatch = cleaned.match(
     /^\s*([+-]?\d+(?:\.\d+)?)\s*(?:°|\s*[NnSs])?\s*[,;\s]\s*([+-]?\d+(?:\.\d+)?)\s*(?:°|\s*[EeWw])?\s*$/
   )
@@ -199,7 +196,6 @@ function parseGoogleMapsCoords(input = '') {
   const hasDecimal = rawLatStr.includes('.') || rawLngStr.includes('.')
   const hasHemisphere = /[NnSsEeWw°]/.test(cleaned)
 
-  // Avoid treating two plain whole numbers as coordinates unless explicitly marked
   if (!hasDecimal && !hasHemisphere) return null
 
   let lat = Number(rawLatStr)
@@ -232,7 +228,9 @@ function formatPinnedSummary(count) {
 }
 
 function buildGoogleMapsSearchUrl(queryText = '') {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryText.trim())}`
+  const trimmed = queryText.trim()
+  if (!trimmed) return 'https://www.google.com/maps'
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(trimmed)}`
 }
 
 function buildGoogleMapsPlaceUrl(place) {
@@ -287,7 +285,9 @@ export default function NearbyPlacesPage() {
   const savedPlacesRef = useRef([])
   const latestCoordsRef = useRef(coords)
   const hasCenteredOnceRef = useRef(false)
+  const fittedRouteKeyRef = useRef(null)
 
+  const mapSectionRef = useRef(null)
   const mapContainerRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const layersGroupRef = useRef(null)
@@ -505,7 +505,6 @@ export default function NearbyPlacesPage() {
     if (q.length < 2) {
       setSearchResults([])
       setSearchingGlobal(false)
-      setIsSearchListOpen(false)
       return
     }
 
@@ -723,10 +722,11 @@ export default function NearbyPlacesPage() {
       mapInstanceRef.current = null
       layersGroupRef.current = null
       hasCenteredOnceRef.current = false
+      fittedRouteKeyRef.current = null
     }
   }, [gpsEnabled])
 
-  // Render Leaflet + Geoapify map only when GPS is enabled
+  // Render Leaflet + Geoapify map only when GPS is enabled (free zoom/pan preserved)
   useEffect(() => {
     if (!gpsEnabled) return
     let active = true
@@ -748,7 +748,16 @@ export default function NearbyPlacesPage() {
         : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 
       if (!mapInstanceRef.current) {
-        mapInstanceRef.current = L.map(mapContainerRef.current).setView([coords.lat, coords.lng], 16)
+        mapInstanceRef.current = L.map(mapContainerRef.current, {
+          dragging: true,
+          touchZoom: true,
+          scrollWheelZoom: true,
+          doubleClickZoom: true,
+          boxZoom: true,
+          keyboard: true,
+          zoomControl: true,
+        }).setView([coords.lat, coords.lng], 16)
+
         L.tileLayer(tileUrl, {
           attribution: apiKey
             ? 'Powered by <a href="https://www.geoapify.com/">Geoapify</a> | &copy; OpenStreetMap'
@@ -854,7 +863,7 @@ export default function NearbyPlacesPage() {
         }).addTo(group)
       })
 
-      // Route line from GPS to selected location
+      // Route line from GPS to selected location (fits bounds once per newly selected spot)
       if (routeData && Array.isArray(routeData.points) && routeData.points.length >= 2) {
         const routeLine = L.polyline(routeData.points, {
           color: '#2563eb',
@@ -863,7 +872,16 @@ export default function NearbyPlacesPage() {
           dashArray: routeData.isStraightLine ? '6 6' : undefined,
         }).addTo(group)
 
-        if (mapInstanceRef.current) {
+        const targetLat = Number(selectedSearchPlace?.lat)
+        const targetLng = Number(selectedSearchPlace?.lng)
+        const routeKey =
+          Number.isFinite(targetLat) && Number.isFinite(targetLng)
+            ? `${selectedSearchPlace?.id || ''}:${targetLat.toFixed(6)},${targetLng.toFixed(6)}`
+            : null
+
+        if (mapInstanceRef.current && routeKey && fittedRouteKeyRef.current !== routeKey) {
+          fittedRouteKeyRef.current = routeKey
+          hasCenteredOnceRef.current = true
           mapInstanceRef.current.fitBounds(routeLine.getBounds(), { padding: [28, 28] })
         }
       }
@@ -874,7 +892,11 @@ export default function NearbyPlacesPage() {
         Number.isFinite(Number(selectedSearchPlace.lat)) &&
         Number.isFinite(Number(selectedSearchPlace.lng))
       ) {
-        L.circleMarker([Number(selectedSearchPlace.lat), Number(selectedSearchPlace.lng)], {
+        const sLat = Number(selectedSearchPlace.lat)
+        const sLng = Number(selectedSearchPlace.lng)
+        const focusKey = `${selectedSearchPlace?.id || ''}:${sLat.toFixed(6)},${sLng.toFixed(6)}`
+
+        L.circleMarker([sLat, sLng], {
           radius: 8,
           color: '#7c2d12',
           weight: 2,
@@ -884,6 +906,12 @@ export default function NearbyPlacesPage() {
           .bindPopup(`<b>Selected: ${selectedSearchPlace.name}</b>`)
           .addTo(group)
           .openPopup()
+
+        if (mapInstanceRef.current && !routeData && fittedRouteKeyRef.current !== focusKey) {
+          fittedRouteKeyRef.current = focusKey
+          hasCenteredOnceRef.current = true
+          mapInstanceRef.current.setView([sLat, sLng], 16)
+        }
       }
 
       // Nearby Overpass places
@@ -928,6 +956,16 @@ export default function NearbyPlacesPage() {
         mapInstanceRef.current = null
       }
     }
+  }, [])
+
+  const scrollToLiveMap = useCallback(() => {
+    if (typeof window === 'undefined') return
+    requestAnimationFrame(() => {
+      mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTimeout(() => {
+        mapInstanceRef.current?.invalidateSize()
+      }, 300)
+    })
   }, [])
 
   const isAlreadyPinned = (place) => {
@@ -982,7 +1020,7 @@ export default function NearbyPlacesPage() {
     const rawInput = addressOrCoordsInput.trim()
 
     if (!trimmedName && !rawInput && !customPinCoords && !gpsEnabled) {
-      setStatusMsg('Paste an address or Google Maps coordinates first.')
+      setStatusMsg('Paste a full address or Google Maps coordinates first.')
       return null
     }
 
@@ -1061,18 +1099,20 @@ export default function NearbyPlacesPage() {
     const resolved = await resolveLocationForDraft()
     if (!resolved) return
 
+    fittedRouteKeyRef.current = null
     setPreviewDraftPlace(resolved)
     setSelectedSearchPlace(resolved)
     setStatusMsg(
-      `Resolved ${resolved.lat.toFixed(5)}, ${resolved.lng.toFixed(5)} — check route on map before pinning.`
+      `Resolved ${resolved.lat.toFixed(5)}, ${resolved.lng.toFixed(5)} — zoom or drag map freely before pinning.`
     )
+    scrollToLiveMap()
   }
 
   const handleSaveCustomPin = async (e) => {
     e.preventDefault()
     const trimmedName = customPinName.trim()
     if (!trimmedName) {
-      setStatusMsg('Enter a name for this spot first.')
+      setStatusMsg('Enter a spot name first.')
       return
     }
 
@@ -1118,15 +1158,21 @@ export default function NearbyPlacesPage() {
     }
   }
 
-  const handlePreviewOnMap = (place) => {
+  const handlePreviewOnMap = (place, { shouldScroll = false } = {}) => {
+    fittedRouteKeyRef.current = null
+    hasCenteredOnceRef.current = true
     setSelectedSearchPlace({
       ...place,
       category: place.category || inferCategoryFromText(place.name || ''),
     })
     setIsSearchListOpen(false)
+    if (shouldScroll) {
+      scrollToLiveMap()
+    }
   }
 
   const handleClearSelection = () => {
+    fittedRouteKeyRef.current = null
     setSelectedSearchPlace(null)
     setPreviewDraftPlace(null)
     setRouteData(null)
@@ -1165,8 +1211,8 @@ export default function NearbyPlacesPage() {
           </h1>
           <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {gpsEnabled
-              ? 'Search any mall or store around you, or paste an address / Maps link to preview the route before pinning.'
-              : 'GPS is turned off — paste an address or Google Maps coordinates to preview or turn GPS back on.'}
+              ? 'Search any mall or store around you, or paste a full address / Maps link to preview the route before pinning.'
+              : 'GPS is turned off — paste a full address or Google Maps coordinates to preview or turn GPS back on.'}
           </p>
         </div>
 
@@ -1222,7 +1268,7 @@ export default function NearbyPlacesPage() {
         >
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-bold">Search any mall or store to pin</label>
-            {(searchQuery || selectedSearchPlace) && (
+            {(searchQuery || selectedSearchPlace || isSearchListOpen) && (
               <button
                 type="button"
                 onClick={() => {
@@ -1241,86 +1287,89 @@ export default function NearbyPlacesPage() {
 
           <input
             type="text"
-            placeholder="Search mall, store, or 咖啡 / 超市..."
+            placeholder="Search any mall, store or cafe"
             value={searchQuery}
-            onFocus={() => {
-              if (searchQuery.trim().length >= 2) setIsSearchListOpen(true)
+            onFocus={() => setIsSearchListOpen(true)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value)
+              setIsSearchListOpen(true)
             }}
-            onChange={(e) => setSearchQuery(e.target.value)}
             className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
               isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'
             }`}
           />
 
-          {/* Search Results Cards */}
-          {searchQuery.trim().length >= 2 && isSearchListOpen && (
+          {/* Search Options & Results Cards (shown whenever search bar is focused or has results) */}
+          {isSearchListOpen && (
             <div className="space-y-2 pt-1">
               {searchingGlobal && searchResults.length === 0 ? (
                 <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
               ) : (
                 <>
-                  <div
-                    className={`space-y-2 ${
-                      showAllSearchSlots ? 'max-h-[26rem] overflow-y-auto pr-1' : ''
-                    }`}
-                  >
-                    {visibleSearchResults.map((place) => {
-                      const pinned = isAlreadyPinned(place)
-                      return (
-                        <div
-                          key={place.id}
-                          className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
-                            isDark
-                              ? 'bg-[#151c19] border-gray-800'
-                              : 'bg-white border-gray-200/80'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewOnMap(place)}
-                            className="min-w-0 text-left flex-1 cursor-pointer"
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="text-xs font-bold leading-snug break-words">
-                                {place.name}
-                              </p>
-                              {gpsEnabled && place.distance !== null && (
-                                <span
-                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                                    isDark
-                                      ? 'bg-[#1e2723] text-emerald-300'
-                                      : 'bg-gray-100 text-gray-700'
-                                  }`}
-                                >
-                                  {formatDistanceLabel(place.distance)}
-                                </span>
-                              )}
-                            </div>
-                            {place.subtitle && (
-                              <p className="text-[10px] text-gray-400 leading-snug break-words mt-0.5">
-                                {place.subtitle}
-                              </p>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={pinned || pinningId === place.id}
-                            onClick={() => handlePinPlace(place)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
-                              pinned
-                                ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
-                                : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
+                  {visibleSearchResults.length > 0 && (
+                    <div
+                      className={`space-y-2 ${
+                        showAllSearchSlots ? 'max-h-[26rem] overflow-y-auto pr-1' : ''
+                      }`}
+                    >
+                      {visibleSearchResults.map((place) => {
+                        const pinned = isAlreadyPinned(place)
+                        return (
+                          <div
+                            key={place.id}
+                            className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
+                              isDark
+                                ? 'bg-[#151c19] border-gray-800'
+                                : 'bg-white border-gray-200/80'
                             }`}
                           >
-                            {pinned ? 'Pinned ✓' : pinningId === place.id ? '...' : 'Pin'}
-                          </button>
-                        </div>
-                      )
-                    })}
-                  </div>
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewOnMap(place)}
+                              className="min-w-0 text-left flex-1 cursor-pointer"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-xs font-bold leading-snug break-words">
+                                  {place.name}
+                                </p>
+                                {gpsEnabled && place.distance !== null && (
+                                  <span
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                                      isDark
+                                        ? 'bg-[#1e2723] text-emerald-300'
+                                        : 'bg-gray-100 text-gray-700'
+                                    }`}
+                                  >
+                                    {formatDistanceLabel(place.distance)}
+                                  </span>
+                                )}
+                              </div>
+                              {place.subtitle && (
+                                <p className="text-[10px] text-gray-400 leading-snug break-words mt-0.5">
+                                  {place.subtitle}
+                                </p>
+                              )}
+                            </button>
 
-                  {/* Last option in list: Search on Google Maps */}
+                            <button
+                              type="button"
+                              disabled={pinned || pinningId === place.id}
+                              onClick={() => handlePinPlace(place)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                                pinned
+                                  ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
+                                  : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
+                              }`}
+                            >
+                              {pinned ? 'Pinned ✓' : pinningId === place.id ? '...' : 'Pin'}
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {/* Search on Google Maps option */}
                   <a
                     href={buildGoogleMapsSearchUrl(searchQuery)}
                     target="_blank"
@@ -1332,7 +1381,9 @@ export default function NearbyPlacesPage() {
                     }`}
                   >
                     <span className="break-words">
-                      Search on Google Maps &ldquo;{searchQuery.trim()}&rdquo;
+                      {searchQuery.trim()
+                        ? `Search on Google Maps “${searchQuery.trim()}”`
+                        : 'Search on Google Maps'}
                     </span>
                     <span className="shrink-0 text-[11px]">↗</span>
                   </a>
@@ -1355,14 +1406,14 @@ export default function NearbyPlacesPage() {
                     </div>
                   )}
 
-                  {!searchingGlobal && searchResults.length === 0 && (
+                  {!searchingGlobal && searchQuery.trim().length >= 2 && searchResults.length === 0 && (
                     <div className="px-1 pt-1">
                       <button
                         type="button"
                         onClick={() => openPinDrawerWithQuery(null)}
                         className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
                       >
-                        + Pin &ldquo;{searchQuery.trim()}&rdquo; via address or spot
+                        + Pin “{searchQuery.trim()}” via address or spot
                       </button>
                     </div>
                   )}
@@ -1402,7 +1453,7 @@ export default function NearbyPlacesPage() {
 
               <input
                 type="text"
-                placeholder="Spot name (e.g. Nasi Lemak Kaw Kaw Puchong)"
+                placeholder="Spot Name (e.g. IOI Mall)"
                 value={customPinName}
                 onChange={(e) => setCustomPinName(e.target.value)}
                 className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
@@ -1412,7 +1463,7 @@ export default function NearbyPlacesPage() {
 
               <input
                 type="text"
-                placeholder="Paste address (e.g. 35, Jalan Kenari 17c...) or Maps link/coords"
+                placeholder="Paste full address (e.g. 2nd Floor, Lot S37, Batu 9, Jalan Puchong, Bandar Puchong Jaya, 47170 Puchong, Selangor.)"
                 value={addressOrCoordsInput}
                 onChange={(e) => {
                   setAddressOrCoordsInput(e.target.value)
@@ -1536,6 +1587,7 @@ export default function NearbyPlacesPage() {
 
         {/* Map Container or Inactive GPS State */}
         <div
+          ref={mapSectionRef}
           className={`rounded-3xl p-3.5 border space-y-2.5 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#f7f8f4] border-[#eaebe5]'
           }`}
@@ -1590,6 +1642,7 @@ export default function NearbyPlacesPage() {
           ) : (
             <div
               ref={mapContainerRef}
+              style={{ touchAction: 'manipulation' }}
               className="h-64 w-full rounded-2xl overflow-hidden border border-black/10 z-0"
             />
           )}
@@ -1694,13 +1747,16 @@ export default function NearbyPlacesPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      handlePreviewOnMap({
-                        id: `saved-${sp.id}`,
-                        name: sp.place_name,
-                        category: sp.category,
-                        lat: Number(sp.latitude),
-                        lng: Number(sp.longitude),
-                      })
+                      handlePreviewOnMap(
+                        {
+                          id: `saved-${sp.id}`,
+                          name: sp.place_name,
+                          category: sp.category,
+                          lat: Number(sp.latitude),
+                          lng: Number(sp.longitude),
+                        },
+                        { shouldScroll: true }
+                      )
                     }
                     className="min-w-0 text-left flex-1 cursor-pointer"
                   >
@@ -1756,7 +1812,7 @@ export default function NearbyPlacesPage() {
               }`}
             >
               No matching places found within {radiusMeters}m. Try searching above, increasing the
-              radius, or tapping &ldquo;+ Pin / Address&rdquo;.
+              radius, or tapping “+ Pin / Address”.
             </div>
           ) : (
             nearbyPlaces.map((place) => {
