@@ -147,6 +147,7 @@ function parseGoogleMapsCoords(input = '') {
   const cleaned = input.trim()
   if (!cleaned) return null
 
+  // 1. Explicit Google Maps URL coordinates (@lat,lng or !3dlat!4dlng)
   const atMatch = cleaned.match(/@\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/)
   if (atMatch) {
     const lat = Number(atMatch[1])
@@ -163,15 +164,50 @@ function parseGoogleMapsCoords(input = '') {
     }
   }
 
-  const matches = cleaned.match(/[-+]?\d+(?:\.\d+)?/g)
-  if (!matches || matches.length < 2) return null
+  const bangMatch = cleaned.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/)
+  if (bangMatch) {
+    const lat = Number(bangMatch[1])
+    const lng = Number(bangMatch[2])
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180
+    ) {
+      return { lat, lng }
+    }
+  }
 
-  let lat = Number(matches[0])
-  let lng = Number(matches[1])
+  // Reject obvious street/location addresses that happen to contain house/lot/unit numbers
+  const looksLikeAddress =
+    /\b(jalan|jln|lorong|lrg|persiaran|lebuh|taman|bandar|kampung|kg|mukim|daerah|negeri|selangor|kuala lumpur|putrajaya|johor|penang|perak|kedah|kelantan|terengganu|pahang|melaka|sabah|sarawak|malaysia|street|st|road|rd|avenue|ave|boulevard|blvd|lot|no|block|blk|unit|level|floor|suite|suite|plaza|mall)\b/i.test(
+      cleaned
+    ) || /[\u4e00-\u9fff]/.test(cleaned)
+
+  if (looksLikeAddress) return null
+
+  // 2. Standalone coordinate pair (e.g., "3.0468375, 101.3184723" or "3.0468, 101.3185")
+  const pairMatch = cleaned.match(
+    /^\s*([+-]?\d+(?:\.\d+)?)\s*(?:°|\s*[NnSs])?\s*[,;\s]\s*([+-]?\d+(?:\.\d+)?)\s*(?:°|\s*[EeWw])?\s*$/
+  )
+  if (!pairMatch) return null
+
+  const rawLatStr = pairMatch[1]
+  const rawLngStr = pairMatch[2]
+  const hasDecimal = rawLatStr.includes('.') || rawLngStr.includes('.')
+  const hasHemisphere = /[NnSsEeWw°]/.test(cleaned)
+
+  // Avoid treating two plain whole numbers as coordinates unless explicitly marked
+  if (!hasDecimal && !hasHemisphere) return null
+
+  let lat = Number(rawLatStr)
+  let lng = Number(rawLngStr)
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-  if (/s\b|south/i.test(cleaned) && lat > 0) lat = -lat
-  if (/w\b|west/i.test(cleaned) && lng > 0) lng = -lng
+  if (/[Ss]\b/.test(cleaned) && lat > 0) lat = -lat
+  if (/[Ww]\b/.test(cleaned) && lng > 0) lng = -lng
 
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null
   return { lat, lng }
@@ -975,7 +1011,7 @@ export default function NearbyPlacesPage() {
       try {
         const url = `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(
           rawInput
-        )}&bias=proximity:${coords.lng},${coords.lat}&limit=1&apiKey=${apiKey}`
+        )}&filter=countrycode:my&bias=proximity:${coords.lng},${coords.lat}&limit=1&apiKey=${apiKey}`
         const res = await fetch(url)
         const data = await res.json()
         const feat = data?.features?.[0]
@@ -1040,9 +1076,12 @@ export default function NearbyPlacesPage() {
       return
     }
 
+    const parsedNow = parseGoogleMapsCoords(addressOrCoordsInput)
     const resolved =
       previewDraftPlace &&
-      Math.abs(previewDraftPlace.lat - (parseGoogleMapsCoords(addressOrCoordsInput)?.lat ?? previewDraftPlace.lat)) < 1e-6
+      (!parsedNow ||
+        (Math.abs(previewDraftPlace.lat - parsedNow.lat) < 1e-6 &&
+          Math.abs(previewDraftPlace.lng - parsedNow.lng) < 1e-6))
         ? { ...previewDraftPlace, name: trimmedName, category: customPinCategory }
         : await resolveLocationForDraft()
 
