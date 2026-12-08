@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 
@@ -21,6 +21,7 @@ export default function AuthPage() {
 
   // Fast Login Saved Accounts & Dropdown State
   const [savedAccounts, setSavedAccounts] = useState([])
+  const savedAccountsRef = useRef([])
   const [saveForFastLogin, setSaveForFastLogin] = useState(true)
   const [showAccountDropdown, setShowAccountDropdown] = useState(false)
   const emailBoxRef = useRef(null)
@@ -31,48 +32,57 @@ export default function AuthPage() {
 
   const router = useRouter()
 
-  const syncAndroidActiveAccount = (userEmail) => {
-    const clean = userEmail?.trim()?.toLowerCase()
-    if (
-      clean &&
-      typeof window !== 'undefined' &&
-      window.AndroidApp &&
-      typeof window.AndroidApp.setActiveAccountEmail === 'function'
-    ) {
-      window.AndroidApp.setActiveAccountEmail(clean)
+  useEffect(() => {
+    savedAccountsRef.current = savedAccounts
+  }, [savedAccounts])
+
+  const syncAndroidActiveAccount = useCallback((userEmail, userName = '') => {
+    const cleanEmail = userEmail?.trim()?.toLowerCase()
+    if (!cleanEmail || typeof window === 'undefined' || !window.AndroidApp) return
+
+    try {
+      if (typeof window.AndroidApp.setActiveAccountEmail === 'function') {
+        window.AndroidApp.setActiveAccountEmail(cleanEmail)
+      }
+      const cleanName = userName?.trim()
+      if (cleanName && typeof window.AndroidApp.setActiveAccountName === 'function') {
+        window.AndroidApp.setActiveAccountName(cleanEmail, cleanName)
+      }
+    } catch (err) {
+      console.error('Failed to sync active account to AndroidApp:', err)
     }
-  }
+  }, [])
 
-  const persistSavedAccount = (
-    userEmail,
-    userName,
-    userPassword = '',
-    existingList = savedAccounts
-  ) => {
-    const cleanEmail = userEmail.trim().toLowerCase()
-    const updated = [
-      {
-        email: cleanEmail,
-        name: userName || cleanEmail.split('@')[0],
-        token: userPassword ? btoa(userPassword) : '',
-        lastUsed: Date.now(),
-      },
-      ...existingList.filter((acc) => acc.email !== cleanEmail),
-    ].slice(0, 20)
+  const persistSavedAccount = useCallback(
+    (userEmail, userName, userPassword = '', existingList = savedAccountsRef.current) => {
+      const cleanEmail = userEmail.trim().toLowerCase()
+      const updated = [
+        {
+          email: cleanEmail,
+          name: userName || cleanEmail.split('@')[0],
+          token: userPassword ? btoa(userPassword) : '',
+          lastUsed: Date.now(),
+        },
+        ...existingList.filter((acc) => acc.email !== cleanEmail),
+      ].slice(0, 20)
 
-    setSavedAccounts(updated)
-    localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated))
-  }
+      savedAccountsRef.current = updated
+      setSavedAccounts(updated)
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated))
+      }
+    },
+    []
+  )
 
   useEffect(() => {
-    let currentSaved = []
     if (typeof window !== 'undefined') {
       try {
         const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY)
         if (raw) {
           const parsed = JSON.parse(raw)
           if (Array.isArray(parsed)) {
-            currentSaved = parsed
+            savedAccountsRef.current = parsed
             setSavedAccounts(parsed)
           }
         }
@@ -84,9 +94,9 @@ export default function AuthPage() {
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user?.email) {
         const signedInEmail = session.user.email.toLowerCase()
-        const metaName = session.user.user_metadata?.display_name
-        persistSavedAccount(signedInEmail, metaName, '', currentSaved)
-        syncAndroidActiveAccount(signedInEmail)
+        const metaName = session.user.user_metadata?.display_name || ''
+        persistSavedAccount(signedInEmail, metaName, '')
+        syncAndroidActiveAccount(signedInEmail, metaName)
         router.push('/')
       }
     })
@@ -103,11 +113,12 @@ export default function AuthPage() {
       authListener?.subscription?.unsubscribe()
       document.removeEventListener('mousedown', handleOutsideClick)
     }
-  }, [router])
+  }, [router, persistSavedAccount, syncAndroidActiveAccount])
 
   const removeSavedAccount = (e, targetEmail) => {
     e.stopPropagation()
     const updated = savedAccounts.filter((acc) => acc.email !== targetEmail)
+    savedAccountsRef.current = updated
     setSavedAccounts(updated)
     localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated))
   }
@@ -134,12 +145,9 @@ export default function AuthPage() {
           return
         }
 
-        persistSavedAccount(
-          account.email,
-          data?.user?.user_metadata?.display_name || account.name,
-          decodedPassword
-        )
-        syncAndroidActiveAccount(account.email)
+        const resolvedName = data?.user?.user_metadata?.display_name || account.name || ''
+        persistSavedAccount(account.email, resolvedName, decodedPassword)
+        syncAndroidActiveAccount(account.email, resolvedName)
         router.push('/')
       } catch {
         setErrorMsg('Could not complete fast login. Please enter your password.')
@@ -208,7 +216,7 @@ export default function AuthPage() {
       if (saveForFastLogin) {
         persistSavedAccount(email, chosenName, password)
       }
-      syncAndroidActiveAccount(email)
+      syncAndroidActiveAccount(email, chosenName)
       alert('Account created successfully!')
       router.push('/')
     } else if (mode === 'login') {
@@ -220,14 +228,11 @@ export default function AuthPage() {
       if (signInError) {
         setErrorMsg(signInError.message)
       } else {
+        const resolvedName = data?.user?.user_metadata?.display_name || ''
         if (saveForFastLogin) {
-          persistSavedAccount(
-            email,
-            data?.user?.user_metadata?.display_name,
-            password
-          )
+          persistSavedAccount(email, resolvedName, password)
         }
-        syncAndroidActiveAccount(email)
+        syncAndroidActiveAccount(email, resolvedName)
         router.push('/')
       }
     }
