@@ -223,8 +223,8 @@ export default function Home() {
       if (bridge) {
         const alertTitle = 'Frog Expense Track'
         const alertMessage = boolVal
-          ? 'Your GPS location is active.'
-          : 'Your GPS location is turned off.'
+          ? 'Location access has been enabled.'
+          : 'Location access has been disabled.'
         try {
           if (typeof bridge.setGpsEnabledWithAlert === 'function') {
             bridge.setGpsEnabledWithAlert(boolVal, alertTitle, alertMessage)
@@ -426,17 +426,17 @@ export default function Home() {
           window.AndroidApp.disableNotificationsWithAlert(
             user?.email || null,
             'Frog Expense Track',
-            'Your notification is disabled'
+            'Notifications have been disabled.'
           )
         } else {
           triggerNativeNotification(
             'Frog Expense Track',
-            'Your notification is disabled'
+            'Notifications have been disabled.'
           )
         }
         if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
-        showToast('Your notification is disabled', 'Notifications Disabled')
+        showToast('Notifications have been disabled.', 'Notifications Disabled')
       } else {
         requestNativeNotificationPermission()
         try {
@@ -455,9 +455,9 @@ export default function Home() {
         setIsPushEnabled(true)
         triggerNativeNotification(
           'Frog Expense Track',
-          'Your notifications are now active!'
+          'You will now receive notifications.'
         )
-        showToast('Your notifications are now enabled!', 'Notifications Active')
+        showToast('You will now receive notifications.', 'Notifications Active')
       }
       return
     }
@@ -473,7 +473,7 @@ export default function Home() {
         await supabase.from('push_subscriptions').delete().eq('user_id', user.id)
 
         setIsPushEnabled(false)
-        showToast('Your notification is disabled', 'Push Disabled')
+        showToast('Notifications have been disabled.', 'Push Disabled')
       } catch (err) {
         console.error('Failed to unsubscribe: ', err)
         alert('Failed to disable: ' + err.message)
@@ -517,7 +517,7 @@ export default function Home() {
         } else {
           setIsPushEnabled(true)
           showToast(
-            'Successfully subscribed to push notifications for this account!',
+            'You will now receive notifications.',
             'Push Enabled'
           )
         }
