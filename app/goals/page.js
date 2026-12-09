@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
-const FROG_TOAST_LOGO = '/frog_logo_512.jpg'
+const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'

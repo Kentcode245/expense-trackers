@@ -77,7 +77,7 @@ function getDistanceInMeters(lat1, lon1, lat2, lon2) {
 }
 
 const INITIAL_HISTORY_LIMIT = 10
-const FROG_TOAST_LOGO = '/frog_logo_512.jpg'
+const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
 export default function Home() {
   const [user, setUser] = useState(null)
