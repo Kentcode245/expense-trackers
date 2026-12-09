@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
+const FROG_TOAST_LOGO = '/frog_logo_512.jpg'
 
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
@@ -37,8 +38,8 @@ export default function GoalsPage() {
   // In-App Toast Notification State
   const [toast, setToast] = useState(null)
 
-  const showToast = (message, title = 'Success') => {
-    setToast({ title, message })
+  const showToast = (message, title = 'Success', iconSrc = FROG_TOAST_LOGO) => {
+    setToast({ title, message, iconSrc })
     setTimeout(() => {
       setToast(null)
     }, 3000)
@@ -154,7 +155,7 @@ export default function GoalsPage() {
 
     showToast(
       `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)}).`,
-      'Goal Created 🎯'
+      'Goal Created'
     )
 
     setNewTitle('')
@@ -191,13 +192,13 @@ export default function GoalsPage() {
       const prevPercentage = (prevCurrent / targetAmount) * 100
       const newPercentage = Math.min(Math.round((finalCurrent / targetAmount) * 100), 100)
 
-      let toastTitle = 'Savings Allocated 🪙'
+      let toastTitle = 'Savings Allocated'
       const toastBody = `Added ${currencySymbol}${added.toFixed(2)} to "${targetGoal.title}" (${newPercentage}%).`
 
       if (newPercentage >= 100 && prevPercentage < 100) {
-        toastTitle = 'Goal Achieved 🎉'
+        toastTitle = 'Goal Achieved'
       } else if (newPercentage >= 50 && prevPercentage < 50) {
-        toastTitle = 'Halfway Milestone 🌟'
+        toastTitle = 'Halfway Milestone'
       }
 
       showToast(toastBody, toastTitle)
@@ -241,7 +242,7 @@ export default function GoalsPage() {
         setIsExpandInputOpen(false)
       }
       setGoalPendingDelete(null)
-      showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted 🗑️')
+      showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted')
       fetchGoals(user.id)
     }
     setIsDeletingGoal(false)
@@ -281,7 +282,7 @@ export default function GoalsPage() {
       const convertedTitle = completedGoal.title
       setCompletedGoal(null)
       setIsExpandInputOpen(false)
-      showToast(`Logged "${convertedTitle}" as a Savings Goals expense.`, 'Expense Logged 🛍️')
+      showToast(`Logged "${convertedTitle}" as a Savings Goals expense.`, 'Expense Logged')
       fetchGoals(user.id)
     }
 
@@ -313,7 +314,7 @@ export default function GoalsPage() {
       setExpandedTarget('')
       showToast(
         `Updated "${expandedTitle}" target to ${currencySymbol}${newTargetValue.toFixed(2)}.`,
-        'Target Expanded 🚀'
+        'Target Expanded'
       )
       fetchGoals(user.id)
     }
@@ -572,9 +573,11 @@ export default function GoalsPage() {
             }`}
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center font-bold text-sm shrink-0">
-                ✨
-              </div>
+              <img
+                src={toast.iconSrc || FROG_TOAST_LOGO}
+                alt="Frog Expense Track logo"
+                className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
+              />
               <div className="min-w-0">
                 <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
                 <p className="text-[10px] text-gray-400 mt-0.5 truncate">{toast.message}</p>
@@ -945,3 +948,4 @@ export default function GoalsPage() {
     </div>
   )
 }
+

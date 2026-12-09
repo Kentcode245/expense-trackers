@@ -77,6 +77,7 @@ function getDistanceInMeters(lat1, lon1, lat2, lon2) {
 }
 
 const INITIAL_HISTORY_LIMIT = 10
+const FROG_TOAST_LOGO = '/frog_logo_512.jpg'
 
 export default function Home() {
   const [user, setUser] = useState(null)
@@ -165,8 +166,8 @@ export default function Home() {
   // In-App Toast Notification State
   const [toast, setToast] = useState(null)
 
-  const showToast = (message, title = 'Success') => {
-    setToast({ title, message })
+  const showToast = (message, title = 'Success', iconSrc = FROG_TOAST_LOGO) => {
+    setToast({ title, message, iconSrc })
     setTimeout(() => {
       setToast(null)
     }, 3000)
@@ -364,7 +365,8 @@ export default function Home() {
                 const geofenceBody = `You just entered ${place.place_name}! Tap to log your ${place.category} expense.`
 
                 const key = getAndroidNotifKey(user.id)
-                const nativePref = key && typeof window !== 'undefined' ? localStorage.getItem(key) : null
+                const nativePref =
+                  key && typeof window !== 'undefined' ? localStorage.getItem(key) : null
                 if (nativePref === 'true') {
                   triggerNativeNotification(geofenceTitle, geofenceBody)
                 }
@@ -438,7 +440,10 @@ export default function Home() {
       } else {
         requestNativeNotificationPermission()
         try {
-          if (user?.email && typeof window.AndroidApp.setAccountNotificationsEnabled === 'function') {
+          if (
+            user?.email &&
+            typeof window.AndroidApp.setAccountNotificationsEnabled === 'function'
+          ) {
             window.AndroidApp.setAccountNotificationsEnabled(user.email, true)
           } else if (typeof window.AndroidApp.setNotificationsEnabled === 'function') {
             window.AndroidApp.setNotificationsEnabled(true)
@@ -468,7 +473,7 @@ export default function Home() {
         await supabase.from('push_subscriptions').delete().eq('user_id', user.id)
 
         setIsPushEnabled(false)
-        showToast('Your notification is disabled', 'Push Disabled 🔕')
+        showToast('Your notification is disabled', 'Push Disabled')
       } catch (err) {
         console.error('Failed to unsubscribe: ', err)
         alert('Failed to disable: ' + err.message)
@@ -511,7 +516,10 @@ export default function Home() {
           alert('Error saving subscription: ' + error.message)
         } else {
           setIsPushEnabled(true)
-          showToast('Successfully subscribed to push notifications for this account! 🎉', 'Push Enabled')
+          showToast(
+            'Successfully subscribed to push notifications for this account!',
+            'Push Enabled'
+          )
         }
       } catch (err) {
         console.error('Failed to subscribe the user: ', err)
@@ -708,10 +716,10 @@ export default function Home() {
       const formattedAmt = `${currentSymbol}${parseFloat(amount).toFixed(2)}`
       const toastTitle =
         type === 'income'
-          ? 'New Income Logged ✨'
+          ? 'New Income Logged'
           : category === 'Savings Goals'
-          ? 'Savings Allocated 🎯'
-          : 'New Expense Logged 💸'
+          ? 'Savings Allocated'
+          : 'New Expense Logged'
 
       showToast(`${description} — ${formattedAmt}`, toastTitle)
 
@@ -1800,9 +1808,11 @@ export default function Home() {
             }`}
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center font-bold text-sm shrink-0">
-                ✨
-              </div>
+              <img
+                src={toast.iconSrc || FROG_TOAST_LOGO}
+                alt="Frog Expense Track logo"
+                className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
+              />
               <div className="min-w-0">
                 <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
                 <p className="text-[10px] text-gray-400 mt-0.5 truncate">{toast.message}</p>
