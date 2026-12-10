@@ -14,6 +14,14 @@ function isAndroidBridgeAvailable() {
   )
 }
 
+function hasAccountReminderBridge() {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.AndroidApp) &&
+    typeof window.AndroidApp.setAccountNotificationsEnabled === 'function'
+  )
+}
+
 function triggerNativeNotification(title, message) {
   if (!isAndroidBridgeAvailable()) return false
   try {
@@ -261,21 +269,21 @@ export default function Home() {
     }
   }
 
-  // Currency selection state (declared early so displayName/sync effects can reference safely)
   const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
 
   // Sync active account email & display name to Android ReminderReceiver
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.AndroidApp || !user?.email) return
+    const cleanEmail = user?.email?.trim().toLowerCase()
+    if (typeof window === 'undefined' || !window.AndroidApp || !cleanEmail) return
 
-    const resolvedName = (profile?.display_name || user.email.split('@')[0] || 'there').trim()
+    const resolvedName = (profile?.display_name || cleanEmail.split('@')[0] || 'there').trim()
 
     try {
       if (typeof window.AndroidApp.setActiveAccountEmail === 'function') {
-        window.AndroidApp.setActiveAccountEmail(user.email)
+        window.AndroidApp.setActiveAccountEmail(cleanEmail)
       }
       if (typeof window.AndroidApp.setActiveAccountName === 'function') {
-        window.AndroidApp.setActiveAccountName(user.email, resolvedName)
+        window.AndroidApp.setActiveAccountName(cleanEmail, resolvedName)
       }
     } catch (err) {
       console.error('Failed to sync active account to Android:', err)
@@ -420,11 +428,12 @@ export default function Home() {
 
     if (isAndroidBridgeAvailable()) {
       const key = getAndroidNotifKey(user.id)
+      const cleanEmail = user?.email?.trim().toLowerCase() || null
 
       if (isPushEnabled) {
         if (typeof window.AndroidApp.disableNotificationsWithAlert === 'function') {
           window.AndroidApp.disableNotificationsWithAlert(
-            user?.email || null,
+            cleanEmail,
             'Frog Expense Track',
             'Notifications have been disabled.'
           )
@@ -440,11 +449,8 @@ export default function Home() {
       } else {
         requestNativeNotificationPermission()
         try {
-          if (
-            user?.email &&
-            typeof window.AndroidApp.setAccountNotificationsEnabled === 'function'
-          ) {
-            window.AndroidApp.setAccountNotificationsEnabled(user.email, true)
+          if (cleanEmail && hasAccountReminderBridge()) {
+            window.AndroidApp.setAccountNotificationsEnabled(cleanEmail, true)
           } else if (typeof window.AndroidApp.setNotificationsEnabled === 'function') {
             window.AndroidApp.setNotificationsEnabled(true)
           }

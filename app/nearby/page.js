@@ -284,6 +284,8 @@ export default function NearbyPlacesPage() {
   const lastAlertTimeRef = useRef({})
   const savedPlacesRef = useRef([])
   const latestCoordsRef = useRef(coords)
+  const selectedSearchPlaceRef = useRef(selectedSearchPlace)
+  const draftMarkerCoordsRef = useRef(null)
   const hasCenteredOnceRef = useRef(false)
   const fittedRouteKeyRef = useRef(null)
   const userMovedMapRef = useRef(false)
@@ -297,6 +299,37 @@ export default function NearbyPlacesPage() {
   useEffect(() => {
     savedPlacesRef.current = savedPlaces
   }, [savedPlaces])
+
+  useEffect(() => {
+    selectedSearchPlaceRef.current = selectedSearchPlace
+  }, [selectedSearchPlace])
+
+  useEffect(() => {
+    if (!isCustomPinOpen) {
+      draftMarkerCoordsRef.current = null
+      return
+    }
+    const parsedInputCoords = parseGoogleMapsCoords(addressOrCoordsInput)
+    if (previewDraftPlace) {
+      draftMarkerCoordsRef.current = {
+        lat: Number(previewDraftPlace.lat),
+        lng: Number(previewDraftPlace.lng),
+      }
+    } else if (parsedInputCoords) {
+      draftMarkerCoordsRef.current = parsedInputCoords
+    } else if (customPinCoords) {
+      draftMarkerCoordsRef.current = customPinCoords
+    } else {
+      draftMarkerCoordsRef.current = { lat: coords.lat, lng: coords.lng }
+    }
+  }, [
+    isCustomPinOpen,
+    previewDraftPlace,
+    addressOrCoordsInput,
+    customPinCoords,
+    coords.lat,
+    coords.lng,
+  ])
 
   // Sync pinned spots to Android WebView bridge for background enter/exit geofence notifications
   useEffect(() => {
@@ -456,7 +489,7 @@ export default function NearbyPlacesPage() {
     }
   }, [])
 
-  // Request initial GPS position immediately + watch live movement
+  // Continuous live GPS watcher — independent of selectedSearchPlace so selection never resets watchPosition
   useEffect(() => {
     if (!gpsEnabled) {
       setHasGpsFix(false)
@@ -475,7 +508,7 @@ export default function NearbyPlacesPage() {
         mapInstanceRef.current &&
         !hasCenteredOnceRef.current &&
         !userMovedMapRef.current &&
-        !selectedSearchPlace
+        !selectedSearchPlaceRef.current
       ) {
         mapInstanceRef.current.setView([latitude, longitude], 16)
         hasCenteredOnceRef.current = true
@@ -497,14 +530,14 @@ export default function NearbyPlacesPage() {
     return () => {
       navigator.geolocation.clearWatch(watchId)
     }
-  }, [gpsEnabled, evaluateGeofences, selectedSearchPlace])
+  }, [gpsEnabled, evaluateGeofences])
 
   useEffect(() => {
     if (!gpsEnabled) return
     evaluateGeofences(coords.lat, coords.lng)
   }, [gpsEnabled, savedPlaces, coords.lat, coords.lng, evaluateGeofences])
 
-  // Debounced Geoapify Autocomplete search — ONLY keyed on searchQuery & gpsEnabled so GPS ticks don't flash
+  // Debounced Geoapify Autocomplete search
   useEffect(() => {
     const q = searchQuery.trim()
     setShowAllSearchSlots(false)
@@ -571,7 +604,7 @@ export default function NearbyPlacesPage() {
     }
   }, [searchQuery, gpsEnabled])
 
-  // Fetch driving route from current GPS to selected place when a place is chosen
+  // Fetch driving route from current GPS to selected place
   useEffect(() => {
     if (!gpsEnabled) {
       setRouteData(null)
@@ -588,7 +621,8 @@ export default function NearbyPlacesPage() {
       return
     }
 
-    const { lat: startLat, lng: startLng } = latestCoordsRef.current
+    const startLat = coords.lat
+    const startLng = coords.lng
     const fallbackMeters = Math.round(getDistanceMeters(startLat, startLng, targetLat, targetLng))
     const fallbackPoints = [
       [startLat, startLng],
@@ -662,7 +696,7 @@ export default function NearbyPlacesPage() {
       cancelled = true
       controller.abort()
     }
-  }, [selectedSearchPlace, gpsEnabled])
+  }, [selectedSearchPlace, gpsEnabled, coords.lat, coords.lng])
 
   // Fetch nearby stores, cafes, and malls via Overpass API when GPS is active
   useEffect(() => {
@@ -734,7 +768,7 @@ export default function NearbyPlacesPage() {
     }
   }, [gpsEnabled])
 
-  // Render Leaflet + Geoapify map only when GPS is enabled (free zoom/pan preserved)
+  // Render Leaflet + Geoapify map when map data changes (free zoom/pan preserved)
   useEffect(() => {
     if (!gpsEnabled) return
     let active = true
@@ -826,35 +860,17 @@ export default function NearbyPlacesPage() {
         fillOpacity: 0.14,
       }).addTo(group)
 
-      // Custom pin draft marker when user taps map, previews address/coords, or opens pin form
-      if (isCustomPinOpen) {
-        const parsedInputCoords = parseGoogleMapsCoords(addressOrCoordsInput)
-        const draftLat = previewDraftPlace
-          ? previewDraftPlace.lat
-          : parsedInputCoords
-          ? parsedInputCoords.lat
-          : customPinCoords
-          ? customPinCoords.lat
-          : coords.lat
-        const draftLng = previewDraftPlace
-          ? previewDraftPlace.lng
-          : parsedInputCoords
-          ? parsedInputCoords.lng
-          : customPinCoords
-          ? customPinCoords.lng
-          : coords.lng
-
-        L.circleMarker([draftLat, draftLng], {
+      // Custom pin draft marker
+      const draftCoords = draftMarkerCoordsRef.current
+      if (isCustomPinOpen && draftCoords) {
+        L.circleMarker([draftCoords.lat, draftCoords.lng], {
           radius: 9,
           color: '#7c2d12',
           weight: 2.5,
           fillColor: '#facc15',
           fillOpacity: 0.95,
         })
-          .bindPopup(
-            `<b>Draft pin: ${customPinName.trim() || previewDraftPlace?.name || 'Spot'}</b>`,
-            { autoPan: false }
-          )
+          .bindPopup('<b>Draft pin spot</b>', { autoPan: false })
           .addTo(group)
       }
 
@@ -915,7 +931,7 @@ export default function NearbyPlacesPage() {
         }
       }
 
-      // Highlight selected place (autoPan: false + one-time popup focus guard)
+      // Highlight selected place
       if (
         selectedSearchPlace &&
         Number.isFinite(Number(selectedSearchPlace.lat)) &&
@@ -981,8 +997,6 @@ export default function NearbyPlacesPage() {
     routeData,
     isCustomPinOpen,
     customPinCoords,
-    customPinName,
-    addressOrCoordsInput,
     previewDraftPlace,
   ])
 
@@ -1336,7 +1350,6 @@ export default function NearbyPlacesPage() {
             }`}
           />
 
-          {/* Search Options & Results Cards (shown whenever search bar is focused or has results) */}
           {isSearchListOpen && (
             <div className="space-y-2 pt-1">
               {searchingGlobal && searchResults.length === 0 ? (
@@ -1406,7 +1419,6 @@ export default function NearbyPlacesPage() {
                     </div>
                   )}
 
-                  {/* Search on Google Maps option */}
                   <a
                     href={buildGoogleMapsSearchUrl(searchQuery)}
                     target="_blank"
@@ -1425,7 +1437,6 @@ export default function NearbyPlacesPage() {
                     <span className="shrink-0 text-[11px]">↗</span>
                   </a>
 
-                  {/* Under the last option: extend up to 10 slots */}
                   {canExtendSearchSlots && (
                     <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
                       <span className="text-[10px] text-gray-400">
