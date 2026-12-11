@@ -1366,12 +1366,12 @@ function NearbyPlacesContent() {
         </div>
 
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+          <h1 className="text-base sm:text-xl font-bold tracking-tight whitespace-nowrap">
             Live map &amp; nearby places
           </h1>
           <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {gpsEnabled
-              ? 'Enter triggers once when My GPS circle intersects a pinned location; exit triggers once when My GPS circle no longer intersects it.'
+              ? 'Search places, pin your favourites, and log expenses through GPS reminders.'
               : 'GPS is turned off — paste a full address or Google Maps coordinates to preview or turn GPS back on.'}
           </p>
         </div>
