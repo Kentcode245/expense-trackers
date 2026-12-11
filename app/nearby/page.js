@@ -9,6 +9,14 @@ import 'leaflet/dist/leaflet.css'
 const INITIAL_VISIBLE_SEARCH_RESULTS = 5
 const MAX_SEARCH_RESULTS = 10
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
+const INTERSECTION_STORAGE_PREFIX = 'frog_gps_intersecting_'
+
+function isPlaceActive(place) {
+  if (!place) return true
+  if (typeof place.is_active === 'boolean') return place.is_active
+  if (typeof place.active === 'boolean') return place.active
+  return true
+}
 
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
@@ -28,6 +36,28 @@ function readGpsPreference(userId) {
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'light'
   return localStorage.getItem('app_theme') || 'light'
+}
+
+function readPersistedIntersectionMap(userId) {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(`${INTERSECTION_STORAGE_PREFIX}${userId || 'guest'}`)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writePersistedIntersectionMap(userId, mapObj) {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(
+      `${INTERSECTION_STORAGE_PREFIX}${userId || 'guest'}`,
+      JSON.stringify(mapObj)
+    )
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -242,8 +272,10 @@ function formatDurationLabel(seconds) {
   return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`
 }
 
-function formatPinnedSummary(count) {
-  return `${count} ${count === 1 ? 'pinned location' : 'pinned locations'}`
+function formatPinnedSummary(places = []) {
+  const count = places.length
+  const activeCount = places.filter(isPlaceActive).length
+  return `${count} ${count === 1 ? 'pinned location' : 'pinned locations'} (${activeCount} active)`
 }
 
 function buildGoogleMapsSearchUrl(queryText = '') {
@@ -257,9 +289,7 @@ function buildGoogleMapsPlaceUrl(place) {
   const lng = Number(place?.lng)
   const name = place?.name || ''
   const query =
-    Number.isFinite(lat) && Number.isFinite(lng)
-      ? `${name} ${lat},${lng}`.trim()
-      : name
+    Number.isFinite(lat) && Number.isFinite(lng) ? `${name} ${lat},${lng}`.trim() : name
   return buildGoogleMapsSearchUrl(query)
 }
 
@@ -277,13 +307,14 @@ function NearbyPlacesContent() {
   const [isSearchListOpen, setIsSearchListOpen] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
-  // Custom / Address / Google Maps pin state
+  // Custom / Address / Google Maps / Current MyGPS pin state
   const [isCustomPinOpen, setIsCustomPinOpen] = useState(false)
   const [customPinName, setCustomPinName] = useState('')
   const [customPinCategory, setCustomPinCategory] = useState('Food & drink')
   const [customPinCoords, setCustomPinCoords] = useState(null)
   const [addressOrCoordsInput, setAddressOrCoordsInput] = useState('')
   const [resolvingAddress, setResolvingAddress] = useState(false)
+  const [savingCurrentGps, setSavingCurrentGps] = useState(false)
   const [previewDraftPlace, setPreviewDraftPlace] = useState(null)
 
   // Route state on Leaflet map
@@ -297,6 +328,7 @@ function NearbyPlacesContent() {
   const [nearbyPlaces, setNearbyPlaces] = useState([])
   const [loadingPlaces, setLoadingPlaces] = useState(false)
   const [pinningId, setPinningId] = useState(null)
+  const [togglingId, setTogglingId] = useState(null)
   const [statusMsg, setStatusMsg] = useState('')
   const [activePrompt, setActivePrompt] = useState(null)
 
@@ -308,11 +340,12 @@ function NearbyPlacesContent() {
   const [quickLogCategory, setQuickLogCategory] = useState('Food & drink')
   const [savingQuickExpense, setSavingQuickExpense] = useState(false)
 
-  // Per-spot intersection state: undefined until first evaluation, boolean thereafter
+  // Per-spot intersection state persisted per user so app restarts never cause false exit banners
   const intersectingStateRef = useRef({})
   const savedPlacesRef = useRef([])
   const radiusMetersRef = useRef(radiusMeters)
   const latestCoordsRef = useRef(coords)
+  const hasGpsFixRef = useRef(hasGpsFix)
   const selectedSearchPlaceRef = useRef(selectedSearchPlace)
   const draftMarkerCoordsRef = useRef(null)
   const hasCenteredOnceRef = useRef(false)
@@ -349,6 +382,10 @@ function NearbyPlacesContent() {
   }, [radiusMeters])
 
   useEffect(() => {
+    hasGpsFixRef.current = hasGpsFix
+  }, [hasGpsFix])
+
+  useEffect(() => {
     if (!isCustomPinOpen) {
       draftMarkerCoordsRef.current = null
       return
@@ -375,15 +412,16 @@ function NearbyPlacesContent() {
     coords.lng,
   ])
 
-  // Sync pinned spots to Android WebView bridge for background enter/exit geofence notifications
+  // Sync only ACTIVE pinned spots to Android WebView bridge so deactivated pins won't notify
   useEffect(() => {
     if (typeof window === 'undefined') return
     const bridge = window.AndroidApp
     if (bridge && typeof bridge.syncPinnedPlaces === 'function') {
       try {
+        const activeSpots = savedPlaces.filter(isPlaceActive)
         bridge.syncPinnedPlaces(
           JSON.stringify(
-            savedPlaces.map((p) => ({
+            activeSpots.map((p) => ({
               id: String(p.id),
               name: p.place_name,
               lat: Number(p.latitude),
@@ -408,6 +446,7 @@ function NearbyPlacesContent() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
+    intersectingStateRef.current = readPersistedIntersectionMap(user?.id)
     const savedTheme =
       localStorage.getItem(getThemeKey(user?.id)) ||
       localStorage.getItem('app_theme') ||
@@ -419,6 +458,7 @@ function NearbyPlacesContent() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const syncPrefs = () => {
+      intersectingStateRef.current = readPersistedIntersectionMap(user?.id)
       setGpsEnabled(readGpsPreference(user?.id))
       setTheme(
         localStorage.getItem(getThemeKey(user?.id)) ||
@@ -474,6 +514,7 @@ function NearbyPlacesContent() {
       } = await supabase.auth.getSession()
       if (session) {
         setUser(session.user)
+        intersectingStateRef.current = readPersistedIntersectionMap(session.user.id)
         const userTheme =
           localStorage.getItem(getThemeKey(session.user.id)) ||
           localStorage.getItem('app_theme') ||
@@ -487,82 +528,101 @@ function NearbyPlacesContent() {
   }, [fetchSavedPlaces])
 
   // Per-pinned-place My GPS circle intersection evaluator:
-  // - Seeds initial state on first observation so already-overlapping spots don't fire on load/pin.
-  // - ENTER triggers ONLY when My GPS circle transitions false -> true on that pinned place.
-  // - EXIT triggers ONLY when that pinned place was intersecting and transitions true -> false.
-  const evaluateGeofences = useCallback((lat, lng, currentGpsRadius) => {
-    const places = savedPlacesRef.current
-    if (!places || places.length === 0) return
+  // - Skips deactivated pins so close spots don't spam alerts.
+  // - Waits for a real GPS lock (isRealFix) and seeds initial state without firing false alerts.
+  // - ENTER triggers ONLY when My GPS circle transitions false -> true on an active pinned place.
+  // - EXIT triggers ONLY when an active pinned place was intersecting and transitions true -> false.
+  const evaluateGeofences = useCallback(
+    (lat, lng, currentGpsRadius, isRealFix = false) => {
+      if (!isRealFix) return
+      const places = savedPlacesRef.current
+      if (!places || places.length === 0) return
 
-    const activeIds = new Set()
+      const activeIds = new Set()
+      let changed = false
 
-    for (const place of places) {
-      const pLat = Number(place.latitude)
-      const pLng = Number(place.longitude)
-      const spotRadius = Number(place.radius_meters || 60)
+      for (const place of places) {
+        const pLat = Number(place.latitude)
+        const pLng = Number(place.longitude)
+        const spotRadius = Number(place.radius_meters || 60)
 
-      if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) continue
+        if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) continue
 
-      const key = String(place.id ?? `${place.place_name}-${pLat}-${pLng}`)
-      activeIds.add(key)
+        const key = String(place.id ?? `${place.place_name}-${pLat}-${pLng}`)
+        activeIds.add(key)
 
-      const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
-        lat,
-        lng,
-        currentGpsRadius,
-        pLat,
-        pLng,
-        spotRadius
-      )
+        const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
+          lat,
+          lng,
+          currentGpsRadius,
+          pLat,
+          pLng,
+          spotRadius
+        )
 
-      const prevState = intersectingStateRef.current[key]
-      if (prevState === undefined) {
-        intersectingStateRef.current[key] = intersecting
-        continue
+        if (!isPlaceActive(place)) {
+          if (intersectingStateRef.current[key] !== false) {
+            intersectingStateRef.current[key] = false
+            changed = true
+          }
+          continue
+        }
+
+        const prevState = intersectingStateRef.current[key]
+        if (prevState === undefined) {
+          intersectingStateRef.current[key] = intersecting
+          changed = true
+          continue
+        }
+
+        const wasIntersecting = Boolean(prevState)
+
+        if (intersecting && !wasIntersecting) {
+          intersectingStateRef.current[key] = true
+          changed = true
+          const spotName = place.place_name || 'pinned location'
+          const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
+            spotName
+          )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
+
+          setQuickLogSpotName(spotName)
+          setQuickLogCategory(place.category || 'Food & drink')
+          setQuickLogDesc(`Expense at ${spotName}`)
+          setQuickExpenseOpen(false)
+
+          setActivePrompt({
+            type: 'enter',
+            place,
+            distance: distanceMeters,
+            logUrl,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          })
+        } else if (!intersecting && wasIntersecting) {
+          intersectingStateRef.current[key] = false
+          changed = true
+          setActivePrompt({
+            type: 'exit',
+            place,
+            distance: distanceMeters,
+            logUrl: null,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          })
+        }
       }
 
-      const wasIntersecting = Boolean(prevState)
+      Object.keys(intersectingStateRef.current).forEach((existingKey) => {
+        if (!activeIds.has(existingKey)) {
+          delete intersectingStateRef.current[existingKey]
+          changed = true
+        }
+      })
 
-      if (intersecting && !wasIntersecting) {
-        intersectingStateRef.current[key] = true
-        const spotName = place.place_name || 'pinned location'
-        const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
-          spotName
-        )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
-
-        setQuickLogSpotName(spotName)
-        setQuickLogCategory(place.category || 'Food & drink')
-        setQuickLogDesc(`Expense at ${spotName}`)
-        setQuickExpenseOpen(false)
-
-        setActivePrompt({
-          type: 'enter',
-          place,
-          distance: distanceMeters,
-          logUrl,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        })
-      } else if (!intersecting && wasIntersecting) {
-        intersectingStateRef.current[key] = false
-        const spotName = place.place_name || 'pinned location'
-
-        setActivePrompt({
-          type: 'exit',
-          place,
-          distance: distanceMeters,
-          logUrl: null,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        })
+      if (changed) {
+        writePersistedIntersectionMap(user?.id, intersectingStateRef.current)
       }
-    }
-
-    // Clean up tracking state for unpinned places
-    Object.keys(intersectingStateRef.current).forEach((existingKey) => {
-      if (!activeIds.has(existingKey)) {
-        delete intersectingStateRef.current[existingKey]
-      }
-    })
-  }, [])
+    },
+    [user?.id]
+  )
 
   // Continuous live GPS watcher — independent of selectedSearchPlace so selection never resets watchPosition
   useEffect(() => {
@@ -578,7 +638,7 @@ function NearbyPlacesContent() {
       const { latitude, longitude } = pos.coords
       setCoords({ lat: latitude, lng: longitude })
       setHasGpsFix(true)
-      evaluateGeofences(latitude, longitude, radiusMetersRef.current)
+      evaluateGeofences(latitude, longitude, radiusMetersRef.current, true)
       if (
         mapInstanceRef.current &&
         !hasCenteredOnceRef.current &&
@@ -608,9 +668,9 @@ function NearbyPlacesContent() {
   }, [gpsEnabled, evaluateGeofences])
 
   useEffect(() => {
-    if (!gpsEnabled) return
-    evaluateGeofences(coords.lat, coords.lng, radiusMeters)
-  }, [gpsEnabled, savedPlaces, coords.lat, coords.lng, radiusMeters, evaluateGeofences])
+    if (!gpsEnabled || !hasGpsFix) return
+    evaluateGeofences(coords.lat, coords.lng, radiusMeters, true)
+  }, [gpsEnabled, hasGpsFix, savedPlaces, coords.lat, coords.lng, radiusMeters, evaluateGeofences])
 
   // Debounced Geoapify Autocomplete search
   useEffect(() => {
@@ -949,32 +1009,35 @@ function NearbyPlacesContent() {
           .addTo(group)
       }
 
-      // Saved places + individual geofence circles
+      // Saved places + individual geofence circles (muted when inactive)
       savedPlaces.forEach((place) => {
         const pLat = Number(place.latitude)
         const pLng = Number(place.longitude)
         const pRad = Number(place.radius_meters || 60)
         if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) return
 
+        const activePin = isPlaceActive(place)
+
         L.circleMarker([pLat, pLng], {
           radius: 7,
-          color: '#14532d',
+          color: activePin ? '#14532d' : '#64748b',
           weight: 2,
-          fillColor: '#22c55e',
-          fillOpacity: 0.95,
+          fillColor: activePin ? '#22c55e' : '#94a3b8',
+          fillOpacity: activePin ? 0.95 : 0.6,
         })
-          .bindPopup(`<b>Pinned: ${place.place_name}</b><br/>Geofence: ${pRad}m`, {
-            autoPan: false,
-          })
+          .bindPopup(
+            `<b>${activePin ? 'Pinned' : 'Paused'}: ${place.place_name}</b><br/>Geofence: ${pRad}m`,
+            { autoPan: false }
+          )
           .addTo(group)
 
         L.circle([pLat, pLng], {
           radius: pRad,
-          color: '#22c55e',
+          color: activePin ? '#22c55e' : '#94a3b8',
           weight: 1.5,
           dashArray: '4 4',
-          fillColor: '#22c55e',
-          fillOpacity: 0.1,
+          fillColor: activePin ? '#22c55e' : '#94a3b8',
+          fillOpacity: activePin ? 0.1 : 0.04,
         }).addTo(group)
       })
 
@@ -1115,26 +1178,172 @@ function NearbyPlacesContent() {
 
     const defaultRadius = place.category === 'Shopping' ? 120 : 60
 
-    const { error } = await supabase.from('saved_places').insert([
-      {
-        user_id: user.id,
-        place_name: place.name,
-        category: place.category,
-        latitude: place.lat,
-        longitude: place.lng,
-        radius_meters: defaultRadius,
-      },
-    ])
+    const { data, error } = await supabase
+      .from('saved_places')
+      .insert([
+        {
+          user_id: user.id,
+          place_name: place.name,
+          category: place.category,
+          latitude: place.lat,
+          longitude: place.lng,
+          radius_meters: defaultRadius,
+          is_active: true,
+        },
+      ])
+      .select()
 
     setPinningId(null)
 
     if (error) {
+      if (error.message?.toLowerCase().includes('is_active')) {
+        const { error: retryErr } = await supabase.from('saved_places').insert([
+          {
+            user_id: user.id,
+            place_name: place.name,
+            category: place.category,
+            latitude: place.lat,
+            longitude: place.lng,
+            radius_meters: defaultRadius,
+          },
+        ])
+        if (!retryErr) {
+          setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
+          fetchSavedPlaces(user.id)
+          return true
+        }
+      }
       setStatusMsg(`Could not pin place: ${error.message}`)
       return false
     } else {
+      const inserted = Array.isArray(data) ? data[0] : null
+      if (inserted?.id) {
+        const key = String(inserted.id)
+        const { intersecting } = isGpsCircleIntersectingSpot(
+          latestCoordsRef.current.lat,
+          latestCoordsRef.current.lng,
+          radiusMetersRef.current,
+          Number(place.lat),
+          Number(place.lng),
+          defaultRadius
+        )
+        if (hasGpsFixRef.current) {
+          intersectingStateRef.current[key] = intersecting
+          writePersistedIntersectionMap(user.id, intersectingStateRef.current)
+        }
+      }
       setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
       fetchSavedPlaces(user.id)
       return true
+    }
+  }
+
+  const handleTogglePinActive = async (place) => {
+    if (!user) {
+      setStatusMsg('Please sign in first to update pinned spots.')
+      return
+    }
+    const nextActive = !isPlaceActive(place)
+    const idKey = String(place.id)
+    setTogglingId(place.id)
+
+    setSavedPlaces((prev) =>
+      prev.map((item) => (item.id === place.id ? { ...item, is_active: nextActive } : item))
+    )
+
+    if (!nextActive) {
+      intersectingStateRef.current[idKey] = false
+      writePersistedIntersectionMap(user.id, intersectingStateRef.current)
+      if (activePrompt?.place?.id === place.id) {
+        setActivePrompt(null)
+      }
+    } else if (hasGpsFixRef.current) {
+      const { intersecting } = isGpsCircleIntersectingSpot(
+        latestCoordsRef.current.lat,
+        latestCoordsRef.current.lng,
+        radiusMetersRef.current,
+        Number(place.latitude),
+        Number(place.longitude),
+        Number(place.radius_meters || 60)
+      )
+      intersectingStateRef.current[idKey] = intersecting
+      writePersistedIntersectionMap(user.id, intersectingStateRef.current)
+    }
+
+    const { error } = await supabase
+      .from('saved_places')
+      .update({ is_active: nextActive })
+      .eq('id', place.id)
+      .eq('user_id', user.id)
+
+    setTogglingId(null)
+
+    if (error) {
+      setStatusMsg(`Could not update pin status: ${error.message}`)
+      fetchSavedPlaces(user.id)
+    } else {
+      setStatusMsg(
+        nextActive
+          ? `Activated "${place.place_name}" for GPS reminders.`
+          : `Paused "${place.place_name}" — no alerts while deactivated.`
+      )
+    }
+  }
+
+  const handleSaveCurrentGpsLocation = async () => {
+    if (!gpsEnabled) {
+      setStatusMsg('Turn on GPS first to save your current My GPS spot.')
+      return
+    }
+    if (!user) {
+      setStatusMsg('Please sign in first to pin places.')
+      return
+    }
+
+    setSavingCurrentGps(true)
+    setStatusMsg('')
+
+    const curLat = latestCoordsRef.current.lat
+    const curLng = latestCoordsRef.current.lng
+    let spotName = customPinName.trim()
+
+    if (!spotName) {
+      const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
+      if (apiKey) {
+        try {
+          const url = `https://api.geoapify.com/v1/geocode/reverse?lat=${curLat}&lon=${curLng}&lang=en&limit=1&apiKey=${apiKey}`
+          const res = await fetch(url)
+          const data = await res.json()
+          const props = data?.features?.[0]?.properties || {}
+          spotName =
+            props.name ||
+            props.address_line1 ||
+            props.street ||
+            `Current GPS (${curLat.toFixed(4)}, ${curLng.toFixed(4)})`
+        } catch {
+          spotName = `Current GPS (${curLat.toFixed(4)}, ${curLng.toFixed(4)})`
+        }
+      } else {
+        spotName = `Current GPS (${curLat.toFixed(4)}, ${curLng.toFixed(4)})`
+      }
+    }
+
+    const ok = await handlePinPlace({
+      id: `current-gps-${Date.now()}`,
+      name: spotName,
+      category: customPinCategory || inferCategoryFromText(spotName),
+      lat: curLat,
+      lng: curLng,
+    })
+
+    setSavingCurrentGps(false)
+
+    if (ok) {
+      setCustomPinName('')
+      setCustomPinCoords(null)
+      setAddressOrCoordsInput('')
+      setPreviewDraftPlace(null)
+      setIsCustomPinOpen(false)
     }
   }
 
@@ -1314,6 +1523,7 @@ function NearbyPlacesContent() {
 
     if (!error) {
       delete intersectingStateRef.current[String(savedId)]
+      writePersistedIntersectionMap(user.id, intersectingStateRef.current)
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       fetchSavedPlaces(user.id)
     }
@@ -1362,19 +1572,21 @@ function NearbyPlacesContent() {
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/"
-            className={`text-xs font-semibold flex items-center gap-1 ${
+            className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap ${
               isDark ? 'text-gray-400 hover:text-white' : 'text-gray-500 hover:text-gray-900'
             }`}
           >
             ← Back to Balance
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <img
               src={FROG_TOAST_LOGO}
               alt="Frog Expense Tracker"
               className="w-5 h-5 rounded-md object-cover bg-[#ccf244]"
             />
-            <span className="text-[11px] font-bold text-gray-400">My GPS: {radiusMeters}m</span>
+            <span className="text-[11px] font-bold text-gray-400 whitespace-nowrap">
+              My GPS: {radiusMeters}m
+            </span>
           </div>
         </div>
 
@@ -1393,12 +1605,12 @@ function NearbyPlacesContent() {
         {gpsEnabled && activePrompt && (
           <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
             <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider">
-              <span>
+              <span className="truncate">
                 {activePrompt.type === 'enter'
                   ? 'My GPS intersected pinned spot'
                   : 'My GPS left pinned spot'}
               </span>
-              <span>{activePrompt.timestamp}</span>
+              <span className="shrink-0">{activePrompt.timestamp}</span>
             </div>
             <p className="text-sm font-bold break-words">
               {activePrompt.type === 'enter'
@@ -1416,7 +1628,7 @@ function NearbyPlacesContent() {
                     setQuickLogDesc(`Expense at ${spotName}`)
                     setQuickExpenseOpen(true)
                   }}
-                  className="flex-1 text-center py-2.5 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer"
+                  className="flex-1 text-center py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer whitespace-nowrap"
                 >
                   Log expense here
                 </button>
@@ -1424,7 +1636,7 @@ function NearbyPlacesContent() {
               <button
                 type="button"
                 onClick={() => setActivePrompt(null)}
-                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#1a2e05]/10 cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#1a2e05]/10 cursor-pointer whitespace-nowrap shrink-0"
               >
                 Dismiss
               </button>
@@ -1460,15 +1672,19 @@ function NearbyPlacesContent() {
                 placeholder="Amount (RM)"
                 value={quickLogAmount}
                 onChange={(e) => setQuickLogAmount(e.target.value)}
-                className={`p-2.5 rounded-xl text-xs font-bold tabular-nums focus:outline-none ${
-                  isDark ? 'bg-[#151c19] text-white' : 'bg-white text-gray-900 border border-gray-200'
+                className={`min-w-0 p-2.5 rounded-xl text-xs font-bold tabular-nums focus:outline-none ${
+                  isDark
+                    ? 'bg-[#151c19] text-white'
+                    : 'bg-white text-gray-900 border border-gray-200'
                 }`}
               />
               <select
                 value={quickLogCategory}
                 onChange={(e) => setQuickLogCategory(e.target.value)}
-                className={`p-2.5 rounded-xl text-xs font-bold focus:outline-none ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-white text-gray-800 border border-gray-200'
+                className={`min-w-0 p-2.5 rounded-xl text-xs font-bold focus:outline-none ${
+                  isDark
+                    ? 'bg-[#151c19] text-gray-200'
+                    : 'bg-white text-gray-800 border border-gray-200'
                 }`}
               >
                 <option value="Food & drink">Food &amp; drink</option>
@@ -1478,20 +1694,22 @@ function NearbyPlacesContent() {
                 <option value="Other">Other</option>
               </select>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <input
                 type="text"
                 placeholder="Description"
                 value={quickLogDesc}
                 onChange={(e) => setQuickLogDesc(e.target.value)}
-                className={`flex-1 min-w-0 p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
-                  isDark ? 'bg-[#151c19] text-white' : 'bg-white text-gray-900 border border-gray-200'
+                className={`w-full sm:flex-1 min-w-0 p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
+                  isDark
+                    ? 'bg-[#151c19] text-white'
+                    : 'bg-white text-gray-900 border border-gray-200'
                 }`}
               />
               <button
                 type="submit"
                 disabled={savingQuickExpense}
-                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0"
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 whitespace-nowrap"
               >
                 {savingQuickExpense ? 'Saving...' : 'Save'}
               </button>
@@ -1511,7 +1729,7 @@ function NearbyPlacesContent() {
           </div>
         )}
 
-        {/* Global Search Box + Pin via Address / Maps Coords / Current Spot */}
+        {/* Global Search Box + Pin via Address / Maps Coords / Current MyGPS Spot */}
         <div
           className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-3 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
@@ -1605,7 +1823,7 @@ function NearbyPlacesContent() {
                               type="button"
                               disabled={pinned || pinningId === place.id}
                               onClick={() => handlePinPlace(place)}
-                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
                                 pinned
                                   ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
                                   : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
@@ -1638,7 +1856,7 @@ function NearbyPlacesContent() {
                   </a>
 
                   {canExtendSearchSlots && (
-                    <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5">
                       <span className="text-[10px] text-gray-400">
                         Showing {visibleSearchResults.length} of {cappedSearchResults.length} (max 10)
                       </span>
@@ -1670,7 +1888,7 @@ function NearbyPlacesContent() {
             </div>
           )}
 
-          {/* Custom / Address / Google Maps Pin Form */}
+          {/* Custom / Address / Google Maps / Save Current GPS Form */}
           {isCustomPinOpen && (
             <form
               onSubmit={handleSaveCustomPin}
@@ -1679,11 +1897,11 @@ function NearbyPlacesContent() {
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold">
+                <span className="text-[11px] font-bold break-words">
                   {customPinCoords
                     ? 'Name tapped map spot'
                     : gpsEnabled
-                    ? 'Pin via address, Maps link/coords, or current spot'
+                    ? 'Pin via address, Maps link/coords, or current GPS'
                     : 'Pin via address or Maps link/coords'}
                 </span>
                 <button
@@ -1699,9 +1917,31 @@ function NearbyPlacesContent() {
                 </button>
               </div>
 
+              {gpsEnabled && (
+                <button
+                  type="button"
+                  disabled={savingCurrentGps || pinningId === 'custom-spot'}
+                  onClick={handleSaveCurrentGpsLocation}
+                  className={`w-full py-2.5 px-3 rounded-xl text-[11px] font-bold border flex items-center justify-between gap-2 cursor-pointer ${
+                    isDark
+                      ? 'bg-[#1e2723] border-emerald-700/50 text-emerald-300 hover:bg-[#24302b]'
+                      : 'bg-emerald-50/80 border-emerald-200 text-emerald-900 hover:bg-emerald-100/80'
+                  }`}
+                >
+                  <span className="truncate">
+                    {savingCurrentGps
+                      ? 'Saving current My GPS spot...'
+                      : 'Save current My GPS location'}
+                  </span>
+                  <span className="text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                    {coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}
+                  </span>
+                </button>
+              )}
+
               <input
                 type="text"
-                placeholder="Spot Name (e.g. IOI Mall Puchong)"
+                placeholder="Spot Name (optional if saving current GPS)"
                 value={customPinName}
                 onChange={(e) => setCustomPinName(e.target.value)}
                 className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
@@ -1724,7 +1964,7 @@ function NearbyPlacesContent() {
 
               {previewDraftPlace && (
                 <div
-                  className={`px-2.5 py-2 rounded-xl text-[10px] font-semibold ${
+                  className={`px-2.5 py-2 rounded-xl text-[10px] font-semibold break-words ${
                     isDark ? 'bg-[#1e2723] text-emerald-300' : 'bg-emerald-50 text-emerald-900'
                   }`}
                 >
@@ -1737,7 +1977,7 @@ function NearbyPlacesContent() {
                 <select
                   value={customPinCategory}
                   onChange={(e) => setCustomPinCategory(e.target.value)}
-                  className={`flex-1 min-w-[120px] p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  className={`flex-1 min-w-[115px] p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
                     isDark ? 'bg-[#1e2723] text-gray-200' : 'bg-gray-100 text-gray-800'
                   }`}
                 >
@@ -1752,7 +1992,7 @@ function NearbyPlacesContent() {
                     type="button"
                     disabled={resolvingAddress}
                     onClick={handlePreviewAddressRoute}
-                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer shrink-0 ${
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer shrink-0 whitespace-nowrap ${
                       isDark
                         ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
                         : 'bg-gray-50 border-gray-200 text-gray-800'
@@ -1764,8 +2004,8 @@ function NearbyPlacesContent() {
 
                 <button
                   type="submit"
-                  disabled={resolvingAddress || pinningId === 'custom-spot'}
-                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0"
+                  disabled={resolvingAddress || savingCurrentGps || pinningId === 'custom-spot'}
+                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   {pinningId === 'custom-spot'
                     ? 'Saving...'
@@ -1841,8 +2081,8 @@ function NearbyPlacesContent() {
           }`}
         >
           <div className="flex items-center justify-between gap-2 px-1">
-            <span className="text-[11px] font-medium text-gray-400">
-              {formatPinnedSummary(savedPlaces.length)} ·{' '}
+            <span className="text-[11px] font-medium text-gray-400 break-words">
+              {formatPinnedSummary(savedPlaces)} ·{' '}
               {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
             </span>
           </div>
@@ -1951,7 +2191,7 @@ function NearbyPlacesContent() {
                   type="button"
                   disabled={selectedPinned || pinningId === selectedSearchPlace.id}
                   onClick={() => handlePinPlace(selectedSearchPlace)}
-                  className={`py-2 px-3.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                  className={`py-2 px-3.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
                     selectedPinned
                       ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
                       : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
@@ -1971,11 +2211,18 @@ function NearbyPlacesContent() {
         {/* Your Pinned Malls & Stores */}
         {savedPlaces.length > 0 && (
           <div className="space-y-2.5">
-            <h2 className="text-sm font-bold tracking-tight">
-              Your Pinned Spots ({savedPlaces.length})
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold tracking-tight">
+                Your Pinned Spots ({savedPlaces.length})
+              </h2>
+              <span className="text-[10px] text-gray-400">
+                {savedPlaces.filter(isPlaceActive).length} active
+              </span>
+            </div>
+
             {savedPlaces.map((sp) => {
               const spotRad = Number(sp.radius_meters || 60)
+              const activePin = isPlaceActive(sp)
               const dist = gpsEnabled
                 ? Math.round(
                     getDistanceMeters(
@@ -1987,61 +2234,98 @@ function NearbyPlacesContent() {
                   )
                 : null
               const isIntersectingNow =
-                gpsEnabled && dist !== null ? dist <= radiusMeters + spotRad : false
+                gpsEnabled && activePin && dist !== null ? dist <= radiusMeters + spotRad : false
+
               return (
                 <div
                   key={sp.id}
-                  className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs flex items-center justify-between gap-2.5 ${
+                  className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-2.5 transition-opacity ${
+                    activePin ? '' : 'opacity-75'
+                  } ${
                     isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handlePreviewOnMap(
-                        {
-                          id: `saved-${sp.id}`,
-                          name: sp.place_name,
-                          category: sp.category,
-                          lat: Number(sp.latitude),
-                          lng: Number(sp.longitude),
-                        },
-                        { shouldScroll: true }
-                      )
-                    }
-                    className="min-w-0 text-left flex-1 cursor-pointer"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h3 className="text-sm font-bold leading-snug break-words">
-                        {sp.place_name}
-                      </h3>
-                      {dist !== null && (
-                        <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                            isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
-                          }`}
-                        >
-                          {formatDistanceLabel(dist)}
-                        </span>
-                      )}
-                      {isIntersectingNow && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#ccf244] text-[#1a2e05] shrink-0">
-                          Inside GPS circle
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      {sp.category || 'Saved'} · {spotRad}m zone
-                    </p>
-                  </button>
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePreviewOnMap(
+                          {
+                            id: `saved-${sp.id}`,
+                            name: sp.place_name,
+                            category: sp.category,
+                            lat: Number(sp.latitude),
+                            lng: Number(sp.longitude),
+                          },
+                          { shouldScroll: true }
+                        )
+                      }
+                      className="min-w-0 text-left flex-1 cursor-pointer"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm font-bold leading-snug break-words">
+                          {sp.place_name}
+                        </h3>
+                        {dist !== null && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                              isDark
+                                ? 'bg-[#151c19] text-emerald-300'
+                                : 'bg-gray-100 text-gray-700'
+                            }`}
+                          >
+                            {formatDistanceLabel(dist)}
+                          </span>
+                        )}
+                        {!activePin ? (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-500 shrink-0">
+                            Paused
+                          </span>
+                        ) : (
+                          isIntersectingNow && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#ccf244] text-[#1a2e05] shrink-0">
+                              Inside GPS circle
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        {sp.category || 'Saved'} · {spotRad}m zone
+                      </p>
+                    </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleUnpinPlace(sp.id, sp.place_name)}
-                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-red-400 hover:bg-red-500/10 shrink-0 cursor-pointer"
-                  >
-                    Unpin
-                  </button>
+                  {/* Mobile-clear action row: Active/Pause toggle + Unpin */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-500/10">
+                    <button
+                      type="button"
+                      disabled={togglingId === sp.id}
+                      onClick={() => handleTogglePinActive(sp)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                        activePin
+                          ? isDark
+                            ? 'bg-[#151c19] text-emerald-300 border border-emerald-700/40'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : isDark
+                          ? 'bg-[#151c19] text-amber-300 border border-amber-500/40'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                      }`}
+                    >
+                      {togglingId === sp.id
+                        ? 'Updating...'
+                        : activePin
+                        ? 'Active · Tap to pause'
+                        : 'Paused · Tap to activate'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleUnpinPlace(sp.id, sp.place_name)}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-red-400 hover:bg-red-500/10 shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      Unpin
+                    </button>
+                  </div>
                 </div>
               )
             })}
@@ -2102,7 +2386,7 @@ function NearbyPlacesContent() {
                     type="button"
                     disabled={pinned || pinningId === place.id}
                     onClick={() => handlePinPlace(place)}
-                    className={`px-3 py-2 rounded-2xl text-xs font-bold shrink-0 transition-all cursor-pointer ${
+                    className={`px-3 py-2 rounded-2xl text-xs font-bold shrink-0 transition-all cursor-pointer whitespace-nowrap ${
                       pinned
                         ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
                         : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
