@@ -1306,7 +1306,6 @@ function NearbyPlacesContent() {
         setQuickLogSpotName(place.name)
         setQuickLogCategory(place.category || 'Food & drink')
         setQuickLogDesc(`Expense at ${place.name}`)
-        setQuickExpenseOpen(true)
         setActivePrompt({
           type: 'enter',
           place: insertedPlace,
