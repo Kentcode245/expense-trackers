@@ -1,13 +1,14 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import 'leaflet/dist/leaflet.css'
 
-const PROMPT_COOLDOWN_MS = 5 * 60 * 1000
 const INITIAL_VISIBLE_SEARCH_RESULTS = 5
 const MAX_SEARCH_RESULTS = 10
+const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
@@ -40,6 +41,23 @@ function getDistanceMeters(lat1, lon1, lat2, lon2) {
       Math.sin(dLon / 2) *
       Math.sin(dLon / 2)
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+function isGpsCircleIntersectingSpot(
+  gpsLat,
+  gpsLng,
+  gpsRadiusMeters,
+  spotLat,
+  spotLng,
+  spotRadiusMeters
+) {
+  const centerDist = getDistanceMeters(gpsLat, gpsLng, spotLat, spotLng)
+  const combinedRadius = Math.max(0, Number(gpsRadiusMeters || 0)) + Math.max(0, Number(spotRadiusMeters || 0))
+  return {
+    intersecting: centerDist <= combinedRadius,
+    distanceMeters: Math.round(centerDist),
+    combinedRadiusMeters: Math.round(combinedRadius),
+  }
 }
 
 function normalizePlaceName(name = '') {
@@ -244,7 +262,8 @@ function buildGoogleMapsPlaceUrl(place) {
   return buildGoogleMapsSearchUrl(query)
 }
 
-export default function NearbyPlacesPage() {
+function NearbyPlacesContent() {
+  const searchParams = useSearchParams()
   const [user, setUser] = useState(null)
   const [theme, setTheme] = useState(getInitialTheme)
   const [gpsEnabled, setGpsEnabled] = useState(() => readGpsPreference(null))
@@ -280,9 +299,17 @@ export default function NearbyPlacesPage() {
   const [statusMsg, setStatusMsg] = useState('')
   const [activePrompt, setActivePrompt] = useState(null)
 
-  const insideStateRef = useRef({})
-  const lastAlertTimeRef = useRef({})
+  // Inline quick expense logger on /nearby when triggered from a pinned location
+  const [quickLogSpotName, setQuickLogSpotName] = useState('')
+  const [quickLogDesc, setQuickLogDesc] = useState('')
+  const [quickLogAmount, setQuickLogAmount] = useState('')
+  const [quickLogCategory, setQuickLogCategory] = useState('Food & drink')
+  const [savingQuickExpense, setSavingQuickExpense] = useState(false)
+
+  // Per-spot intersection state: true when My GPS circle intersects/covers that pinned spot
+  const intersectingStateRef = useRef({})
   const savedPlacesRef = useRef([])
+  const radiusMetersRef = useRef(radiusMeters)
   const latestCoordsRef = useRef(coords)
   const selectedSearchPlaceRef = useRef(selectedSearchPlace)
   const draftMarkerCoordsRef = useRef(null)
@@ -297,12 +324,24 @@ export default function NearbyPlacesPage() {
   const leafletRef = useRef(null)
 
   useEffect(() => {
+    const spotParam = searchParams.get('spot')
+    const catParam = searchParams.get('category')
+    const logFlag = searchParams.get('logExpense')
+    if (logFlag || spotParam) {
+      const cleanSpot = (spotParam || 'Pinned location').trim()
+      setQuickLogSpotName(cleanSpot)
+      setQuickLogDesc((prev) => prev || `Expense at ${cleanSpot}`)
+      if (catParam) setQuickLogCategory(catParam)
+    }
+  }, [searchParams])
+
+  useEffect(() => {
     savedPlacesRef.current = savedPlaces
   }, [savedPlaces])
 
   useEffect(() => {
-    selectedSearchPlaceRef.current = selectedSearchPlace
-  }, [selectedSearchPlace])
+    radiusMetersRef.current = radiusMeters
+  }, [radiusMeters])
 
   useEffect(() => {
     if (!isCustomPinOpen) {
@@ -357,6 +396,10 @@ export default function NearbyPlacesPage() {
   useEffect(() => {
     latestCoordsRef.current = coords
   }, [coords])
+
+  useEffect(() => {
+    selectedSearchPlaceRef.current = selectedSearchPlace
+  }, [selectedSearchPlace])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -438,55 +481,74 @@ export default function NearbyPlacesPage() {
     initSession()
   }, [fetchSavedPlaces])
 
-  const evaluateGeofences = useCallback((lat, lng) => {
+  // Per-pinned-place My GPS circle intersection evaluator:
+  // - ENTER triggers ONLY when My GPS circle intersects/covers that pinned place, and only ONCE while remaining inside.
+  // - EXIT triggers ONLY when that pinned place was already inside/intersecting My GPS circle and then NO LONGER intersects.
+  const evaluateGeofences = useCallback((lat, lng, currentGpsRadius) => {
     const places = savedPlacesRef.current
     if (!places || places.length === 0) return
 
-    const now = Date.now()
+    const activeIds = new Set()
 
     for (const place of places) {
       const pLat = Number(place.latitude)
       const pLng = Number(place.longitude)
-      const radius = Number(place.radius_meters || 60)
+      const spotRadius = Number(place.radius_meters || 60)
 
       if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) continue
 
       const key = String(place.id ?? `${place.place_name}-${pLat}-${pLng}`)
-      const distance = Math.round(getDistanceMeters(lat, lng, pLat, pLng))
-      const isInsideNow = distance <= radius
-      const wasInsideBefore = insideStateRef.current[key]
+      activeIds.add(key)
 
-      if (wasInsideBefore === undefined) {
-        insideStateRef.current[key] = isInsideNow
-        continue
-      }
+      const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
+        lat,
+        lng,
+        currentGpsRadius,
+        pLat,
+        pLng,
+        spotRadius
+      )
 
-      if (isInsideNow && !wasInsideBefore) {
-        insideStateRef.current[key] = true
-        const alertKey = `${key}:enter`
-        if (now - (lastAlertTimeRef.current[alertKey] || 0) >= PROMPT_COOLDOWN_MS) {
-          lastAlertTimeRef.current[alertKey] = now
-          setActivePrompt({
-            type: 'enter',
-            place,
-            distance,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          })
-        }
-      } else if (!isInsideNow && wasInsideBefore) {
-        insideStateRef.current[key] = false
-        const alertKey = `${key}:exit`
-        if (now - (lastAlertTimeRef.current[alertKey] || 0) >= PROMPT_COOLDOWN_MS) {
-          lastAlertTimeRef.current[alertKey] = now
-          setActivePrompt({
-            type: 'exit',
-            place,
-            distance,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          })
-        }
+      const wasIntersecting = Boolean(intersectingStateRef.current[key])
+
+      if (intersecting && !wasIntersecting) {
+        intersectingStateRef.current[key] = true
+        const spotName = place.place_name || 'pinned location'
+        const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
+          spotName
+        )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
+
+        setQuickLogSpotName(spotName)
+        setQuickLogCategory(place.category || 'Food & drink')
+        setQuickLogDesc((prev) => prev || `Expense at ${spotName}`)
+
+        setActivePrompt({
+          type: 'enter',
+          place,
+          distance: distanceMeters,
+          logUrl,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        })
+      } else if (!intersecting && wasIntersecting) {
+        intersectingStateRef.current[key] = false
+        const spotName = place.place_name || 'pinned location'
+
+        setActivePrompt({
+          type: 'exit',
+          place,
+          distance: distanceMeters,
+          logUrl: null,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        })
       }
     }
+
+    // Clean up tracking state for unpinned places
+    Object.keys(intersectingStateRef.current).forEach((existingKey) => {
+      if (!activeIds.has(existingKey)) {
+        delete intersectingStateRef.current[existingKey]
+      }
+    })
   }, [])
 
   // Continuous live GPS watcher — independent of selectedSearchPlace so selection never resets watchPosition
@@ -503,7 +565,7 @@ export default function NearbyPlacesPage() {
       const { latitude, longitude } = pos.coords
       setCoords({ lat: latitude, lng: longitude })
       setHasGpsFix(true)
-      evaluateGeofences(latitude, longitude)
+      evaluateGeofences(latitude, longitude, radiusMetersRef.current)
       if (
         mapInstanceRef.current &&
         !hasCenteredOnceRef.current &&
@@ -534,8 +596,8 @@ export default function NearbyPlacesPage() {
 
   useEffect(() => {
     if (!gpsEnabled) return
-    evaluateGeofences(coords.lat, coords.lng)
-  }, [gpsEnabled, savedPlaces, coords.lat, coords.lng, evaluateGeofences])
+    evaluateGeofences(coords.lat, coords.lng, radiusMeters)
+  }, [gpsEnabled, savedPlaces, coords.lat, coords.lng, radiusMeters, evaluateGeofences])
 
   // Debounced Geoapify Autocomplete search
   useEffect(() => {
@@ -1063,6 +1125,42 @@ export default function NearbyPlacesPage() {
     }
   }
 
+  const handleQuickLogExpense = async (e) => {
+    e.preventDefault()
+    if (!user?.id) {
+      setStatusMsg('Please sign in first to log an expense.')
+      return
+    }
+    const numAmt = parseFloat(quickLogAmount)
+    if (!Number.isFinite(numAmt) || numAmt <= 0) {
+      setStatusMsg('Enter a valid expense amount.')
+      return
+    }
+
+    const spotLabel = quickLogSpotName || 'pinned location'
+    const finalDesc = (quickLogDesc || `Expense at ${spotLabel}`).trim()
+
+    setSavingQuickExpense(true)
+    const { error } = await supabase.from('transactions').insert([
+      {
+        user_id: user.id,
+        description: finalDesc,
+        amount: numAmt,
+        type: 'expense',
+        category: quickLogCategory,
+        created_at: new Date().toISOString(),
+      },
+    ])
+    setSavingQuickExpense(false)
+
+    if (error) {
+      setStatusMsg(`Could not log expense: ${error.message}`)
+    } else {
+      setQuickLogAmount('')
+      setStatusMsg(`Logged RM${numAmt.toFixed(2)} for "${finalDesc}" at ${spotLabel}.`)
+    }
+  }
+
   const resolveLocationForDraft = async () => {
     const trimmedName = customPinName.trim()
     const rawInput = addressOrCoordsInput.trim()
@@ -1202,6 +1300,7 @@ export default function NearbyPlacesPage() {
       .eq('user_id', user.id)
 
     if (!error) {
+      delete intersectingStateRef.current[String(savedId)]
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       fetchSavedPlaces(user.id)
     }
@@ -1247,14 +1346,24 @@ export default function NearbyPlacesPage() {
       }`}
     >
       <main className="max-w-md mx-auto px-3.5 pt-8 space-y-4">
-        <Link
-          href="/"
-          className={`text-xs font-semibold flex items-center gap-1 ${
-            isDark ? 'text-gray-400 hover:text-white' : 'text-gray-500 hover:text-gray-900'
-          }`}
-        >
-          ← Back to Balance
-        </Link>
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            href="/"
+            className={`text-xs font-semibold flex items-center gap-1 ${
+              isDark ? 'text-gray-400 hover:text-white' : 'text-gray-500 hover:text-gray-900'
+            }`}
+          >
+            ← Back to Balance
+          </Link>
+          <div className="flex items-center gap-2">
+            <img
+              src={FROG_TOAST_LOGO}
+              alt="Frog Expense Track"
+              className="w-5 h-5 rounded-md object-cover bg-[#ccf244]"
+            />
+            <span className="text-[11px] font-bold text-gray-400">My GPS: {radiusMeters}m</span>
+          </div>
+        </div>
 
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
@@ -1262,32 +1371,37 @@ export default function NearbyPlacesPage() {
           </h1>
           <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {gpsEnabled
-              ? 'Search any mall or store around you, or paste a full address / Maps link to preview the route before pinning.'
+              ? 'Enter triggers once when My GPS circle intersects a pinned location; exit triggers once when My GPS circle no longer intersects it.'
               : 'GPS is turned off — paste a full address or Google Maps coordinates to preview or turn GPS back on.'}
           </p>
         </div>
 
-        {/* Location-Based Enter / Exit Prompt */}
+        {/* Per-Pinned-Spot Enter / Exit Prompt */}
         {gpsEnabled && activePrompt && (
           <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
             <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider">
               <span>
-                {activePrompt.type === 'enter' ? 'Entered spending spot' : 'Left spending spot'}
+                {activePrompt.type === 'enter'
+                  ? 'My GPS intersected pinned spot'
+                  : 'My GPS left pinned spot'}
               </span>
               <span>{activePrompt.timestamp}</span>
             </div>
             <p className="text-sm font-bold break-words">
               {activePrompt.type === 'enter'
-                ? `Arrived at ${activePrompt.place.place_name} (${activePrompt.distance} m)`
-                : `Left ${activePrompt.place.place_name} (${activePrompt.distance} m)`}
+                ? `You are in ${activePrompt.place.place_name} (${activePrompt.distance} m) — remember to log your expense!`
+                : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m).`}
             </p>
             <div className="flex gap-2">
-              <Link
-                href="/"
-                className="flex-1 text-center py-2.5 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244]"
-              >
-                Log expense
-              </Link>
+              {activePrompt.type === 'enter' && activePrompt.logUrl && (
+                <Link
+                  href={activePrompt.logUrl}
+                  onClick={() => setQuickLogSpotName(activePrompt.place.place_name)}
+                  className="flex-1 text-center py-2.5 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244]"
+                >
+                  Log expense here
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={() => setActivePrompt(null)}
@@ -1297,6 +1411,73 @@ export default function NearbyPlacesPage() {
               </button>
             </div>
           </div>
+        )}
+
+        {/* Quick Expense Logger on /nearby when in a pinned location */}
+        {gpsEnabled && quickLogSpotName && (
+          <form
+            onSubmit={handleQuickLogExpense}
+            className={`rounded-3xl p-4 border shadow-xs space-y-2.5 ${
+              isDark ? 'bg-[#1e2723] border-emerald-700/40' : 'bg-[#f7f8f4] border-[#eaebe5]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold break-words">
+                Log expense in pinned spot: {quickLogSpotName}
+              </p>
+              <button
+                type="button"
+                onClick={() => setQuickLogSpotName('')}
+                className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+              >
+                Hide
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Amount (RM)"
+                value={quickLogAmount}
+                onChange={(e) => setQuickLogAmount(e.target.value)}
+                className={`p-2.5 rounded-xl text-xs font-bold tabular-nums focus:outline-none ${
+                  isDark ? 'bg-[#151c19] text-white' : 'bg-white text-gray-900 border border-gray-200'
+                }`}
+              />
+              <select
+                value={quickLogCategory}
+                onChange={(e) => setQuickLogCategory(e.target.value)}
+                className={`p-2.5 rounded-xl text-xs font-bold focus:outline-none ${
+                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-white text-gray-800 border border-gray-200'
+                }`}
+              >
+                <option value="Food & drink">Food &amp; drink</option>
+                <option value="Shopping">Shopping</option>
+                <option value="Groceries">Groceries</option>
+                <option value="Transport">Transport</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Description"
+                value={quickLogDesc}
+                onChange={(e) => setQuickLogDesc(e.target.value)}
+                className={`flex-1 min-w-0 p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
+                  isDark ? 'bg-[#151c19] text-white' : 'bg-white text-gray-900 border border-gray-200'
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={savingQuickExpense}
+                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0"
+              >
+                {savingQuickExpense ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </form>
         )}
 
         {statusMsg && (
@@ -1501,7 +1682,7 @@ export default function NearbyPlacesPage() {
 
               <input
                 type="text"
-                placeholder="Spot Name (e.g. IOI Mall)"
+                placeholder="Spot Name (e.g. IOI Mall Puchong)"
                 value={customPinName}
                 onChange={(e) => setCustomPinName(e.target.value)}
                 className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
@@ -1511,7 +1692,7 @@ export default function NearbyPlacesPage() {
 
               <input
                 type="text"
-                placeholder="Paste full address (e.g. 2nd Floor, Lot S37, Batu 9, Jalan Puchong, Bandar Puchong Jaya, 47170 Puchong, Selangor.)"
+                placeholder="Paste full address or coordinates"
                 value={addressOrCoordsInput}
                 onChange={(e) => {
                   setAddressOrCoordsInput(e.target.value)
@@ -1775,6 +1956,7 @@ export default function NearbyPlacesPage() {
               Your Pinned Spots ({savedPlaces.length})
             </h2>
             {savedPlaces.map((sp) => {
+              const spotRad = Number(sp.radius_meters || 60)
               const dist = gpsEnabled
                 ? Math.round(
                     getDistanceMeters(
@@ -1785,6 +1967,8 @@ export default function NearbyPlacesPage() {
                     )
                   )
                 : null
+              const isIntersectingNow =
+                gpsEnabled && dist !== null ? dist <= radiusMeters + spotRad : false
               return (
                 <div
                   key={sp.id}
@@ -1821,9 +2005,14 @@ export default function NearbyPlacesPage() {
                           {formatDistanceLabel(dist)}
                         </span>
                       )}
+                      {isIntersectingNow && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#ccf244] text-[#1a2e05] shrink-0">
+                          Inside GPS circle
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-gray-400 mt-0.5">
-                      {sp.category || 'Saved'} · {sp.radius_meters || 60}m zone
+                      {sp.category || 'Saved'} · {spotRad}m zone
                     </p>
                   </button>
 
@@ -1909,5 +2098,19 @@ export default function NearbyPlacesPage() {
         </div>
       </main>
     </div>
+  )
+}
+
+export default function NearbyPlacesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center text-xs text-gray-400">
+          Loading nearby map...
+        </div>
+      }
+    >
+      <NearbyPlacesContent />
+    </Suspense>
   )
 }
