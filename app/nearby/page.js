@@ -643,6 +643,8 @@ function NearbyPlacesContent() {
         } else if (!intersecting && wasIntersecting) {
           intersectingStateRef.current[key] = false
           changed = true
+          setQuickExpenseOpen(false)
+          setQuickLogSpotName('')
           setActivePrompt({
             type: 'exit',
             place,
@@ -2466,28 +2468,46 @@ function NearbyPlacesContent() {
                     </button>
                   </div>
 
-                  {/* Mobile-clear action row: Active/Pause toggle + Unpin */}
+                  {/* Mobile-clear action row: Active/Pause toggle + conditional Log expense + Unpin */}
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-500/10">
-                    <button
-                      type="button"
-                      disabled={togglingId === sp.id}
-                      onClick={() => handleTogglePinActive(sp)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                        activePin
-                          ? isDark
-                            ? 'bg-[#151c19] text-emerald-300 border border-emerald-700/40'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          : isDark
-                          ? 'bg-[#151c19] text-amber-300 border border-amber-500/40'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200'
-                      }`}
-                    >
-                      {togglingId === sp.id
-                        ? 'Updating...'
-                        : activePin
-                        ? 'Active · Tap to pause'
-                        : 'Paused · Tap to activate'}
-                    </button>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={togglingId === sp.id}
+                        onClick={() => handleTogglePinActive(sp)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                          activePin
+                            ? isDark
+                              ? 'bg-[#151c19] text-emerald-300 border border-emerald-700/40'
+                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : isDark
+                            ? 'bg-[#151c19] text-amber-300 border border-amber-500/40'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {togglingId === sp.id
+                          ? 'Updating...'
+                          : activePin
+                          ? 'Active · Tap to pause'
+                          : 'Paused · Tap to activate'}
+                      </button>
+
+                      {isIntersectingNow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const spotName = sp.place_name || 'pinned location'
+                            setQuickLogSpotName(spotName)
+                            setQuickLogCategory(sp.category || 'Food & drink')
+                            setQuickLogDesc(`Expense at ${spotName}`)
+                            setQuickExpenseOpen(true)
+                          }}
+                          className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer whitespace-nowrap"
+                        >
+                          Log expense
+                        </button>
+                      )}
+                    </div>
 
                     <button
                       type="button"
