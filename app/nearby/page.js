@@ -52,7 +52,8 @@ function isGpsCircleIntersectingSpot(
   spotRadiusMeters
 ) {
   const centerDist = getDistanceMeters(gpsLat, gpsLng, spotLat, spotLng)
-  const combinedRadius = Math.max(0, Number(gpsRadiusMeters || 0)) + Math.max(0, Number(spotRadiusMeters || 0))
+  const combinedRadius =
+    Math.max(0, Number(gpsRadiusMeters || 0)) + Math.max(0, Number(spotRadiusMeters || 0))
   return {
     intersecting: centerDist <= combinedRadius,
     distanceMeters: Math.round(centerDist),
@@ -299,14 +300,15 @@ function NearbyPlacesContent() {
   const [statusMsg, setStatusMsg] = useState('')
   const [activePrompt, setActivePrompt] = useState(null)
 
-  // Inline quick expense logger on /nearby when triggered from a pinned location
+  // Inline quick expense logger on /nearby — hidden until "Log expense here" or ?logExpense=1
+  const [quickExpenseOpen, setQuickExpenseOpen] = useState(false)
   const [quickLogSpotName, setQuickLogSpotName] = useState('')
   const [quickLogDesc, setQuickLogDesc] = useState('')
   const [quickLogAmount, setQuickLogAmount] = useState('')
   const [quickLogCategory, setQuickLogCategory] = useState('Food & drink')
   const [savingQuickExpense, setSavingQuickExpense] = useState(false)
 
-  // Per-spot intersection state: true when My GPS circle intersects/covers that pinned spot
+  // Per-spot intersection state: undefined until first evaluation, boolean thereafter
   const intersectingStateRef = useRef({})
   const savedPlacesRef = useRef([])
   const radiusMetersRef = useRef(radiusMeters)
@@ -330,8 +332,11 @@ function NearbyPlacesContent() {
     if (logFlag || spotParam) {
       const cleanSpot = (spotParam || 'Pinned location').trim()
       setQuickLogSpotName(cleanSpot)
-      setQuickLogDesc((prev) => prev || `Expense at ${cleanSpot}`)
+      setQuickLogDesc(`Expense at ${cleanSpot}`)
       if (catParam) setQuickLogCategory(catParam)
+      if (logFlag === '1' || logFlag === 'true' || Boolean(spotParam)) {
+        setQuickExpenseOpen(true)
+      }
     }
   }, [searchParams])
 
@@ -482,8 +487,9 @@ function NearbyPlacesContent() {
   }, [fetchSavedPlaces])
 
   // Per-pinned-place My GPS circle intersection evaluator:
-  // - ENTER triggers ONLY when My GPS circle intersects/covers that pinned place, and only ONCE while remaining inside.
-  // - EXIT triggers ONLY when that pinned place was already inside/intersecting My GPS circle and then NO LONGER intersects.
+  // - Seeds initial state on first observation so already-overlapping spots don't fire on load/pin.
+  // - ENTER triggers ONLY when My GPS circle transitions false -> true on that pinned place.
+  // - EXIT triggers ONLY when that pinned place was intersecting and transitions true -> false.
   const evaluateGeofences = useCallback((lat, lng, currentGpsRadius) => {
     const places = savedPlacesRef.current
     if (!places || places.length === 0) return
@@ -509,7 +515,13 @@ function NearbyPlacesContent() {
         spotRadius
       )
 
-      const wasIntersecting = Boolean(intersectingStateRef.current[key])
+      const prevState = intersectingStateRef.current[key]
+      if (prevState === undefined) {
+        intersectingStateRef.current[key] = intersecting
+        continue
+      }
+
+      const wasIntersecting = Boolean(prevState)
 
       if (intersecting && !wasIntersecting) {
         intersectingStateRef.current[key] = true
@@ -520,7 +532,8 @@ function NearbyPlacesContent() {
 
         setQuickLogSpotName(spotName)
         setQuickLogCategory(place.category || 'Food & drink')
-        setQuickLogDesc((prev) => prev || `Expense at ${spotName}`)
+        setQuickLogDesc(`Expense at ${spotName}`)
+        setQuickExpenseOpen(false)
 
         setActivePrompt({
           type: 'enter',
@@ -1358,7 +1371,7 @@ function NearbyPlacesContent() {
           <div className="flex items-center gap-2">
             <img
               src={FROG_TOAST_LOGO}
-              alt="Frog Expense Track"
+              alt="Frog Expense Tracker"
               className="w-5 h-5 rounded-md object-cover bg-[#ccf244]"
             />
             <span className="text-[11px] font-bold text-gray-400">My GPS: {radiusMeters}m</span>
@@ -1393,14 +1406,20 @@ function NearbyPlacesContent() {
                 : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m).`}
             </p>
             <div className="flex gap-2">
-              {activePrompt.type === 'enter' && activePrompt.logUrl && (
-                <Link
-                  href={activePrompt.logUrl}
-                  onClick={() => setQuickLogSpotName(activePrompt.place.place_name)}
-                  className="flex-1 text-center py-2.5 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244]"
+              {activePrompt.type === 'enter' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const spotName = activePrompt.place.place_name || 'pinned location'
+                    setQuickLogSpotName(spotName)
+                    setQuickLogCategory(activePrompt.place.category || 'Food & drink')
+                    setQuickLogDesc(`Expense at ${spotName}`)
+                    setQuickExpenseOpen(true)
+                  }}
+                  className="flex-1 text-center py-2.5 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer"
                 >
                   Log expense here
-                </Link>
+                </button>
               )}
               <button
                 type="button"
@@ -1413,8 +1432,8 @@ function NearbyPlacesContent() {
           </div>
         )}
 
-        {/* Quick Expense Logger on /nearby when in a pinned location */}
-        {gpsEnabled && quickLogSpotName && (
+        {/* Quick Expense Logger — only shown after tapping "Log expense here" or arriving via ?logExpense=1 */}
+        {gpsEnabled && quickExpenseOpen && quickLogSpotName && (
           <form
             onSubmit={handleQuickLogExpense}
             className={`rounded-3xl p-4 border shadow-xs space-y-2.5 ${
@@ -1427,7 +1446,7 @@ function NearbyPlacesContent() {
               </p>
               <button
                 type="button"
-                onClick={() => setQuickLogSpotName('')}
+                onClick={() => setQuickExpenseOpen(false)}
                 className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
               >
                 Hide
