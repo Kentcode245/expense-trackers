@@ -387,6 +387,7 @@ function NearbyPlacesContent() {
   const fittedRouteKeyRef = useRef(null)
   const userMovedMapRef = useRef(false)
 
+  const quickExpenseFormRef = useRef(null)
   const mapSectionRef = useRef(null)
   const mapContainerRef = useRef(null)
   const mapInstanceRef = useRef(null)
@@ -1775,6 +1776,7 @@ function NearbyPlacesContent() {
         {/* Quick Expense Logger */}
         {gpsEnabled && quickExpenseOpen && quickLogSpotName && (
           <form
+            ref={quickExpenseFormRef}
             onSubmit={handleQuickLogExpense}
             className={`rounded-3xl p-4 border shadow-xs space-y-2.5 ${
               isDark ? 'bg-[#1e2723] border-emerald-700/40' : 'bg-[#f7f8f4] border-[#eaebe5]'
@@ -2501,6 +2503,12 @@ function NearbyPlacesContent() {
                             setQuickLogCategory(sp.category || 'Food & drink')
                             setQuickLogDesc(`Expense at ${spotName}`)
                             setQuickExpenseOpen(true)
+                            requestAnimationFrame(() => {
+                              quickExpenseFormRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'center',
+                              })
+                            })
                           }}
                           className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer whitespace-nowrap"
                         >
