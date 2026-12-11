@@ -342,7 +342,6 @@ function NearbyPlacesContent() {
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
   // Exclusive pin mode: 'address' | 'current_gps' | null
-  // Only one mode is shown at a time so the user cannot accidentally trigger both pinning paths
   const [pinMode, setPinMode] = useState(null)
   const [customPinName, setCustomPinName] = useState('')
   const [customPinCategory, setCustomPinCategory] = useState('Food & drink')
@@ -368,7 +367,7 @@ function NearbyPlacesContent() {
   const [statusMsg, setStatusMsg] = useState('')
   const [activePrompt, setActivePrompt] = useState(null)
 
-  // Inline quick expense logger on /nearby — opens when user clicks "Log expense here" or ?logExpense=1
+  // Inline quick expense logger on /nearby
   const [quickExpenseOpen, setQuickExpenseOpen] = useState(false)
   const [quickLogSpotName, setQuickLogSpotName] = useState('')
   const [quickLogDesc, setQuickLogDesc] = useState('')
@@ -577,11 +576,6 @@ function NearbyPlacesContent() {
     initSession()
   }, [fetchSavedPlaces])
 
-  // Per-pinned-place My GPS circle intersection evaluator:
-  // - Skips deactivated pins so close spots don't spam alerts.
-  // - Waits for a real GPS lock (isRealFix) and seeds initial state without firing false alerts.
-  // - ENTER triggers ONLY when My GPS circle transitions false -> true on an active pinned place.
-  // - EXIT triggers ONLY when an active pinned place was intersecting and transitions true -> false.
   const evaluateGeofences = useCallback(
     (lat, lng, currentGpsRadius, isRealFix = false) => {
       if (!isRealFix) return
@@ -673,7 +667,6 @@ function NearbyPlacesContent() {
     [user?.id]
   )
 
-  // Continuous live GPS watcher — strictly follows real device fixes without fake jumps
   useEffect(() => {
     if (!gpsEnabled) {
       setHasGpsFix(false)
@@ -1273,8 +1266,8 @@ function NearbyPlacesContent() {
       return false
     } else {
       const inserted = Array.isArray(data) ? data[0] : null
-      if (inserted?.id && hasGpsFixRef.current) {
-        const key = String(inserted.id)
+      const key = String(inserted?.id ?? `${place.name}-${place.lat}-${place.lng}`)
+      if (gpsEnabled && hasGpsFixRef.current) {
         const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
           latestCoordsRef.current.lat,
           latestCoordsRef.current.lng,
@@ -1298,6 +1291,7 @@ function NearbyPlacesContent() {
           setQuickLogSpotName(place.name)
           setQuickLogCategory(place.category || 'Food & drink')
           setQuickLogDesc(`Expense at ${place.name}`)
+          setQuickExpenseOpen(true)
           setActivePrompt({
             type: 'enter',
             place: insertedPlace,
@@ -1416,7 +1410,6 @@ function NearbyPlacesContent() {
       return
     }
 
-    // Switch exclusively to current_gps mode so the address pin form hides immediately
     setPinMode('current_gps')
     setPreviewDraftPlace(null)
     setSavingCurrentGps(true)
@@ -1763,7 +1756,7 @@ function NearbyPlacesContent() {
           </div>
         )}
 
-        {/* Quick Expense Logger — opens when user clicks "Log expense here" or arrives via ?logExpense=1 */}
+        {/* Quick Expense Logger */}
         {gpsEnabled && quickExpenseOpen && quickLogSpotName && (
           <form
             onSubmit={handleQuickLogExpense}
@@ -2007,7 +2000,7 @@ function NearbyPlacesContent() {
             </div>
           )}
 
-          {/* Path A: Save Current My GPS Location (hides Address Pin form while active) */}
+          {/* Path A: Save Current My GPS Location */}
           {pinMode === 'current_gps' && (
             <div
               className={`p-3 rounded-2xl border space-y-2.5 ${
@@ -2032,7 +2025,7 @@ function NearbyPlacesContent() {
             </div>
           )}
 
-          {/* Path B: Pin via Full Address / Coords (hides Current GPS prompt while active) */}
+          {/* Path B: Pin via Full Address / Coords */}
           {pinMode === 'address' && (
             <form
               onSubmit={handleSaveCustomPin}
@@ -2149,7 +2142,7 @@ function NearbyPlacesContent() {
             </form>
           )}
 
-          {/* Mobile-friendly Controls Bar: exclusive "+ Pin / Address" or "Save current GPS" triggers */}
+          {/* Mobile-friendly Controls Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
