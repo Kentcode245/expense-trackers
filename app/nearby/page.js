@@ -10,6 +10,7 @@ const INITIAL_VISIBLE_SEARCH_RESULTS = 5
 const MAX_SEARCH_RESULTS = 10
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 const INTERSECTION_STORAGE_PREFIX = 'frog_gps_intersecting_'
+const LAST_REAL_GPS_KEY = 'frog_last_real_gps'
 
 function isPlaceActive(place) {
   if (!place) return true
@@ -36,6 +37,39 @@ function readGpsPreference(userId) {
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'light'
   return localStorage.getItem('app_theme') || 'light'
+}
+
+function readLastRealGps() {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(LAST_REAL_GPS_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    const lat = Number(parsed?.lat)
+    const lng = Number(parsed?.lng)
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180
+    ) {
+      return { lat, lng }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null
+}
+
+function writeLastRealGps(lat, lng) {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(LAST_REAL_GPS_KEY, JSON.stringify({ lat, lng }))
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function readPersistedIntersectionMap(userId) {
@@ -322,7 +356,7 @@ function NearbyPlacesContent() {
   const [loadingRoute, setLoadingRoute] = useState(false)
 
   const [radiusMeters, setRadiusMeters] = useState(300)
-  const [coords, setCoords] = useState({ lat: 3.0438, lng: 101.6186 })
+  const [coords, setCoords] = useState(() => readLastRealGps() || { lat: 3.0258, lng: 101.6156 })
   const [hasGpsFix, setHasGpsFix] = useState(false)
   const [savedPlaces, setSavedPlaces] = useState([])
   const [nearbyPlaces, setNearbyPlaces] = useState([])
@@ -400,8 +434,13 @@ function NearbyPlacesContent() {
       draftMarkerCoordsRef.current = parsedInputCoords
     } else if (customPinCoords) {
       draftMarkerCoordsRef.current = customPinCoords
+    } else if (hasGpsFixRef.current) {
+      draftMarkerCoordsRef.current = {
+        lat: latestCoordsRef.current.lat,
+        lng: latestCoordsRef.current.lng,
+      }
     } else {
-      draftMarkerCoordsRef.current = { lat: coords.lat, lng: coords.lng }
+      draftMarkerCoordsRef.current = null
     }
   }, [
     isCustomPinOpen,
@@ -624,7 +663,7 @@ function NearbyPlacesContent() {
     [user?.id]
   )
 
-  // Continuous live GPS watcher — independent of selectedSearchPlace so selection never resets watchPosition
+  // Continuous live GPS watcher — strictly follows real device fixes without fake jumps
   useEffect(() => {
     if (!gpsEnabled) {
       setHasGpsFix(false)
@@ -636,9 +675,14 @@ function NearbyPlacesContent() {
 
     const applyPosition = (pos) => {
       const { latitude, longitude } = pos.coords
-      setCoords({ lat: latitude, lng: longitude })
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return
+
+      const nextCoords = { lat: latitude, lng: longitude }
+      writeLastRealGps(latitude, longitude)
+      setCoords(nextCoords)
       setHasGpsFix(true)
       evaluateGeofences(latitude, longitude, radiusMetersRef.current, true)
+
       if (
         mapInstanceRef.current &&
         !hasCenteredOnceRef.current &&
@@ -716,7 +760,7 @@ function NearbyPlacesContent() {
             lat,
             lng,
             distance:
-              gpsEnabled && Number.isFinite(lat) && Number.isFinite(lng)
+              gpsEnabled && hasGpsFixRef.current && Number.isFinite(lat) && Number.isFinite(lng)
                 ? Math.round(getDistanceMeters(refLat, refLng, lat, lng))
                 : null,
           }
@@ -741,7 +785,7 @@ function NearbyPlacesContent() {
 
   // Fetch driving route from current GPS to selected place
   useEffect(() => {
-    if (!gpsEnabled) {
+    if (!gpsEnabled || !hasGpsFix) {
       setRouteData(null)
       setLoadingRoute(false)
       return
@@ -831,11 +875,11 @@ function NearbyPlacesContent() {
       cancelled = true
       controller.abort()
     }
-  }, [selectedSearchPlace, gpsEnabled, coords.lat, coords.lng])
+  }, [selectedSearchPlace, gpsEnabled, hasGpsFix, coords.lat, coords.lng])
 
-  // Fetch nearby stores, cafes, and malls via Overpass API when GPS is active
+  // Fetch nearby stores, cafes, and malls via Overpass API once real GPS fix is established
   useEffect(() => {
-    if (!gpsEnabled) {
+    if (!gpsEnabled || !hasGpsFix) {
       setNearbyPlaces([])
       setLoadingPlaces(false)
       return
@@ -889,7 +933,7 @@ function NearbyPlacesContent() {
     return () => {
       cancelled = true
     }
-  }, [gpsEnabled, coords.lat, coords.lng, radiusMeters])
+  }, [gpsEnabled, hasGpsFix, coords.lat, coords.lng, radiusMeters])
 
   // Tear down Leaflet map instance when GPS is turned off so it cleanly re-initializes later
   useEffect(() => {
@@ -903,7 +947,7 @@ function NearbyPlacesContent() {
     }
   }, [gpsEnabled])
 
-  // Render Leaflet + Geoapify map when map data changes (free zoom/pan preserved)
+  // Render Leaflet + Geoapify map when map data changes (never jumps to fake coords)
   useEffect(() => {
     if (!gpsEnabled) return
     let active = true
@@ -976,24 +1020,26 @@ function NearbyPlacesContent() {
       if (!group) return
       group.clearLayers()
 
-      // Current GPS position + discovery circle
-      L.circleMarker([coords.lat, coords.lng], {
-        radius: 8,
-        color: '#1c2a23',
-        weight: 2,
-        fillColor: '#ccf244',
-        fillOpacity: 1,
-      })
-        .bindPopup('My GPS location', { autoPan: false })
-        .addTo(group)
+      // Only draw live GPS marker & radius circle when a real GPS fix is confirmed
+      if (hasGpsFix) {
+        L.circleMarker([coords.lat, coords.lng], {
+          radius: 8,
+          color: '#1c2a23',
+          weight: 2,
+          fillColor: '#ccf244',
+          fillOpacity: 1,
+        })
+          .bindPopup('My GPS location', { autoPan: false })
+          .addTo(group)
 
-      L.circle([coords.lat, coords.lng], {
-        radius: radiusMeters,
-        color: '#84cc16',
-        weight: 2,
-        fillColor: '#ccf244',
-        fillOpacity: 0.14,
-      }).addTo(group)
+        L.circle([coords.lat, coords.lng], {
+          radius: radiusMeters,
+          color: '#84cc16',
+          weight: 2,
+          fillColor: '#ccf244',
+          fillOpacity: 0.14,
+        }).addTo(group)
+      }
 
       // Custom pin draft marker
       const draftCoords = draftMarkerCoordsRef.current
@@ -1217,7 +1263,7 @@ function NearbyPlacesContent() {
       return false
     } else {
       const inserted = Array.isArray(data) ? data[0] : null
-      if (inserted?.id) {
+      if (inserted?.id && hasGpsFixRef.current) {
         const key = String(inserted.id)
         const { intersecting } = isGpsCircleIntersectingSpot(
           latestCoordsRef.current.lat,
@@ -1227,10 +1273,8 @@ function NearbyPlacesContent() {
           Number(place.lng),
           defaultRadius
         )
-        if (hasGpsFixRef.current) {
-          intersectingStateRef.current[key] = intersecting
-          writePersistedIntersectionMap(user.id, intersectingStateRef.current)
-        }
+        intersectingStateRef.current[key] = intersecting
+        writePersistedIntersectionMap(user.id, intersectingStateRef.current)
       }
       setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
       fetchSavedPlaces(user.id)
@@ -1291,8 +1335,8 @@ function NearbyPlacesContent() {
   }
 
   const handleSaveCurrentGpsLocation = async () => {
-    if (!gpsEnabled) {
-      setStatusMsg('Turn on GPS first to save your current My GPS spot.')
+    if (!gpsEnabled || !hasGpsFixRef.current) {
+      setStatusMsg('Wait for a live My GPS fix first before saving your current spot.')
       return
     }
     if (!user) {
@@ -1387,7 +1431,7 @@ function NearbyPlacesContent() {
     const trimmedName = customPinName.trim()
     const rawInput = addressOrCoordsInput.trim()
 
-    if (!trimmedName && !rawInput && !customPinCoords && !gpsEnabled) {
+    if (!trimmedName && !rawInput && !customPinCoords && (!gpsEnabled || !hasGpsFixRef.current)) {
       setStatusMsg('Paste a full address or Google Maps coordinates first.')
       return null
     }
@@ -1549,7 +1593,7 @@ function NearbyPlacesContent() {
     setSelectedSearchPlace(null)
     setPreviewDraftPlace(null)
     setRouteData(null)
-    if (mapInstanceRef.current) {
+    if (mapInstanceRef.current && hasGpsFixRef.current) {
       mapInstanceRef.current.setView([coords.lat, coords.lng], 16)
     }
   }
@@ -1800,7 +1844,7 @@ function NearbyPlacesContent() {
                                 <p className="text-xs font-bold leading-snug break-words">
                                   {place.name}
                                 </p>
-                                {gpsEnabled && place.distance !== null && (
+                                {gpsEnabled && hasGpsFix && place.distance !== null && (
                                   <span
                                     className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
                                       isDark
@@ -1917,7 +1961,7 @@ function NearbyPlacesContent() {
                 </button>
               </div>
 
-              {gpsEnabled && (
+              {gpsEnabled && hasGpsFix && (
                 <button
                   type="button"
                   disabled={savingCurrentGps || pinningId === 'custom-spot'}
@@ -1987,7 +2031,7 @@ function NearbyPlacesContent() {
                   <option value="Other">Other</option>
                 </select>
 
-                {gpsEnabled && (
+                {gpsEnabled && hasGpsFix && (
                   <button
                     type="button"
                     disabled={resolvingAddress}
@@ -2038,13 +2082,15 @@ function NearbyPlacesContent() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={!gpsEnabled}
+                disabled={!gpsEnabled || !hasGpsFix}
                 onClick={() => {
                   handleClearSelection()
-                  mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
+                  if (hasGpsFixRef.current) {
+                    mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
+                  }
                 }}
                 className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 ${
-                  !gpsEnabled
+                  !gpsEnabled || !hasGpsFix
                     ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
                     : isDark
                     ? 'bg-[#151c19] text-gray-300 cursor-pointer'
@@ -2148,8 +2194,8 @@ function NearbyPlacesContent() {
                     {selectedSearchPlace.name}
                   </p>
                   <p className="text-[11px] text-gray-400 mt-0.5">
-                    {!gpsEnabled
-                      ? 'GPS is off — route preview unavailable'
+                    {!gpsEnabled || !hasGpsFix
+                      ? 'Waiting for live GPS fix for route preview'
                       : loadingRoute
                       ? 'Calculating route...'
                       : routeData
@@ -2223,18 +2269,21 @@ function NearbyPlacesContent() {
             {savedPlaces.map((sp) => {
               const spotRad = Number(sp.radius_meters || 60)
               const activePin = isPlaceActive(sp)
-              const dist = gpsEnabled
-                ? Math.round(
-                    getDistanceMeters(
-                      coords.lat,
-                      coords.lng,
-                      Number(sp.latitude),
-                      Number(sp.longitude)
+              const dist =
+                gpsEnabled && hasGpsFix
+                  ? Math.round(
+                      getDistanceMeters(
+                        coords.lat,
+                        coords.lng,
+                        Number(sp.latitude),
+                        Number(sp.longitude)
+                      )
                     )
-                  )
-                : null
+                  : null
               const isIntersectingNow =
-                gpsEnabled && activePin && dist !== null ? dist <= radiusMeters + spotRad : false
+                gpsEnabled && hasGpsFix && activePin && dist !== null
+                  ? dist <= radiusMeters + spotRad
+                  : false
 
               return (
                 <div
@@ -2343,8 +2392,10 @@ function NearbyPlacesContent() {
             >
               Nearby scanning is paused because GPS is turned off.
             </div>
-          ) : loadingPlaces ? (
-            <p className="text-xs text-gray-400 py-4 text-center">Scanning nearby places...</p>
+          ) : !hasGpsFix || loadingPlaces ? (
+            <p className="text-xs text-gray-400 py-4 text-center">
+              {!hasGpsFix ? 'Waiting for live GPS fix...' : 'Scanning nearby places...'}
+            </p>
           ) : nearbyPlaces.length === 0 ? (
             <div
               className={`rounded-3xl p-5 border text-center text-xs text-gray-400 ${
