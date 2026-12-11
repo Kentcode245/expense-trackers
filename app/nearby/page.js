@@ -1264,49 +1264,64 @@ function NearbyPlacesContent() {
       }
       setStatusMsg(`Could not pin place: ${error.message}`)
       return false
-    } else {
-      const inserted = Array.isArray(data) ? data[0] : null
-      const key = String(inserted?.id ?? `${place.name}-${place.lat}-${place.lng}`)
-      if (gpsEnabled && hasGpsFixRef.current) {
-        const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
-          latestCoordsRef.current.lat,
-          latestCoordsRef.current.lng,
-          radiusMetersRef.current,
-          Number(place.lat),
-          Number(place.lng),
-          defaultRadius
-        )
-        intersectingStateRef.current[key] = intersecting
-        writePersistedIntersectionMap(user.id, intersectingStateRef.current)
-
-        if (intersecting) {
-          const insertedPlace = inserted || {
-            id: key,
-            place_name: place.name,
-            category: place.category,
-            latitude: place.lat,
-            longitude: place.lng,
-            radius_meters: defaultRadius,
-          }
-          setQuickLogSpotName(place.name)
-          setQuickLogCategory(place.category || 'Food & drink')
-          setQuickLogDesc(`Expense at ${place.name}`)
-          setQuickExpenseOpen(true)
-          setActivePrompt({
-            type: 'enter',
-            place: insertedPlace,
-            distance: distanceMeters,
-            logUrl: `/nearby?logExpense=1&spot=${encodeURIComponent(
-              place.name
-            )}&category=${encodeURIComponent(place.category || 'Food & drink')}`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          })
-        }
-      }
-      setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
-      fetchSavedPlaces(user.id)
-      return true
     }
+
+    const inserted = Array.isArray(data) ? data[0] : null
+    const key = String(inserted?.id ?? `${place.name}-${place.lat}-${place.lng}`)
+    const refLat = Number(latestCoordsRef.current?.lat)
+    const refLng = Number(latestCoordsRef.current?.lng)
+    const spotLat = Number(place.lat)
+    const spotLng = Number(place.lng)
+
+    if (
+      gpsEnabled &&
+      Number.isFinite(refLat) &&
+      Number.isFinite(refLng) &&
+      Number.isFinite(spotLat) &&
+      Number.isFinite(spotLng)
+    ) {
+      const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
+        refLat,
+        refLng,
+        radiusMetersRef.current,
+        spotLat,
+        spotLng,
+        defaultRadius
+      )
+      const insideOrNear =
+        intersecting || distanceMeters <= Number(radiusMetersRef.current || 0) + defaultRadius + 25
+
+      intersectingStateRef.current[key] = insideOrNear
+      writePersistedIntersectionMap(user.id, intersectingStateRef.current)
+
+      if (insideOrNear) {
+        const insertedPlace = inserted || {
+          id: key,
+          place_name: place.name,
+          category: place.category,
+          latitude: spotLat,
+          longitude: spotLng,
+          radius_meters: defaultRadius,
+        }
+        setQuickLogSpotName(place.name)
+        setQuickLogCategory(place.category || 'Food & drink')
+        setQuickLogDesc(`Expense at ${place.name}`)
+        setQuickExpenseOpen(true)
+        setActivePrompt({
+          type: 'enter',
+          place: insertedPlace,
+          distance: distanceMeters,
+          logUrl: `/nearby?logExpense=1&spot=${encodeURIComponent(
+            place.name
+          )}&category=${encodeURIComponent(place.category || 'Food & drink')}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        })
+      }
+    }
+
+    setStatusMsg(`Pinned "${place.name}" (${defaultRadius}m radius)`)
+    fetchSavedPlaces(user.id)
+    return true
   }
 
   const handleTogglePinActive = async (place) => {
