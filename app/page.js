@@ -1737,7 +1737,7 @@ export default function Home() {
           }`}
         >
           <a
-            href="/THIRD-PARTY-LICENSES.txt"
+            href="https://github.com/Kentcode245/expense-trackers/blob/main/LICENSE"
             target="_blank"
             rel="noopener noreferrer"
             className={`inline-block py-1 underline decoration-dotted underline-offset-2 ${
