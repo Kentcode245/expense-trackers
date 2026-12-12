@@ -101,11 +101,18 @@ function SpendingSummaryContent() {
   const searchParams = useSearchParams()
   const queryCurrency = searchParams.get('currency')?.toUpperCase()
 
+  const now = useMemo(() => new Date(), [])
+  const currentMonthKey = useMemo(() => getMonthKey(now), [now])
+  const currentMonthLabel = useMemo(
+    () => formatMonthKeyLabel(currentMonthKey),
+    [currentMonthKey]
+  )
+
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [showAllMonths, setShowAllMonths] = useState(false)
-  const [selectedMonthKey, setSelectedMonthKey] = useState(null)
+  const [activeMonthKey, setActiveMonthKey] = useState(currentMonthKey)
   const [calendarMonth, setCalendarMonth] = useState('')
 
   const [currency, setCurrency] = useState(() => {
@@ -165,22 +172,22 @@ function SpendingSummaryContent() {
   const currentRate = exchangeRates[currency] || 1.0
   const currentSymbol = currencySymbols[currency] || 'RM'
 
-  const now = new Date()
-  const currentMonthKey = getMonthKey(now)
-  const currentMonthLabel = formatMonthKeyLabel(currentMonthKey)
+  const effectiveMonthKey = activeMonthKey || currentMonthKey
+  const effectiveMonthLabel = formatMonthKeyLabel(effectiveMonthKey)
+  const isViewingCurrentMonth = effectiveMonthKey === currentMonthKey
 
-  // Only current month expenses for the main summary card
-  const currentMonthExpenses = useMemo(
+  // Main summary card reflects whichever month is currently selected (defaults to current month)
+  const displayedMonthExpenses = useMemo(
     () =>
       transactions.filter(
-        (t) => t.type === 'expense' && getMonthKey(t.created_at) === currentMonthKey
+        (t) => t.type === 'expense' && getMonthKey(t.created_at) === effectiveMonthKey
       ),
-    [transactions, currentMonthKey]
+    [transactions, effectiveMonthKey]
   )
 
-  const currentMonthSummary = useMemo(
-    () => buildSpendingBreakdown(currentMonthExpenses, currentRate, isDark),
-    [currentMonthExpenses, currentRate, isDark]
+  const displayedMonthSummary = useMemo(
+    () => buildSpendingBreakdown(displayedMonthExpenses, currentRate, isDark),
+    [displayedMonthExpenses, currentRate, isDark]
   )
 
   // Monthly history sorted newest first
@@ -190,14 +197,13 @@ function SpendingSummaryContent() {
     transactions.forEach((t) => {
       const key = getMonthKey(t.created_at)
       if (!buckets[key]) {
-        buckets[key] = { income: 0, expense: 0, expenseItems: [] }
+        buckets[key] = { income: 0, expense: 0 }
       }
       const converted = Number(t.amount) * currentRate
       if (t.type === 'income') {
         buckets[key].income += converted
       } else if (t.type === 'expense') {
         buckets[key].expense += converted
-        buckets[key].expenseItems.push(t)
       }
     })
 
@@ -224,8 +230,7 @@ function SpendingSummaryContent() {
         label: formatMonthKeyLabel(key),
         income: inc,
         expense: exp,
-        netSavings: inc - exp,
-        expenseItems: buckets[key]?.expenseItems || []
+        netSavings: inc - exp
       })
 
       m += 1
@@ -248,38 +253,27 @@ function SpendingSummaryContent() {
     return monthlyHistory.slice(0, MAX_VISIBLE_MONTHS)
   }, [monthlyHistory, showAllMonths])
 
+  const handleSelectMonth = (monthKey) => {
+    setActiveMonthKey(monthKey)
+    setCalendarMonth(monthKey === currentMonthKey ? '' : monthKey)
+  }
+
+  const handleResetToCurrentMonth = () => {
+    setActiveMonthKey(currentMonthKey)
+    setCalendarMonth('')
+  }
+
   const handleCalendarChange = (value) => {
     setCalendarMonth(value)
-    if (!value) return
-    setSelectedMonthKey(value)
+    if (!value) {
+      setActiveMonthKey(currentMonthKey)
+      return
+    }
+    setActiveMonthKey(value)
     if (!monthlyHistory.slice(0, MAX_VISIBLE_MONTHS).some((m) => m.key === value)) {
       setShowAllMonths(true)
     }
   }
-
-  const inspectedMonthData = useMemo(() => {
-    if (!selectedMonthKey) return null
-    const found = monthlyHistory.find((m) => m.key === selectedMonthKey)
-    if (found) return found
-
-    // Allow inspecting a valid YYYY-MM month even if it had no transactions
-    if (/^\d{4}-\d{2}$/.test(selectedMonthKey)) {
-      return {
-        key: selectedMonthKey,
-        label: formatMonthKeyLabel(selectedMonthKey),
-        income: 0,
-        expense: 0,
-        netSavings: 0,
-        expenseItems: []
-      }
-    }
-    return null
-  }, [monthlyHistory, selectedMonthKey])
-
-  const inspectedMonthBreakdown = useMemo(() => {
-    if (!inspectedMonthData) return null
-    return buildSpendingBreakdown(inspectedMonthData.expenseItems, currentRate, isDark)
-  }, [inspectedMonthData, currentRate, isDark])
 
   return (
     <div
@@ -307,7 +301,7 @@ function SpendingSummaryContent() {
                 Monthly spending
               </h1>
               <p className="text-xs text-gray-400 whitespace-nowrap">
-                {currentMonthLabel} · {currency}
+                {effectiveMonthLabel} · {currency}
               </p>
             </div>
           </div>
@@ -330,23 +324,50 @@ function SpendingSummaryContent() {
           </select>
         </header>
 
-        {/* Current Month Spending Summary Card */}
+        {/* Main Spending Summary Card (Defaults to Current Month, Updates on Month Selection) */}
         <section
           className={`rounded-3xl p-6 border shadow-sm space-y-6 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
           }`}
         >
-          <div>
-            <h2
-              className={`text-sm font-bold whitespace-nowrap ${
-                isDark ? 'text-gray-100' : 'text-gray-900'
-              }`}
-            >
-              Monthly spending
-            </h2>
-            <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
-              {currentMonthSummary.breakdown.length} categories · {currentMonthLabel}
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2
+                  className={`text-sm font-bold whitespace-nowrap ${
+                    isDark ? 'text-gray-100' : 'text-gray-900'
+                  }`}
+                >
+                  Monthly spending
+                </h2>
+                {!isViewingCurrentMonth && (
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap ${
+                      isDark
+                        ? 'bg-[#2c3a34] text-[#ccf244]'
+                        : 'bg-[#e3f2c1] text-[#3f5d06]'
+                    }`}
+                  >
+                    Past month
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+                {displayedMonthSummary.breakdown.length} categories · {effectiveMonthLabel}
+              </p>
+            </div>
+
+            {!isViewingCurrentMonth && (
+              <button
+                type="button"
+                onClick={handleResetToCurrentMonth}
+                className={`text-xs font-semibold underline shrink-0 cursor-pointer ${
+                  isDark ? 'text-[#ccf244]' : 'text-[#3f5d06]'
+                }`}
+              >
+                Current ({currentMonthLabel})
+              </button>
+            )}
           </div>
 
           {loading ? (
@@ -358,7 +379,7 @@ function SpendingSummaryContent() {
               <div className="flex justify-center my-2">
                 <div
                   className="w-52 h-52 rounded-full flex items-center justify-center transition-all duration-500 shadow-inner"
-                  style={{ background: currentMonthSummary.conicGradient }}
+                  style={{ background: displayedMonthSummary.conicGradient }}
                 >
                   <div
                     className={`w-36 h-36 rounded-full flex flex-col items-center justify-center shadow-sm px-2 text-center ${
@@ -371,25 +392,25 @@ function SpendingSummaryContent() {
                       }`}
                     >
                       {currentSymbol}
-                      {currentMonthSummary.totalSpent.toLocaleString('en-US', {
+                      {displayedMonthSummary.totalSpent.toLocaleString('en-US', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2
                       })}
                     </span>
                     <span className="text-[11px] text-gray-400 font-medium mt-0.5">
-                      Spent in {currentMonthLabel}
+                      Spent in {effectiveMonthLabel}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {currentMonthSummary.breakdown.length === 0 ? (
+              {displayedMonthSummary.breakdown.length === 0 ? (
                 <p className="text-xs text-gray-400 text-center py-4">
-                  No spending recorded for {currentMonthLabel} yet.
+                  No spending recorded for {effectiveMonthLabel}.
                 </p>
               ) : (
                 <div className="space-y-4 pt-2">
-                  {currentMonthSummary.breakdown.map((item) => (
+                  {displayedMonthSummary.breakdown.map((item) => (
                     <div
                       key={item.name}
                       className="flex justify-between items-center gap-3"
@@ -408,7 +429,7 @@ function SpendingSummaryContent() {
                             {item.name}
                           </p>
                           <p className="text-[11px] text-gray-400 mt-0.5 tabular-nums">
-                            {item.percentage.toFixed(1)}% of {currentMonthLabel} spending
+                            {item.percentage.toFixed(1)}% of {effectiveMonthLabel} spending
                           </p>
                         </div>
                       </div>
@@ -458,7 +479,6 @@ function SpendingSummaryContent() {
                 setHistoryOpen((prev) => {
                   const next = !prev
                   if (!next) {
-                    setSelectedMonthKey(null)
                     setShowAllMonths(false)
                   }
                   return next
@@ -494,7 +514,7 @@ function SpendingSummaryContent() {
                     Search specific month
                   </label>
                   <p className="text-[11px] text-gray-400">
-                    Pick a month from the calendar to view its spending
+                    Pick a month from the calendar to load it above
                   </p>
                 </div>
 
@@ -512,16 +532,13 @@ function SpendingSummaryContent() {
                         : 'bg-white border-gray-200 text-gray-800'
                     }`}
                   />
-                  {calendarMonth && (
+                  {!isViewingCurrentMonth && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setCalendarMonth('')
-                        setSelectedMonthKey(null)
-                      }}
+                      onClick={handleResetToCurrentMonth}
                       className="text-[11px] font-semibold text-gray-400 hover:text-gray-200 cursor-pointer"
                     >
-                      Clear
+                      Reset
                     </button>
                   )}
                 </div>
@@ -540,16 +557,12 @@ function SpendingSummaryContent() {
                 <>
                   <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
                     {visibleMonths.map((m) => {
-                      const isSelected = selectedMonthKey === m.key
+                      const isSelected = effectiveMonthKey === m.key
                       return (
                         <button
                           key={m.key}
                           type="button"
-                          onClick={() => {
-                            const nextKey = isSelected ? null : m.key
-                            setSelectedMonthKey(nextKey)
-                            setCalendarMonth(nextKey || '')
-                          }}
+                          onClick={() => handleSelectMonth(m.key)}
                           className={`w-full text-left p-3.5 rounded-2xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer border ${
                             isSelected
                               ? isDark
@@ -577,17 +590,17 @@ function SpendingSummaryContent() {
                                       : 'bg-[#e3f2c1] text-[#3f5d06]'
                                   }`}
                                 >
-                                  Latest
+                                  Current
                                 </span>
                               )}
                             </div>
                             <p className="text-[11px] text-gray-400 mt-0.5 tabular-nums whitespace-nowrap">
-                              Spent {currentSymbol}
-                              {m.expense.toLocaleString('en-US', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2
-                              })}{' '}
-                              · Click to {isSelected ? 'close' : 'view'}
+                              {isSelected
+                                ? 'Showing in summary above'
+                                : `Spent ${currentSymbol}${m.expense.toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2
+                                  })} · Click to view`}
                             </p>
                           </div>
 
@@ -623,89 +636,6 @@ function SpendingSummaryContent() {
                     </button>
                   )}
                 </>
-              )}
-
-              {/* Selected or Calendar-Searched Month Breakdown */}
-              {inspectedMonthData && inspectedMonthBreakdown && (
-                <div
-                  className={`mt-3 p-4 rounded-2xl border space-y-4 ${
-                    isDark
-                      ? 'bg-[#151c19] border-gray-800'
-                      : 'bg-[#f8f9f5] border-gray-200/80'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3
-                        className={`text-xs font-bold ${
-                          isDark ? 'text-gray-100' : 'text-gray-900'
-                        }`}
-                      >
-                        {inspectedMonthData.label} spending breakdown
-                      </h3>
-                      <p className="text-[11px] text-gray-400 tabular-nums">
-                        Total spent: {currentSymbol}
-                        {inspectedMonthBreakdown.totalSpent.toLocaleString('en-US', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2
-                        })}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMonthKey(null)
-                        setCalendarMonth('')
-                      }}
-                      className="text-[11px] font-semibold text-gray-400 hover:text-gray-200 cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
-
-                  {inspectedMonthBreakdown.breakdown.length === 0 ? (
-                    <p className="text-xs text-gray-400 text-center py-3">
-                      No expenses recorded for {inspectedMonthData.label}.
-                    </p>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {inspectedMonthBreakdown.breakdown.map((item) => (
-                        <div
-                          key={item.name}
-                          className="flex items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: item.color }}
-                            />
-                            <span
-                              className={`font-medium truncate ${
-                                isDark ? 'text-gray-200' : 'text-gray-800'
-                              }`}
-                            >
-                              {item.name}
-                            </span>
-                            <span className="text-[11px] text-gray-400 tabular-nums shrink-0">
-                              ({item.percentage.toFixed(1)}%)
-                            </span>
-                          </div>
-                          <span
-                            className={`font-bold tabular-nums shrink-0 ${
-                              isDark ? 'text-gray-100' : 'text-gray-900'
-                            }`}
-                          >
-                            {currentSymbol}
-                            {item.amount.toLocaleString('en-US', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2
-                            })}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
               )}
             </div>
           )}
