@@ -1,9 +1,10 @@
 'use client'
 
-import { Suspense, useState, useEffect, useMemo } from 'react'
+import { Suspense, useState, useEffect, useMemo, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import FirstTimeTutorial from '@/components/FirstTimeTutorial'
 
 const exchangeRates = {
   MYR: 1.0,
@@ -36,6 +37,10 @@ const categoryColors = {
 }
 
 const MAX_VISIBLE_MONTHS = 5
+
+function getTutorialStepKey(userId) {
+  return userId ? `frog_tutorial_step_${userId}` : null
+}
 
 function getMonthKey(dateInput) {
   const d = new Date(dateInput || Date.now())
@@ -101,6 +106,8 @@ function SpendingSummaryContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const queryCurrency = searchParams.get('currency')?.toUpperCase()
+  const queryTutorial = searchParams.get('tutorial')
+  const queryStep = Number(searchParams.get('step') || '0')
 
   const now = useMemo(() => new Date(), [])
   const currentMonthKey = useMemo(() => getMonthKey(now), [now])
@@ -109,12 +116,19 @@ function SpendingSummaryContent() {
     [currentMonthKey]
   )
 
+  const [userId, setUserId] = useState(null)
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [showAllMonths, setShowAllMonths] = useState(false)
   const [activeMonthKey, setActiveMonthKey] = useState(currentMonthKey)
   const [calendarMonth, setCalendarMonth] = useState('')
+
+  const [tutorialActive, setTutorialActive] = useState(false)
+  const [tutorialStep, setTutorialStep] = useState(15)
+
+  const monthlySpendingBtnRef = useRef(null)
+  const viewHistoryBtnRef = useRef(null)
 
   const [currency, setCurrency] = useState(() => {
     if (queryCurrency && exchangeRates[queryCurrency]) {
@@ -145,12 +159,34 @@ function SpendingSummaryContent() {
   }, [])
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
+    const savedStep = userId
+      ? Number(localStorage.getItem(getTutorialStepKey(userId)) || '0')
+      : 0
+    const done = userId ? localStorage.getItem(`frog_tutorial_done_${userId}`) === 'true' : false
+
+    if (queryTutorial === '1' && [15, 16].includes(queryStep)) {
+      setTutorialActive(true)
+      setTutorialStep(queryStep)
+    } else if (!done && [15, 16].includes(savedStep)) {
+      setTutorialActive(true)
+      setTutorialStep(savedStep)
+    } else if (!done && [15, 16].includes(pendingStep)) {
+      setTutorialActive(true)
+      setTutorialStep(pendingStep)
+    }
+  }, [queryTutorial, queryStep, userId])
+
+  useEffect(() => {
     async function loadSpendingData() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) {
         router.push('/auth')
         return
       }
+
+      setUserId(session.user.id)
 
       const { data, error } = await supabase
         .from('transactions')
@@ -177,7 +213,6 @@ function SpendingSummaryContent() {
   const effectiveMonthLabel = formatMonthKeyLabel(effectiveMonthKey)
   const isViewingCurrentMonth = effectiveMonthKey === currentMonthKey
 
-  // Main summary card reflects whichever month is currently selected (defaults to current month)
   const displayedMonthExpenses = useMemo(
     () =>
       transactions.filter(
@@ -191,7 +226,6 @@ function SpendingSummaryContent() {
     [displayedMonthExpenses, currentRate, isDark]
   )
 
-  // Monthly history sorted newest first
   const monthlyHistory = useMemo(() => {
     const buckets = {}
 
@@ -276,15 +310,77 @@ function SpendingSummaryContent() {
     }
   }
 
+  const isStep15Target = tutorialActive && tutorialStep === 15
+  const isStep16Target = tutorialActive && tutorialStep === 16
+
+  const handleStep15MonthlySpendingClick = () => {
+    handleResetToCurrentMonth()
+    if (!isStep15Target) return
+    setTutorialStep(16)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('frog_tutorial_pending_step', '16')
+      if (userId) {
+        localStorage.setItem(getTutorialStepKey(userId), '16')
+      }
+    }
+    setTimeout(() => {
+      viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 100)
+  }
+
+  const handleStep16ViewHistoryClick = () => {
+    setHistoryOpen((prev) => {
+      const next = !prev
+      if (!next) {
+        setShowAllMonths(false)
+      }
+      return next
+    })
+  }
+
+  const handleStep16Continue = () => {
+    setTutorialActive(false)
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (userId) {
+        localStorage.removeItem(getTutorialStepKey(userId))
+        localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
+      }
+    }
+    router.push('/?tutorial_ended=1')
+  }
+
+  const handleSkipTutorial = () => {
+    setTutorialActive(false)
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (userId) {
+        localStorage.removeItem(getTutorialStepKey(userId))
+        localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
+      }
+    }
+  }
+
   return (
     <div
       className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
+      {(isStep15Target || isStep16Target) && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px]"
+        />
+      )}
+
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         {/* Top Bar */}
-        <header className="flex items-center justify-between gap-2">
+        <header
+          className={`flex items-center justify-between gap-2 transition-opacity ${
+            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href="/"
@@ -325,18 +421,60 @@ function SpendingSummaryContent() {
           </select>
         </header>
 
-        {/* Main Spending Summary Card (Defaults to Current Month, Updates on Month Selection) */}
+        {/* Step 15 & 16 Instruction Container */}
+        {tutorialActive && (
+          <div className="relative z-50">
+            <FirstTimeTutorial
+              active={true}
+              step={tutorialStep}
+              isDark={isDark}
+              blockBackgroundTaps={false}
+              refs={{
+                monthlySpendingBtnRef,
+                viewHistoryBtnRef,
+              }}
+              onInstructionClick={() => {
+                if (isStep15Target) {
+                  monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                } else if (isStep16Target) {
+                  viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }
+              }}
+              onActionClick={isStep16Target ? handleStep16Continue : undefined}
+              onComplete={handleSkipTutorial}
+            />
+          </div>
+        )}
+
+        {/* Main Spending Summary Card (Step 15 Target) */}
         <section
-          className={`rounded-3xl p-6 border shadow-sm space-y-6 ${
-            isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-          }`}
+          className={`rounded-3xl p-6 border shadow-sm space-y-6 transition-all ${
+            isStep15Target
+              ? 'relative z-50 ring-4 ring-[#ccf244]'
+              : tutorialActive
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
+          } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
         >
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
+            <button
+              ref={monthlySpendingBtnRef}
+              type="button"
+              onClick={handleStep15MonthlySpendingClick}
+              className={`min-w-0 text-left rounded-2xl px-2.5 py-1.5 -ml-2.5 transition-all cursor-pointer ${
+                isStep15Target
+                  ? 'bg-[#ccf244] text-[#1a2e05] ring-2 ring-[#1a2e05]'
+                  : 'hover:bg-black/5'
+              }`}
+            >
               <div className="flex items-center gap-2">
                 <h2
                   className={`text-sm font-bold whitespace-nowrap ${
-                    isDark ? 'text-gray-100' : 'text-gray-900'
+                    isStep15Target
+                      ? 'text-[#1a2e05]'
+                      : isDark
+                      ? 'text-gray-100'
+                      : 'text-gray-900'
                   }`}
                 >
                   Monthly spending
@@ -353,10 +491,14 @@ function SpendingSummaryContent() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+              <p
+                className={`text-xs mt-0.5 whitespace-nowrap ${
+                  isStep15Target ? 'text-[#1a2e05]/80 font-semibold' : 'text-gray-400'
+                }`}
+              >
                 {displayedMonthSummary.breakdown.length} categories · {effectiveMonthLabel}
               </p>
-            </div>
+            </button>
 
             {!isViewingCurrentMonth && (
               <button
@@ -454,11 +596,15 @@ function SpendingSummaryContent() {
           )}
         </section>
 
-        {/* Monthly Spending History Button, Calendar Search & Scrollable List */}
+        {/* Monthly Spending History Button, Calendar Search & Scrollable List (Step 16 Target) */}
         <section
-          className={`rounded-3xl p-5 border shadow-sm space-y-4 ${
-            isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-          }`}
+          className={`rounded-3xl p-5 border shadow-sm space-y-4 transition-all ${
+            isStep16Target
+              ? 'relative z-50 ring-4 ring-[#ccf244]'
+              : tutorialActive
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
+          } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -475,18 +621,13 @@ function SpendingSummaryContent() {
             </div>
 
             <button
+              ref={viewHistoryBtnRef}
               type="button"
-              onClick={() => {
-                setHistoryOpen((prev) => {
-                  const next = !prev
-                  if (!next) {
-                    setShowAllMonths(false)
-                  }
-                  return next
-                })
-              }}
-              className={`px-3.5 py-2 rounded-2xl text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
-                isDark
+              onClick={handleStep16ViewHistoryClick}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
+                isStep16Target
+                  ? 'relative z-50 ring-4 ring-[#ccf244] scale-105 bg-[#ccf244] text-[#1a2e05] font-bold'
+                  : isDark
                   ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
                   : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
               }`}
@@ -497,7 +638,6 @@ function SpendingSummaryContent() {
 
           {historyOpen && (
             <div className="space-y-4 pt-1">
-              {/* Calendar Month Picker */}
               <div
                 className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
                   isDark
@@ -545,7 +685,6 @@ function SpendingSummaryContent() {
                 </div>
               </div>
 
-              {/* Latest 5 Months (Scrollable when expanded) */}
               {loading ? (
                 <p className="text-xs text-gray-400 text-center py-6">
                   Loading monthly history...
