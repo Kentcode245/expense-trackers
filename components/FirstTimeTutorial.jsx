@@ -11,6 +11,7 @@ export default function FirstTimeTutorial({
   isDark = false,
   progress,
   refs,
+  onInstructionClick,
   onStart,
   onComplete,
   onReset,
@@ -23,8 +24,31 @@ export default function FirstTimeTutorial({
     setCompleted(localStorage.getItem(`${STORAGE_PREFIX}${userId}`) === 'true')
   }, [userId, active])
 
+  // Whenever a new instruction appears, scroll to the instruction first
   useEffect(() => {
     if (!active) return
+
+    const timer = setTimeout(() => {
+      if (step === 4) {
+        const footerEl = refs?.footerInstructionRef?.current
+        if (footerEl) {
+          footerEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      } else if (cardRef.current) {
+        cardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }, 100)
+
+    return () => clearTimeout(timer)
+  }, [active, step, refs])
+
+  const handleCardClick = () => {
+    if (!active) return
+
+    if (typeof onInstructionClick === 'function') {
+      onInstructionClick()
+      return
+    }
 
     const targetMap = {
       1: refs?.loginContainerRef?.current,
@@ -35,13 +59,15 @@ export default function FirstTimeTutorial({
 
     const targetEl = targetMap[step]
     if (targetEl) {
-      requestAnimationFrame(() => {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      })
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      if (step === 3 && typeof targetEl.focus === 'function') {
+        targetEl.focus()
+      }
     }
-  }, [active, step, refs])
+  }
 
-  const markCompleted = () => {
+  const markCompleted = (e) => {
+    e?.stopPropagation?.()
     if (typeof window !== 'undefined' && userId) {
       localStorage.setItem(`${STORAGE_PREFIX}${userId}`, 'true')
     }
@@ -49,7 +75,8 @@ export default function FirstTimeTutorial({
     onComplete?.()
   }
 
-  const handleReplay = () => {
+  const handleReplay = (e) => {
+    e?.stopPropagation?.()
     if (typeof window !== 'undefined' && userId) {
       localStorage.removeItem(`${STORAGE_PREFIX}${userId}`)
     }
@@ -69,7 +96,7 @@ export default function FirstTimeTutorial({
         }`}
       >
         <span className="font-semibold">
-          {completed ? 'Walkthrough completed ✓' : 'New here? Quick guided walkthrough'}
+          {completed ? 'FroggyBank walkthrough completed ✓' : 'New to FroggyBank? Quick guided walkthrough'}
         </span>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -104,34 +131,35 @@ export default function FirstTimeTutorial({
     )
   }
 
+  // Step 4 instruction is rendered on the page footer so the user sees it with filters & records
+  if (step === 4) return null
+
   const stepConfig = {
     1: {
-      badge: 'Step 1 of 4 · Log Entries',
-      title: 'Log 1 Income & 1 Expense',
-      body: 'Use the log container to record at least one income entry and one expense entry to continue.',
-      status: `Income: ${progress.hasIncome ? 'Done ✓' : 'Pending'} · Expense: ${
-        progress.hasExpense ? 'Done ✓' : 'Pending'
+      badge: 'FroggyBank · Step 1 of 4 · Log Entries',
+      title: !progress?.hasIncome
+        ? 'Step 1a: Log 1 Income First'
+        : 'Step 1b: Now Log 1 Expense',
+      body: !progress?.hasIncome
+        ? 'Tap this instruction card to jump to the log form and record 1 income entry first.'
+        : 'Income recorded! Switched to Expense—tap this card or record 1 expense entry to continue.',
+      status: `Income: ${progress?.hasIncome ? 'Done ✓' : 'Pending'} · Expense: ${
+        progress?.hasExpense ? 'Done ✓' : 'Pending'
       }`,
     },
     2: {
-      badge: 'Step 2 of 4 · Transaction History',
+      badge: 'FroggyBank · Step 2 of 4 · Transaction History',
       title: 'Open a Transaction to View Details',
-      body: 'Tap any transaction in Transaction History to open its details.',
-      status: progress.viewedDetail ? 'Detail opened ✓' : 'Waiting for transaction click...',
+      body: 'Tap this card to jump to Transaction History, then tap any transaction to open its details.',
+      status: progress?.viewedDetail ? 'Detail opened ✓' : 'Waiting for transaction click...',
     },
     3: {
-      badge: 'Step 3 of 4 · Search Record',
+      badge: 'FroggyBank · Step 3 of 4 · Search Record',
       title: 'Search Your Expense Record',
-      body: `Your expense "${progress.expenseName || 'expense'}" is filled in the search bar. Tap Search to view the record.`,
-      status: progress.searchedRecord ? 'Search completed ✓' : 'Waiting for Search click...',
-    },
-    4: {
-      badge: 'Step 4 of 4 · Inspect, Close & Delete All',
-      title: 'Open, Close & Delete All Records',
-      body: 'Click the record to inspect it, click Close, then delete all transaction records to finish this stage.',
-      status: `Opened: ${progress.openedRecord ? '✓' : '○'} · Closed: ${
-        progress.closedRecord ? '✓' : '○'
-      } · All deleted: ${progress.deletedAll ? '✓' : '○'}`,
+      body: `Tap this card to focus the search bar ("${
+        progress?.expenseName || 'expense'
+      }"), then tap Search to view the record.`,
+      status: progress?.searchedRecord ? 'Search completed ✓' : 'Waiting for Search click...',
     },
   }[step]
 
@@ -140,7 +168,16 @@ export default function FirstTimeTutorial({
   return (
     <div
       ref={cardRef}
-      className={`rounded-3xl p-4 border shadow-lg space-y-2.5 ${
+      role="button"
+      tabIndex={0}
+      onClick={handleCardClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          handleCardClick()
+        }
+      }}
+      className={`rounded-3xl p-4 border shadow-lg space-y-2.5 cursor-pointer transition-all hover:border-[#ccf244] ${
         isDark
           ? 'bg-[#1e2723] border-[#ccf244]/50 text-white'
           : 'bg-[#f7f8f4] border-[#1c2a23]/20 text-[#1c2a23]'
@@ -163,9 +200,12 @@ export default function FirstTimeTutorial({
       <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
         {stepConfig.body}
       </p>
-      <p className="text-[11px] font-bold text-emerald-600 dark:text-[#ccf244]">
-        {stepConfig.status}
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-bold text-emerald-600 dark:text-[#ccf244]">
+          {stepConfig.status}
+        </p>
+        <span className="text-[10px] font-semibold text-gray-400">Tap to jump to task →</span>
+      </div>
     </div>
   )
 }

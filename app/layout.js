@@ -12,13 +12,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "Expense Tracker",
+  title: "FroggyBank",
   description: "Track your expenses and savings goals",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Expense Tracker",
+    title: "FroggyBank",
   },
 };
 

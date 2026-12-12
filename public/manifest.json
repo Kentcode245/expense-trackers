@@ -1,6 +1,6 @@
 {
-  "name": "Expense Tracker",
-  "short_name": "Expenses",
+  "name": "FroggyBank",
+  "short_name": "FroggyBank",
   "description": "Personal expense and savings goal tracker",
   "start_url": "/",
   "display": "standalone",

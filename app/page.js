@@ -120,9 +120,11 @@ export default function Home() {
     deletedAll: false,
   })
 
+  const tutorialCardRef = useRef(null)
   const loginContainerRef = useRef(null)
   const historySectionRef = useRef(null)
   const searchInputRef = useRef(null)
+  const step4FooterRef = useRef(null)
 
   // Selected transaction for full details modal
   const [selectedTransaction, setSelectedTransaction] = useState(null)
@@ -295,6 +297,8 @@ export default function Home() {
 
   const handleStartTutorial = () => {
     resetTutorialState()
+    setType('income')
+    setCategory('Income')
     setTutorialActive(true)
   }
 
@@ -303,7 +307,62 @@ export default function Home() {
     if (typeof window !== 'undefined' && user?.id) {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
     }
-    showToast('Walkthrough stage completed!', 'Guide Finished')
+    showToast('Walkthrough stage completed!', 'FroggyBank Guide Finished')
+  }
+
+  // Force 1 income first, then automatically switch to 1 expense in Step 1
+  useEffect(() => {
+    if (!tutorialActive || tutorialStep !== 1) return
+
+    if (!tutorialProgress.hasIncome && type !== 'income') {
+      setType('income')
+      setCategory('Income')
+    } else if (
+      tutorialProgress.hasIncome &&
+      !tutorialProgress.hasExpense &&
+      type !== 'expense'
+    ) {
+      setType('expense')
+      setCategory('Groceries')
+    }
+  }, [tutorialActive, tutorialStep, tutorialProgress.hasIncome, tutorialProgress.hasExpense, type])
+
+  // Auto-scroll to new instruction first whenever tutorial activates or step changes
+  useEffect(() => {
+    if (!tutorialActive) return
+
+    const timer = setTimeout(() => {
+      if (tutorialStep === 4 && step4FooterRef.current) {
+        step4FooterRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else if (tutorialCardRef.current) {
+        tutorialCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }, 120)
+
+    return () => clearTimeout(timer)
+  }, [tutorialActive, tutorialStep])
+
+  // When user clicks the instruction card, scroll to the current task
+  const handleInstructionCardClick = () => {
+    if (!tutorialActive) return
+
+    if (tutorialStep === 1) {
+      if (!tutorialProgress.hasIncome) {
+        setType('income')
+        setCategory('Income')
+      } else if (!tutorialProgress.hasExpense) {
+        setType('expense')
+        setCategory('Groceries')
+      }
+      loginContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 2) {
+      historySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 3) {
+      searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      searchInputRef.current?.focus()
+    } else if (tutorialStep === 4) {
+      historySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
   }
 
   const handleOpenTransactionDetail = (tx) => {
@@ -363,7 +422,7 @@ export default function Home() {
       localStorage.setItem(getGpsPrefKey(user?.id), String(boolVal))
       const bridge = window.AndroidApp
       if (bridge) {
-        const alertTitle = 'Frog Expense Track'
+        const alertTitle = 'FroggyBank'
         const alertMessage = boolVal
           ? 'Location access has been enabled.'
           : 'Location access has been disabled.'
@@ -573,7 +632,7 @@ export default function Home() {
               if (distance <= place.radius_meters && lastTriggeredPlaceId !== place.id) {
                 lastTriggeredPlaceId = place.id
 
-                const geofenceTitle = `Geofence Alert: ${place.place_name}`
+                const geofenceTitle = `FroggyBank Alert: ${place.place_name}`
                 const geofenceBody = `You just entered ${place.place_name}! Tap to log your ${place.category} expense.`
 
                 const key = getAndroidNotifKey(user.id)
@@ -643,11 +702,11 @@ export default function Home() {
         if (typeof window.AndroidApp.disableNotificationsWithAlert === 'function') {
           window.AndroidApp.disableNotificationsWithAlert(
             cleanEmail,
-            'Frog Expense Track',
+            'FroggyBank',
             'Notifications have been disabled.'
           )
         } else {
-          triggerNativeNotification('Frog Expense Track', 'Notifications have been disabled.')
+          triggerNativeNotification('FroggyBank', 'Notifications have been disabled.')
         }
         if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
@@ -665,7 +724,7 @@ export default function Home() {
         }
         if (key) localStorage.setItem(key, 'true')
         setIsPushEnabled(true)
-        triggerNativeNotification('Frog Expense Track', 'You will now receive notifications.')
+        triggerNativeNotification('FroggyBank', 'You will now receive notifications.')
         showToast('You will now receive notifications.', 'Notifications Active')
       }
       return
@@ -912,6 +971,17 @@ export default function Home() {
   }
 
   const handleTypeChange = (newType) => {
+    if (tutorialActive && tutorialStep === 1) {
+      if (!tutorialProgress.hasIncome && newType !== 'income') {
+        showToast('Please log 1 income entry first.', 'Step 1a: Income First')
+        return
+      }
+      if (tutorialProgress.hasIncome && !tutorialProgress.hasExpense && newType !== 'expense') {
+        showToast('Income logged! Now log 1 expense entry next.', 'Step 1b: Expense Next')
+        return
+      }
+    }
+
     setType(newType)
     if (newType === 'income') {
       setCategory('Income')
@@ -925,7 +995,12 @@ export default function Home() {
     if (!description || !amount || !user) return
 
     const trimmedDesc = description.trim()
-    const entryType = type
+    const entryType =
+      tutorialActive && tutorialStep === 1
+        ? !tutorialProgress.hasIncome
+          ? 'income'
+          : 'expense'
+        : type
     const entryCategory = entryType === 'income' ? 'Income' : category
 
     setLoading(true)
@@ -958,19 +1033,23 @@ export default function Home() {
       await fetchAllTransactions(user.id)
 
       if (tutorialActive && tutorialStep === 1) {
-        setTutorialProgress((prev) => {
-          const next = {
-            ...prev,
-            hasIncome: prev.hasIncome || entryType === 'income',
-            hasExpense: prev.hasExpense || entryType === 'expense',
-            expenseName:
-              entryType === 'expense' ? trimmedDesc || prev.expenseName : prev.expenseName,
-          }
-          if (next.hasIncome && next.hasExpense) {
-            setTutorialStep(2)
-          }
-          return next
-        })
+        const justLoggedIncome = tutorialProgress.hasIncome || entryType === 'income'
+        const justLoggedExpense = tutorialProgress.hasExpense || entryType === 'expense'
+
+        setTutorialProgress((prev) => ({
+          ...prev,
+          hasIncome: justLoggedIncome,
+          hasExpense: justLoggedExpense,
+          expenseName:
+            entryType === 'expense' ? trimmedDesc || prev.expenseName : prev.expenseName,
+        }))
+
+        if (entryType === 'income' && !tutorialProgress.hasIncome) {
+          setType('expense')
+          setCategory('Groceries')
+        } else if (justLoggedIncome && justLoggedExpense) {
+          setTutorialStep(2)
+        }
       }
     }
     setLoading(false)
@@ -1202,7 +1281,7 @@ export default function Home() {
                   ? 'bg-[#1e2723] border-gray-700 text-gray-300 hover:bg-[#28342f]'
                   : 'bg-white border-gray-100 text-gray-600 hover:bg-gray-50'
               }`}
-              title="Settings"
+              title="FroggyBank Settings"
               aria-label="Open settings"
             >
               <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
@@ -1225,22 +1304,29 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Guided 4-Step Walkthrough Card */}
-        <FirstTimeTutorial
-          userId={user?.id}
-          active={tutorialActive}
-          step={tutorialStep}
-          isDark={isDark}
-          progress={tutorialProgress}
-          refs={{
-            loginContainerRef,
-            historySectionRef,
-            searchInputRef,
-          }}
-          onStart={handleStartTutorial}
-          onComplete={handleCompleteTutorial}
-          onReset={handleStartTutorial}
-        />
+        {/* Guided 4-Step Walkthrough Card (Steps 1–3) */}
+        <div
+          ref={tutorialCardRef}
+          onClick={handleInstructionCardClick}
+          className={tutorialActive && tutorialStep < 4 ? 'cursor-pointer' : ''}
+        >
+          <FirstTimeTutorial
+            userId={user?.id}
+            active={tutorialActive && tutorialStep < 4}
+            step={tutorialStep}
+            isDark={isDark}
+            progress={tutorialProgress}
+            refs={{
+              loginContainerRef,
+              historySectionRef,
+              searchInputRef,
+            }}
+            onInstructionClick={handleInstructionCardClick}
+            onStart={handleStartTutorial}
+            onComplete={handleCompleteTutorial}
+            onReset={handleStartTutorial}
+          />
+        </div>
 
         {/* Instant Search Bar with Integrated Nearby Button & Differentiated Dropdown */}
         <div
@@ -1651,6 +1737,24 @@ export default function Home() {
               tutorialActive && tutorialStep === 1 ? 'ring-2 ring-[#ccf244]' : ''
             } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
           >
+            {tutorialActive && tutorialStep === 1 && (
+              <div
+                className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-between gap-2 ${
+                  isDark ? 'bg-[#151c19] text-[#ccf244]' : 'bg-[#f4fce3] text-[#365314]'
+                }`}
+              >
+                <span>
+                  {!tutorialProgress.hasIncome
+                    ? 'Step 1a: Log 1 Income first'
+                    : 'Step 1b: Now log 1 Expense'}
+                </span>
+                <span className="text-[11px] opacity-80">
+                  Income: {tutorialProgress.hasIncome ? '✓' : 'Pending'} · Expense:{' '}
+                  {tutorialProgress.hasExpense ? '✓' : 'Pending'}
+                </span>
+              </div>
+            )}
+
             <div
               className={`grid grid-cols-2 p-1.5 rounded-2xl text-xs font-medium gap-1 ${
                 isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
@@ -2018,25 +2122,67 @@ export default function Home() {
           </div>
         </div>
 
+        {/* Footer with Step 4 Instruction (Clear filter FIRST, then delete all transaction records) */}
         <footer
-          className={`mt-6 pt-3 border-t text-center text-[10px] transition-opacity ${
-            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+          ref={step4FooterRef}
+          className={`mt-6 pt-3 border-t text-[10px] transition-opacity ${
+            tutorialActive && tutorialStep !== 4
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           } ${
             isDark
               ? 'border-gray-800/70 text-gray-500/80'
               : 'border-gray-200/80 text-gray-400'
           }`}
         >
-          <a
-            href="https://github.com/Kentcode245/expense-trackers/blob/main/LICENSE"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`inline-block py-1 underline decoration-dotted underline-offset-2 ${
-              isDark ? 'hover:text-gray-300' : 'hover:text-gray-600'
-            }`}
-          >
-            Open Source Licenses
-          </a>
+          {tutorialActive && tutorialStep === 4 && (
+            <div
+              onClick={handleInstructionCardClick}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => e.key === 'Enter' && handleInstructionCardClick()}
+              className={`mb-4 p-4 rounded-2xl border-2 text-left space-y-2 shadow-lg cursor-pointer ${
+                isDark
+                  ? 'bg-[#1e2723] border-[#ccf244] text-gray-100'
+                  : 'bg-white border-[#ccf244] text-gray-900'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ccf244] text-[#1a2e05]">
+                  FROGGYBANK · STEP 4 OF 4
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setTutorialActive(false)
+                  }}
+                  className="text-[11px] text-gray-400 hover:text-gray-200 cursor-pointer"
+                >
+                  Skip guide
+                </button>
+              </div>
+              <p className="text-xs font-bold">
+                1. Clear filter FIRST · 2. Delete all transaction records
+              </p>
+              <p className="text-[11px] text-gray-400 leading-relaxed">
+                Clear any active search/category/date filter first so no entries stay hidden, then delete all transaction records ({transactions.length} remaining).
+              </p>
+            </div>
+          )}
+
+          <div className="text-center">
+            <a
+              href="https://github.com/Kentcode245/expense-trackers/blob/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-block py-1 underline decoration-dotted underline-offset-2 ${
+                isDark ? 'hover:text-gray-300' : 'hover:text-gray-600'
+              }`}
+            >
+              Open Source Licenses
+            </a>
+          </div>
         </footer>
       </main>
 
@@ -2450,7 +2596,7 @@ export default function Home() {
             <div className="flex items-center gap-3 min-w-0">
               <img
                 src={toast.iconSrc || FROG_TOAST_LOGO}
-                alt="Frog Expense Track logo"
+                alt="FroggyBank logo"
                 className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
               />
               <div className="min-w-0">
@@ -2481,7 +2627,7 @@ export default function Home() {
             }`}
           >
             <div className="flex justify-between items-center mb-6">
-              <h2 className="text-lg font-bold">Settings</h2>
+              <h2 className="text-lg font-bold">FroggyBank Settings</h2>
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}
@@ -2649,4 +2795,3 @@ export default function Home() {
     </div>
   )
 }
-
