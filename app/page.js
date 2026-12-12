@@ -208,8 +208,13 @@ export default function Home() {
 
     // If user returns to / while mid-walkthrough on Steps 5–7, route them to /goals
     const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
-    const savedStep = Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
+    const savedStep = Number(
+      localStorage.getItem(getTutorialStepKey(user.id)) ||
+        localStorage.getItem('frog_tutorial_pending_step') ||
+        '0'
+    )
     if (!done && [5, 6, 7].includes(savedStep)) {
+      localStorage.setItem(getTutorialStepKey(user.id), String(savedStep))
       router.replace(`/goals?tutorial=1&step=${savedStep}`)
     }
   }, [user?.id, router])
@@ -297,8 +302,11 @@ export default function Home() {
   const resetTutorialState = () => {
     lastScrolledStepKeyRef.current = ''
     setTutorialStep(1)
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.setItem(getTutorialStepKey(user.id), '1')
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), '1')
+      }
     }
     setTutorialProgress({
       hasIncome: false,
@@ -322,9 +330,12 @@ export default function Home() {
   const handleCompleteTutorial = () => {
     setTutorialActive(false)
     lastScrolledStepKeyRef.current = ''
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-      localStorage.removeItem(getTutorialStepKey(user.id))
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+        localStorage.removeItem(getTutorialStepKey(user.id))
+      }
     }
     showToast('Walkthrough completed!', 'FroggyBank Guide Finished')
   }
@@ -1102,10 +1113,17 @@ export default function Home() {
       if (tutorialActive && tutorialStep === 4 && remaining.length === 0) {
         setTutorialProgress((prev) => ({ ...prev, deletedAll: true }))
         setTutorialStep(5)
-        if (typeof window !== 'undefined' && user?.id) {
-          localStorage.setItem(getTutorialStepKey(user.id), '5')
+        if (typeof window !== 'undefined') {
+          if (user?.id) {
+            localStorage.setItem(getTutorialStepKey(user.id), '5')
+            localStorage.removeItem(`frog_tutorial_done_${user.id}`)
+          }
+          localStorage.setItem('frog_tutorial_pending_step', '5')
+          window.location.assign('/goals?tutorial=1&step=5')
+        } else {
+          router.push('/goals?tutorial=1&step=5')
         }
-        router.push('/goals?tutorial=1&step=5')
+        return
       }
     }
   }

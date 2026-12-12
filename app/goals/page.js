@@ -17,8 +17,28 @@ function getTutorialStepKey(userId) {
   return userId ? `frog_tutorial_step_${userId}` : null
 }
 
+function readInitialTutorialParams() {
+  if (typeof window === 'undefined') {
+    return { active: false, step: 5 }
+  }
+  const params = new URLSearchParams(window.location.search)
+  const qTutorial = params.get('tutorial')
+  const qStep = Number(params.get('step') || '0')
+  const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
+
+  if (qTutorial === '1' && [5, 6, 7].includes(qStep)) {
+    return { active: true, step: qStep }
+  }
+  if ([5, 6, 7].includes(pendingStep)) {
+    return { active: true, step: pendingStep }
+  }
+  return { active: false, step: 5 }
+}
+
 export default function GoalsPage() {
   const router = useRouter()
+  const initialTutorial = readInitialTutorialParams()
+
   const [user, setUser] = useState(null)
   const [goals, setGoals] = useState([])
   const [loading, setLoading] = useState(true)
@@ -43,8 +63,8 @@ export default function GoalsPage() {
   const [allocateAmount, setAllocateAmount] = useState('')
 
   // Tutorial state (Steps 5–7)
-  const [tutorialActive, setTutorialActive] = useState(false)
-  const [tutorialStep, setTutorialStep] = useState(5)
+  const [tutorialActive, setTutorialActive] = useState(initialTutorial.active)
+  const [tutorialStep, setTutorialStep] = useState(initialTutorial.step)
   const [tutorialGoalId, setTutorialGoalId] = useState(null)
   const [tutorialProgress, setTutorialProgress] = useState({
     goalAdded: false,
@@ -91,58 +111,91 @@ export default function GoalsPage() {
     return () => window.removeEventListener('storage', handleStorageChange)
   }, [user?.id])
 
-  // Sync tutorial step from query string or per-user storage
+  // Sync tutorial step immediately on mount and once user?.id resolves
   useEffect(() => {
-    if (typeof window === 'undefined' || !user?.id) return
-    const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
-    if (done) {
-      setTutorialActive(false)
-      return
-    }
+    if (typeof window === 'undefined') return
 
     const params = new URLSearchParams(window.location.search)
     const qTutorial = params.get('tutorial')
     const qStep = Number(params.get('step') || '0')
-    const savedStep = Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
+    const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
 
-    if (qTutorial === '1' && [5, 6, 7].includes(qStep)) {
+    if (!user?.id) {
+      if (qTutorial === '1' && [5, 6, 7].includes(qStep)) {
+        setTutorialActive(true)
+        setTutorialStep(qStep)
+      } else if ([5, 6, 7].includes(pendingStep)) {
+        setTutorialActive(true)
+        setTutorialStep(pendingStep)
+      }
+      return
+    }
+
+    const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
+    if (done) {
+      setTutorialActive(false)
+      localStorage.removeItem('frog_tutorial_pending_step')
+      return
+    }
+
+    const savedStep = Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
+    const resolvedStep =
+      qTutorial === '1' && [5, 6, 7].includes(qStep)
+        ? qStep
+        : [5, 6, 7].includes(pendingStep)
+        ? pendingStep
+        : [5, 6, 7].includes(savedStep)
+        ? savedStep
+        : 0
+
+    if (resolvedStep > 0) {
       setTutorialActive(true)
-      setTutorialStep(qStep)
-      localStorage.setItem(getTutorialStepKey(user.id), String(qStep))
-    } else if ([5, 6, 7].includes(savedStep)) {
-      setTutorialActive(true)
-      setTutorialStep(savedStep)
+      setTutorialStep(resolvedStep)
+      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      localStorage.removeItem('frog_tutorial_pending_step')
     }
   }, [user?.id])
 
   const setStepAndPersist = (nextStep) => {
     setTutorialStep(nextStep)
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
+      }
     }
   }
 
   const handleCompleteTutorial = () => {
     setTutorialActive(false)
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-      localStorage.removeItem(getTutorialStepKey(user.id))
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+        localStorage.removeItem(getTutorialStepKey(user.id))
+      }
     }
     showToast('Walkthrough stage completed!', 'FroggyBank Guide Finished')
   }
 
   const handleSkipTutorial = () => {
     setTutorialActive(false)
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-      localStorage.removeItem(getTutorialStepKey(user.id))
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+        localStorage.removeItem(getTutorialStepKey(user.id))
+      }
     }
   }
 
   const handleRestartTutorial = () => {
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.removeItem(`frog_tutorial_done_${user.id}`)
-      localStorage.removeItem(getTutorialStepKey(user.id))
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
+        localStorage.removeItem(getTutorialStepKey(user.id))
+      }
     }
     router.push('/')
   }
@@ -315,7 +368,6 @@ export default function GoalsPage() {
     const targetAmount = Number(targetGoal.target)
     const remainingCapacity = Math.max(targetAmount - prevCurrent, 0)
 
-    // Cap allocation so it never exceeds target
     const cappedAdded =
       tutorialActive && tutorialStep === 6
         ? Math.min(rawAdded, remainingCapacity)
@@ -846,7 +898,7 @@ export default function GoalsPage() {
         </div>
       )}
 
-      {/* Achieved Goal Celebration Modal (Styled to Match Reference) */}
+      {/* Achieved Goal Celebration Modal */}
       {completedGoal && (
         <div className="fixed inset-0 z-50 bg-[#1f2924]/70 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div
