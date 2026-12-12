@@ -110,9 +110,11 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (Steps 1 to 7; Steps 1–5 on Home, Steps 5–7 on /goals)
+  // Tutorial state (Steps 1–5 on Home, Steps 5–7 on /goals, Steps 15–16 on Home)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
+  const [tutorialEndedVisible, setTutorialEndedVisible] = useState(false)
+  const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [tutorialProgress, setTutorialProgress] = useState({
     hasIncome: false,
     hasExpense: false,
@@ -130,6 +132,8 @@ export default function Home() {
   const searchInputRef = useRef(null)
   const step4FooterRef = useRef(null)
   const savingsGoalsBannerRef = useRef(null)
+  const monthlySpendingBtnRef = useRef(null)
+  const viewHistoryBtnRef = useRef(null)
   const lastScrolledStepKeyRef = useRef('')
 
   // Selected transaction for full details modal
@@ -145,6 +149,8 @@ export default function Home() {
       3: ['search'],
       4: ['history', 'modal'],
       5: ['goals'],
+      15: ['monthly_spending'],
+      16: ['view_history'],
     }
 
     return !(allowedByStep[tutorialStep] || []).includes(section)
@@ -202,7 +208,25 @@ export default function Home() {
   }, [router])
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !user?.id) return
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const qTutorial = params.get('tutorial')
+    const qStep = Number(params.get('step') || '0')
+    const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
+
+    if (!user?.id) {
+      if (qTutorial === '1' && [15, 16].includes(qStep)) {
+        setTutorialEndedVisible(false)
+        setTutorialActive(true)
+        setTutorialStep(qStep)
+      } else if ([15, 16].includes(pendingStep)) {
+        setTutorialEndedVisible(false)
+        setTutorialActive(true)
+        setTutorialStep(pendingStep)
+      }
+      return
+    }
+
     const savedRole = localStorage.getItem(getRoleKey(user.id))
     if (savedRole && ROLE_OPTIONS.includes(savedRole)) {
       setRoleStatus(savedRole)
@@ -214,10 +238,19 @@ export default function Home() {
         localStorage.getItem('frog_tutorial_pending_step') ||
         '0'
     )
-    if (!done && [6, 7].includes(savedStep)) {
+
+    if ([15, 16].includes(qStep) || [15, 16].includes(pendingStep)) {
+      const targetStep = [15, 16].includes(qStep) ? qStep : pendingStep
+      localStorage.setItem('frog_tutorial_pending_step', String(targetStep))
+      localStorage.setItem(getTutorialStepKey(user.id), String(targetStep))
+      setTutorialEndedVisible(false)
+      setTutorialActive(true)
+      setTutorialStep(targetStep)
+    } else if (!done && [6, 7].includes(savedStep)) {
       localStorage.setItem(getTutorialStepKey(user.id), String(savedStep))
       router.replace(`/goals?tutorial=1&step=${savedStep}`)
-    } else if (!done && [1, 2, 3, 4, 5].includes(savedStep)) {
+    } else if (!done && [1, 2, 3, 4, 5, 15, 16].includes(savedStep)) {
+      setTutorialEndedVisible(false)
       setTutorialActive(true)
       setTutorialStep(savedStep)
     }
@@ -227,6 +260,7 @@ export default function Home() {
     setIsSettingsOpen(false)
     setIsProfileOpen(false)
     setTutorialActive(false)
+    setTutorialEndedVisible(false)
     lastScrolledStepKeyRef.current = ''
     await supabase.auth.signOut()
     setUser(null)
@@ -305,6 +339,7 @@ export default function Home() {
 
   const resetTutorialState = () => {
     lastScrolledStepKeyRef.current = ''
+    setTutorialEndedVisible(false)
     setTutorialStep(1)
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
@@ -333,6 +368,7 @@ export default function Home() {
 
   const handleCompleteTutorial = () => {
     setTutorialActive(false)
+    setTutorialEndedVisible(false)
     lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
@@ -342,6 +378,46 @@ export default function Home() {
       }
     }
     showToast('Walkthrough completed!', 'FroggyBank Guide Finished')
+  }
+
+  const handleStep15MonthlySpendingClick = (e) => {
+    if (!tutorialActive || tutorialStep !== 15) return
+    e.preventDefault()
+    setTutorialStep(16)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('frog_tutorial_pending_step', '16')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), '16')
+      }
+    }
+    setTimeout(() => {
+      viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 100)
+  }
+
+  const handleStep16ViewHistoryClick = () => {
+    setHistoryModalOpen(true)
+  }
+
+  const handleStep16Continue = () => {
+    setHistoryModalOpen(false)
+    setTutorialActive(false)
+    setTutorialEndedVisible(true)
+    lastScrolledStepKeyRef.current = ''
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('frog_tutorial_pending_step')
+      if (user?.id) {
+        localStorage.removeItem(getTutorialStepKey(user.id))
+        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+      }
+      if (window.location.pathname === '/' && window.location.search) {
+        window.history.replaceState({}, '', '/')
+      }
+    }
+  }
+
+  const handleDismissTutorialEnded = () => {
+    setTutorialEndedVisible(false)
   }
 
   const prepareStep5Navigation = () => {
@@ -383,7 +459,11 @@ export default function Home() {
     lastScrolledStepKeyRef.current = stepKey
 
     const timer = setTimeout(() => {
-      if (tutorialStep === 5 && savingsGoalsBannerRef.current) {
+      if (tutorialStep === 15 && monthlySpendingBtnRef.current) {
+        monthlySpendingBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else if (tutorialStep === 16 && viewHistoryBtnRef.current) {
+        viewHistoryBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else if (tutorialStep === 5 && savingsGoalsBannerRef.current) {
         savingsGoalsBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (tutorialStep === 4 && step4FooterRef.current) {
         step4FooterRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -417,6 +497,10 @@ export default function Home() {
       historySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 5) {
       savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 15) {
+      monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 16) {
+      viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   }
 
@@ -1222,6 +1306,22 @@ export default function Home() {
 
   const balance = totalIncome - totalExpense
 
+  const monthlyHistoryGroups = Object.values(
+    transactions
+      .filter((t) => t.type === 'expense')
+      .reduce((acc, t) => {
+        const dt = new Date(t.created_at)
+        const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`
+        const label = dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+        if (!acc[key]) {
+          acc[key] = { key, label, total: 0, count: 0 }
+        }
+        acc[key].total += Number(t.amount) * currentRate
+        acc[key].count += 1
+        return acc
+      }, {})
+  ).sort((a, b) => b.key.localeCompare(a.key))
+
   const rawTotalCurrentSaved = goals.reduce((acc, g) => acc + Number(g.current || 0), 0)
   const rawTotalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
 
@@ -1317,6 +1417,8 @@ export default function Home() {
   )
 
   const isStep5GoalsTarget = tutorialActive && tutorialStep === 5
+  const isStep15Target = tutorialActive && tutorialStep === 15
+  const isStep16Target = tutorialActive && tutorialStep === 16
 
   return (
     <div
@@ -1334,6 +1436,14 @@ export default function Home() {
           }}
           className="fixed inset-0 z-30 bg-transparent cursor-not-allowed"
           aria-hidden="true"
+        />
+      )}
+
+      {/* Dark backdrop during Steps 15 & 16 to contrast the target button and instruction container */}
+      {(isStep15Target || isStep16Target) && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px]"
         />
       )}
 
@@ -1386,21 +1496,27 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Guided 7-Step Walkthrough Card (Steps 1–3 on Home; Steps 5–7 on /goals) */}
+        {/* Tutorial Instruction Card & "tutorial ends" Card */}
         <div ref={tutorialCardRef}>
           <FirstTimeTutorial
             userId={user?.id}
-            active={tutorialActive && tutorialStep < 4}
+            active={tutorialActive && (tutorialStep < 4 || isStep15Target || isStep16Target)}
             step={tutorialStep}
             isDark={isDark}
             progress={tutorialProgress}
+            blockBackgroundTaps={false}
+            tutorialEndedVisible={tutorialEndedVisible}
+            onDismissEnded={handleDismissTutorialEnded}
             refs={{
               loginContainerRef,
               historySectionRef,
               searchInputRef,
               footerInstructionRef: step4FooterRef,
+              monthlySpendingBtnRef,
+              viewHistoryBtnRef,
             }}
             onInstructionClick={handleInstructionCardClick}
+            onActionClick={isStep16Target ? handleStep16Continue : undefined}
             onStart={handleStartTutorial}
             onComplete={handleCompleteTutorial}
             onReset={handleStartTutorial}
@@ -1547,13 +1663,22 @@ export default function Home() {
           )}
         </div>
 
-        {/* Top Badges */}
+        {/* Top Badges: Currency + Monthly Spending Button */}
         <div
           className={`grid grid-cols-2 gap-3.5 transition-opacity ${
-            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep15Target
+              ? 'relative z-50'
+              : tutorialActive
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
-          <div className="relative min-w-0" ref={dropdownRef}>
+          <div
+            className={`relative min-w-0 ${
+              isStep15Target ? 'pointer-events-none opacity-40' : ''
+            }`}
+            ref={dropdownRef}
+          >
             <button
               type="button"
               onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
@@ -1625,9 +1750,13 @@ export default function Home() {
           </div>
 
           <Link
+            ref={monthlySpendingBtnRef}
             href={`/spending?currency=${currency}`}
+            onClick={handleStep15MonthlySpendingClick}
             className={`w-full min-w-0 backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center gap-2.5 text-left transition-all cursor-pointer group ${
-              isDark
+              isStep15Target
+                ? 'relative z-50 ring-4 ring-[#ccf244] scale-105 bg-[#ccf244] text-[#1a2e05] border-[#1a2e05]'
+                : isDark
                 ? 'bg-[#1e2723]/90 border-gray-800 hover:bg-[#28342f]'
                 : 'bg-white/85 border-gray-100 hover:bg-white'
             }`}
@@ -1643,14 +1772,22 @@ export default function Home() {
             <div className="min-w-0 leading-tight">
               <p
                 className={`text-xs font-semibold ${
-                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
+                  isStep15Target
+                    ? 'text-[#1a2e05] font-bold'
+                    : isDark
+                    ? 'group-hover:text-emerald-400'
+                    : 'group-hover:text-emerald-800'
                 }`}
               >
                 Monthly
               </p>
               <p
                 className={`text-xs font-semibold ${
-                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
+                  isStep15Target
+                    ? 'text-[#1a2e05] font-bold'
+                    : isDark
+                    ? 'group-hover:text-emerald-400'
+                    : 'group-hover:text-emerald-800'
                 }`}
               >
                 spending
@@ -2009,18 +2146,38 @@ export default function Home() {
           </form>
         </div>
 
-        {/* Transaction History Section */}
+        {/* Transaction History Section (Step 16 View History button) */}
         <div
           ref={historySectionRef}
           className={`space-y-3.5 pt-2 scroll-mt-6 transition-opacity ${
-            isSectionLocked('history') ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep16Target
+              ? 'relative z-50'
+              : isSectionLocked('history')
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center gap-2">
             <h3 className="text-lg font-medium tracking-tight">Transaction history</h3>
-            <span className="text-xs text-gray-400 tabular-nums">
-              {filteredTransactions.length} found
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                ref={viewHistoryBtnRef}
+                type="button"
+                onClick={handleStep16ViewHistoryClick}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  isStep16Target
+                    ? 'relative z-50 ring-4 ring-[#ccf244] scale-105 bg-[#ccf244] text-[#1a2e05]'
+                    : isDark
+                    ? 'bg-[#1e2723] text-emerald-300 border border-gray-700 hover:bg-[#28342f]'
+                    : 'bg-white text-gray-800 border border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                View history
+              </button>
+              <span className="text-xs text-gray-400 tabular-nums">
+                {filteredTransactions.length} found
+              </span>
+            </div>
           </div>
 
           <div
@@ -2306,6 +2463,82 @@ export default function Home() {
           </div>
         </footer>
       </main>
+
+      {/* Previous Monthly Spending History Modal (Step 16 View History) */}
+      {historyModalOpen && (
+        <div
+          onClick={() => setHistoryModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-4 ${
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-white border-gray-100 text-gray-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                  Spending History
+                </p>
+                <h3 className="text-base font-bold mt-0.5">Previous Monthly Spending</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
+                  isDark
+                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+                aria-label="Close spending history"
+              >
+                ✕
+              </button>
+            </div>
+
+            {monthlyHistoryGroups.length === 0 ? (
+              <p className="text-xs text-gray-400 text-center py-6">
+                No previous monthly spending records yet.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {monthlyHistoryGroups.map((item) => (
+                  <div
+                    key={item.key}
+                    className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${
+                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-bold">{item.label}</p>
+                      <p className="text-[10px] text-gray-400">
+                        {item.count} {item.count === 1 ? 'expense' : 'expenses'}
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold tabular-nums text-rose-500">
+                      -{currentSymbol}
+                      {item.total.toFixed(2)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-1 text-right">
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Profile Review Modal */}
       {isProfileOpen && (
@@ -2916,3 +3149,4 @@ export default function Home() {
     </div>
   )
 }
+

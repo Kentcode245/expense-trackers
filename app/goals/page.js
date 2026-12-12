@@ -26,10 +26,10 @@ function readInitialTutorialParams() {
   const qStep = Number(params.get('step') || '0')
   const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
 
-  if (qTutorial === '1' && [5, 6, 7].includes(qStep)) {
+  if (qTutorial === '1' && [5, 6, 7, 8].includes(qStep)) {
     return { active: true, step: qStep }
   }
-  if ([5, 6, 7].includes(pendingStep)) {
+  if ([5, 6, 7, 8].includes(pendingStep)) {
     return { active: true, step: pendingStep }
   }
   return { active: false, step: 5 }
@@ -62,7 +62,7 @@ export default function GoalsPage() {
   const [newIcon, setNewIcon] = useState('🎯')
   const [allocateAmount, setAllocateAmount] = useState('')
 
-  // Tutorial state (Steps 5–7)
+  // Tutorial state (Steps 5–8 on /goals)
   const [tutorialActive, setTutorialActive] = useState(initialTutorial.active)
   const [tutorialStep, setTutorialStep] = useState(initialTutorial.step)
   const [tutorialGoalId, setTutorialGoalId] = useState(null)
@@ -72,6 +72,7 @@ export default function GoalsPage() {
     goalDeleted: false,
   })
 
+  const backToBalanceRef = useRef(null)
   const addGoalBtnRef = useRef(null)
   const allocateBtnRef = useRef(null)
   const deleteGoalBtnRef = useRef(null)
@@ -121,10 +122,10 @@ export default function GoalsPage() {
     const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
 
     if (!user?.id) {
-      if (qTutorial === '1' && [5, 6, 7].includes(qStep)) {
+      if (qTutorial === '1' && [5, 6, 7, 8].includes(qStep)) {
         setTutorialActive(true)
         setTutorialStep(qStep)
-      } else if ([5, 6, 7].includes(pendingStep)) {
+      } else if ([5, 6, 7, 8].includes(pendingStep)) {
         setTutorialActive(true)
         setTutorialStep(pendingStep)
       }
@@ -140,26 +141,34 @@ export default function GoalsPage() {
 
     const savedStep = Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
     const resolvedStep =
-      qTutorial === '1' && [5, 6, 7].includes(qStep)
+      qTutorial === '1' && [5, 6, 7, 8].includes(qStep)
         ? qStep
-        : [5, 6, 7].includes(pendingStep)
+        : [5, 6, 7, 8].includes(pendingStep)
         ? pendingStep
-        : [5, 6, 7].includes(savedStep)
+        : [5, 6, 7, 8].includes(savedStep)
         ? savedStep
         : 0
 
     if (resolvedStep > 0) {
       setTutorialActive(true)
       setTutorialStep(resolvedStep)
+      if (resolvedStep === 8) {
+        localStorage.setItem('frog_tutorial_pending_step', '8')
+      } else {
+        localStorage.removeItem('frog_tutorial_pending_step')
+      }
       localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
-      localStorage.removeItem('frog_tutorial_pending_step')
     }
   }, [user?.id])
 
   const setStepAndPersist = (nextStep) => {
     setTutorialStep(nextStep)
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('frog_tutorial_pending_step')
+      if (nextStep === 8) {
+        localStorage.setItem('frog_tutorial_pending_step', '8')
+      } else {
+        localStorage.removeItem('frog_tutorial_pending_step')
+      }
       if (user?.id) {
         localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
       }
@@ -214,6 +223,19 @@ export default function GoalsPage() {
       allocateBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 7) {
       deleteGoalBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 8) {
+      backToBalanceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }
+
+  const handleBackToBalanceClick = (e) => {
+    if (tutorialActive && tutorialStep === 8 && typeof window !== 'undefined') {
+      e.preventDefault()
+      localStorage.setItem('frog_tutorial_pending_step', '8')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), '8')
+      }
+      router.push('/?tutorial=1&step=8')
     }
   }
 
@@ -332,6 +354,15 @@ export default function GoalsPage() {
   const remainingForSelectedGoal = activeAllocateGoal
     ? Math.max(Number(activeAllocateGoal.target) - Number(activeAllocateGoal.current || 0), 0)
     : 0
+  // Step 6 caps total saved at (target - 1), e.g., 199/200
+  const maxStep6Amount = activeAllocateGoal
+    ? Math.max(
+        Number(activeAllocateGoal.target) - 1 - Number(activeAllocateGoal.current || 0),
+        0
+      )
+    : 0
+  const effectiveMaxAllocate =
+    tutorialActive && tutorialStep === 6 ? maxStep6Amount : remainingForSelectedGoal
 
   const handleAllocateAmountChange = (rawVal) => {
     if (rawVal === '') {
@@ -342,10 +373,11 @@ export default function GoalsPage() {
     if (Number.isNaN(num) || num < 0) return
 
     if (tutorialActive && tutorialStep === 6 && activeAllocateGoal) {
-      if (num > remainingForSelectedGoal) {
-        setAllocateAmount(String(remainingForSelectedGoal))
+      if (num > maxStep6Amount) {
+        const cappedDisplayTotal = Math.max(Number(activeAllocateGoal.target) - 1, 0)
+        setAllocateAmount(String(maxStep6Amount))
         showToast(
-          `Capped at ${currencySymbol}${remainingForSelectedGoal.toFixed(2)} so it does not exceed the goal.`,
+          `Capped at ${currencySymbol}${maxStep6Amount.toFixed(2)} (${currencySymbol}${cappedDisplayTotal.toFixed(2)} / ${currencySymbol}${Number(activeAllocateGoal.target).toFixed(2)}) so it stays below the goal.`,
           'Allocation Capped'
         )
         return
@@ -366,14 +398,26 @@ export default function GoalsPage() {
 
     const prevCurrent = Number(targetGoal.current)
     const targetAmount = Number(targetGoal.target)
-    const remainingCapacity = Math.max(targetAmount - prevCurrent, 0)
+    const step6CapTotal = Math.max(targetAmount - 1, 0)
+    const step6RemainingCapacity = Math.max(step6CapTotal - prevCurrent, 0)
 
     const cappedAdded =
       tutorialActive && tutorialStep === 6
-        ? Math.min(rawAdded, remainingCapacity)
+        ? Math.min(rawAdded, step6RemainingCapacity)
         : rawAdded
 
-    const finalCurrent = Math.min(prevCurrent + cappedAdded, targetAmount)
+    if (tutorialActive && tutorialStep === 6 && cappedAdded <= 0) {
+      showToast(
+        `Already at Step 6 cap of ${currencySymbol}${step6CapTotal.toFixed(2)} / ${currencySymbol}${targetAmount.toFixed(2)}.`,
+        'Step 6 Cap Reached'
+      )
+      return
+    }
+
+    const finalCurrent =
+      tutorialActive && tutorialStep === 6
+        ? Math.min(prevCurrent + cappedAdded, step6CapTotal)
+        : Math.min(prevCurrent + cappedAdded, targetAmount)
 
     const { error } = await supabase
       .from('goals')
@@ -391,10 +435,12 @@ export default function GoalsPage() {
       let toastTitle = 'Savings Allocated'
       const toastBody = `Added ${currencySymbol}${cappedAdded.toFixed(2)} to "${targetGoal.title}" (${newPercentage}%).`
 
-      if (newPercentage >= 100 && prevPercentage < 100) {
-        toastTitle = 'Goal Achieved'
-      } else if (newPercentage >= 50 && prevPercentage < 50) {
-        toastTitle = 'Halfway Milestone'
+      if (!(tutorialActive && tutorialStep === 6)) {
+        if (newPercentage >= 100 && prevPercentage < 100) {
+          toastTitle = 'Goal Achieved'
+        } else if (newPercentage >= 50 && prevPercentage < 50) {
+          toastTitle = 'Halfway Milestone'
+        }
       }
 
       showToast(toastBody, toastTitle)
@@ -444,13 +490,17 @@ export default function GoalsPage() {
         setCompletedGoal(null)
         setIsExpandInputOpen(false)
       }
+      if (tutorialGoalId === targetId) {
+        setTutorialGoalId(null)
+      }
       setGoalPendingDelete(null)
       showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted')
       await fetchGoals(user.id)
 
       if (tutorialActive && tutorialStep === 7) {
         setTutorialProgress((prev) => ({ ...prev, goalDeleted: true }))
-        handleCompleteTutorial()
+        setStepAndPersist(8)
+        showToast('Goal deleted! Tap "Back to Balance" to continue to Nearby.', 'Step 8 Unlocked')
       }
     }
     setIsDeletingGoal(false)
@@ -532,6 +582,7 @@ export default function GoalsPage() {
   const totalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
   const overallPercentage =
     totalTarget > 0 ? Math.min(Math.round((totalSaved / totalTarget) * 100), 100) : 0
+  const isStep8LockActive = tutorialActive && tutorialStep === 8
 
   return (
     <div
@@ -542,9 +593,15 @@ export default function GoalsPage() {
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         <div className="flex items-center justify-between">
           <Link
+            ref={backToBalanceRef}
             href="/"
-            className={`text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer ${
-              isDark ? 'text-gray-400 hover:text-white' : 'text-gray-500 hover:text-gray-900'
+            onClick={handleBackToBalanceClick}
+            className={`text-xs font-semibold transition-all flex items-center gap-1 cursor-pointer rounded-xl px-2.5 py-1.5 ${
+              isStep8LockActive
+                ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] font-extrabold ring-2 ring-emerald-700 shadow-lg scale-105'
+                : isDark
+                ? 'text-gray-400 hover:text-white'
+                : 'text-gray-500 hover:text-gray-900'
             }`}
           >
             ← Back to Balance
@@ -557,7 +614,9 @@ export default function GoalsPage() {
           step={tutorialStep}
           isDark={isDark}
           progress={tutorialProgress}
+          blockBackgroundTaps={isStep8LockActive}
           refs={{
+            backToBalanceRef,
             addGoalBtnRef,
             allocateBtnRef,
             deleteGoalBtnRef,
@@ -1167,7 +1226,7 @@ export default function GoalsPage() {
                   <span>Amount to Add ({currencySymbol})</span>
                   {activeAllocateGoal && (
                     <span className="text-[11px] tabular-nums">
-                      Max: {currencySymbol} {remainingForSelectedGoal.toFixed(2)}
+                      Max: {currencySymbol} {effectiveMaxAllocate.toFixed(2)}
                     </span>
                   )}
                 </div>
@@ -1176,7 +1235,7 @@ export default function GoalsPage() {
                   min="1"
                   max={
                     tutorialActive && tutorialStep === 6 && activeAllocateGoal
-                      ? remainingForSelectedGoal
+                      ? maxStep6Amount
                       : undefined
                   }
                   step="0.01"
@@ -1205,3 +1264,4 @@ export default function GoalsPage() {
     </div>
   )
 }
+
