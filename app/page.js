@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import FirstTimeTutorial from '@/components/FirstTimeTutorial'
 
 // Native Android WebView bridge helpers (window.AndroidApp @JavascriptInterface)
 function isAndroidBridgeAvailable() {
@@ -77,7 +78,7 @@ const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Ot
 
 // Distance calculation utility (Haversine formula in meters)
 function getDistanceInMeters(lat1, lon1, lat2, lon2) {
-  const R = 6371e3 // Earth radius in meters
+  const R = 6371e3
   const dLat = ((lat2 - lat1) * Math.PI) / 180
   const dLon = ((lon2 - lon1) * Math.PI) / 180
   const a =
@@ -104,6 +105,41 @@ export default function Home() {
   const [nameInput, setNameInput] = useState('')
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
+
+  // Tutorial state (Steps 1 to 4)
+  const [tutorialActive, setTutorialActive] = useState(false)
+  const [tutorialStep, setTutorialStep] = useState(1)
+  const [tutorialProgress, setTutorialProgress] = useState({
+    hasIncome: false,
+    hasExpense: false,
+    expenseName: '',
+    viewedDetail: false,
+    searchedRecord: false,
+    openedRecord: false,
+    closedRecord: false,
+    deletedAll: false,
+  })
+
+  const loginContainerRef = useRef(null)
+  const historySectionRef = useRef(null)
+  const searchInputRef = useRef(null)
+
+  // Selected transaction for full details modal
+  const [selectedTransaction, setSelectedTransaction] = useState(null)
+
+  function isSectionLocked(section) {
+    if (!tutorialActive) return false
+    if (selectedTransaction && section === 'modal') return false
+
+    const allowedByStep = {
+      1: ['login'],
+      2: ['history'],
+      3: ['search'],
+      4: ['history', 'modal'],
+    }
+
+    return !(allowedByStep[tutorialStep] || []).includes(section)
+  }
 
   async function fetchProfile(userId) {
     const { data, error } = await supabase
@@ -167,6 +203,7 @@ export default function Home() {
   const handleSignOut = async () => {
     setIsSettingsOpen(false)
     setIsProfileOpen(false)
+    setTutorialActive(false)
     await supabase.auth.signOut()
     setUser(null)
     setProfile(null)
@@ -184,9 +221,6 @@ export default function Home() {
   const [savedPlaces, setSavedPlaces] = useState([])
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false)
   const searchBoxRef = useRef(null)
-
-  // Selected transaction for full details modal
-  const [selectedTransaction, setSelectedTransaction] = useState(null)
 
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
@@ -214,9 +248,6 @@ export default function Home() {
       setToast(null)
     }, 3000)
   }
-
-  // Ref to target history section
-  const historySectionRef = useRef(null)
 
   // Settings, Theme & GPS Toggle State — Synced per user when logged in
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
@@ -247,6 +278,75 @@ export default function Home() {
     window.addEventListener('storage', handleStorageChange)
     return () => window.removeEventListener('storage', handleStorageChange)
   }, [user?.id])
+
+  const resetTutorialState = () => {
+    setTutorialStep(1)
+    setTutorialProgress({
+      hasIncome: false,
+      hasExpense: false,
+      expenseName: '',
+      viewedDetail: false,
+      searchedRecord: false,
+      openedRecord: false,
+      closedRecord: false,
+      deletedAll: false,
+    })
+  }
+
+  const handleStartTutorial = () => {
+    resetTutorialState()
+    setTutorialActive(true)
+  }
+
+  const handleCompleteTutorial = () => {
+    setTutorialActive(false)
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+    }
+    showToast('Walkthrough stage completed!', 'Guide Finished')
+  }
+
+  const handleOpenTransactionDetail = (tx) => {
+    setSelectedTransaction(tx)
+
+    if (!tutorialActive) return
+
+    if (tutorialStep === 2) {
+      setTutorialProgress((prev) => ({ ...prev, viewedDetail: true }))
+      if (tutorialProgress.expenseName) {
+        setSearchQuery(tutorialProgress.expenseName)
+      }
+      setTutorialStep(3)
+    } else if (tutorialStep === 4) {
+      setTutorialProgress((prev) => ({ ...prev, openedRecord: true }))
+    }
+  }
+
+  const handleCloseTransactionDetail = () => {
+    setSelectedTransaction(null)
+    if (tutorialActive && tutorialStep === 4) {
+      setTutorialProgress((prev) => ({ ...prev, closedRecord: true }))
+    }
+  }
+
+  const handleTriggerTutorialSearch = () => {
+    setIsSearchDropdownOpen(false)
+    const queryToUse = (searchQuery.trim() || tutorialProgress.expenseName || '').trim()
+    if (queryToUse && !searchQuery.trim()) {
+      setSearchQuery(queryToUse)
+    }
+    if (tutorialActive && tutorialStep === 3) {
+      setTutorialProgress((prev) => ({
+        ...prev,
+        searchedRecord: true,
+        expenseName: queryToUse || prev.expenseName,
+      }))
+      setTutorialStep(4)
+    }
+    if (historySectionRef.current) {
+      historySectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }
 
   const handleThemeChange = (newTheme) => {
     setTheme(newTheme)
@@ -359,7 +459,6 @@ export default function Home() {
       })}`
     : 'Member'
 
-  // Sync active account email & display name to Android ReminderReceiver
   useEffect(() => {
     const cleanEmail = user?.email?.trim().toLowerCase()
     if (typeof window === 'undefined' || !window.AndroidApp || !cleanEmail) return
@@ -378,7 +477,6 @@ export default function Home() {
     }
   }, [user?.email, profile?.display_name])
 
-  // Push Notification Toggle State & Handlers (scoped per user.id)
   const [isPushEnabled, setIsPushEnabled] = useState(false)
 
   useEffect(() => {
@@ -425,8 +523,6 @@ export default function Home() {
     }
   }, [isSettingsOpen, user?.id])
 
-  // Native Android sync: clear the active account on logout, and restore each
-  // account's saved notification switch on login (covers reinstall / cleared data)
   useEffect(() => {
     if (typeof window === 'undefined' || !window.AndroidApp) return
     const bridge = window.AndroidApp
@@ -446,7 +542,6 @@ export default function Home() {
     }
   }, [user?.id, user?.email])
 
-  // Live Geofence Watcher Effect (only runs when user has GPS turned on)
   useEffect(() => {
     let watchId
     let lastTriggeredPlaceId = null
@@ -552,10 +647,7 @@ export default function Home() {
             'Notifications have been disabled.'
           )
         } else {
-          triggerNativeNotification(
-            'Frog Expense Track',
-            'Notifications have been disabled.'
-          )
+          triggerNativeNotification('Frog Expense Track', 'Notifications have been disabled.')
         }
         if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
@@ -573,10 +665,7 @@ export default function Home() {
         }
         if (key) localStorage.setItem(key, 'true')
         setIsPushEnabled(true)
-        triggerNativeNotification(
-          'Frog Expense Track',
-          'You will now receive notifications.'
-        )
+        triggerNativeNotification('Frog Expense Track', 'You will now receive notifications.')
         showToast('You will now receive notifications.', 'Notifications Active')
       }
       return
@@ -636,10 +725,7 @@ export default function Home() {
           alert('Error saving subscription: ' + error.message)
         } else {
           setIsPushEnabled(true)
-          showToast(
-            'You will now receive notifications.',
-            'Push Enabled'
-          )
+          showToast('You will now receive notifications.', 'Push Enabled')
         }
       } catch (err) {
         console.error('Failed to subscribe the user: ', err)
@@ -648,7 +734,6 @@ export default function Home() {
     }
   }
 
-  // Currency selection state
   const [currency, setCurrency] = useState('MYR')
   const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false)
   const dropdownRef = useRef(null)
@@ -698,7 +783,7 @@ export default function Home() {
     if (!activeUserId) {
       setTransactions([])
       setFilteredTransactions([])
-      return
+      return []
     }
 
     const { data, error } = await supabase
@@ -707,11 +792,15 @@ export default function Home() {
       .eq('user_id', activeUserId)
       .order('created_at', { ascending: false })
 
-    if (error) console.error('Error fetching transactions:', error)
-    else {
-      setTransactions(data || [])
-      setFilteredTransactions(data || [])
+    if (error) {
+      console.error('Error fetching transactions:', error)
+      return []
     }
+
+    const rows = data || []
+    setTransactions(rows)
+    setFilteredTransactions(rows)
+    return rows
   }
 
   async function fetchSavedPlaces(activeUserId = user?.id) {
@@ -818,10 +907,7 @@ export default function Home() {
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      setIsSearchDropdownOpen(false)
-      if (historySectionRef.current) {
-        historySectionRef.current.scrollIntoView({ behavior: 'smooth' })
-      }
+      handleTriggerTutorialSearch()
     }
   }
 
@@ -838,14 +924,18 @@ export default function Home() {
     e.preventDefault()
     if (!description || !amount || !user) return
 
+    const trimmedDesc = description.trim()
+    const entryType = type
+    const entryCategory = entryType === 'income' ? 'Income' : category
+
     setLoading(true)
     const { error } = await supabase.from('transactions').insert([
       {
         user_id: user.id,
-        description,
+        description: trimmedDesc,
         amount: parseFloat(amount),
-        type,
-        category: type === 'income' ? 'Income' : category,
+        type: entryType,
+        category: entryCategory,
         created_at: date ? new Date(date).toISOString() : new Date().toISOString(),
       },
     ])
@@ -855,17 +945,33 @@ export default function Home() {
     } else {
       const formattedAmt = `${currentSymbol}${parseFloat(amount).toFixed(2)}`
       const toastTitle =
-        type === 'income'
+        entryType === 'income'
           ? 'New Income Logged'
-          : category === 'Savings Goals'
+          : entryCategory === 'Savings Goals'
           ? 'Savings Allocated'
           : 'New Expense Logged'
 
-      showToast(`${description} — ${formattedAmt}`, toastTitle)
+      showToast(`${trimmedDesc} — ${formattedAmt}`, toastTitle)
 
       setDescription('')
       setAmount('')
-      fetchAllTransactions(user.id)
+      await fetchAllTransactions(user.id)
+
+      if (tutorialActive && tutorialStep === 1) {
+        setTutorialProgress((prev) => {
+          const next = {
+            ...prev,
+            hasIncome: prev.hasIncome || entryType === 'income',
+            hasExpense: prev.hasExpense || entryType === 'expense',
+            expenseName:
+              entryType === 'expense' ? trimmedDesc || prev.expenseName : prev.expenseName,
+          }
+          if (next.hasIncome && next.hasExpense) {
+            setTutorialStep(2)
+          }
+          return next
+        })
+      }
     }
     setLoading(false)
   }
@@ -877,13 +983,21 @@ export default function Home() {
       .delete()
       .eq('id', id)
       .eq('user_id', user.id)
-    if (error) alert('Error deleting transaction: ' + error.message)
-    else {
+
+    if (error) {
+      alert('Error deleting transaction: ' + error.message)
+    } else {
       if (selectedTransaction?.id === id) {
         setSelectedTransaction(null)
       }
       showToast('Transaction removed successfully.', 'Removed')
-      fetchAllTransactions(user.id)
+      const remaining = await fetchAllTransactions(user.id)
+      await fetchFilteredTransactions(user.id)
+
+      if (tutorialActive && tutorialStep === 4 && remaining.length === 0) {
+        setTutorialProgress((prev) => ({ ...prev, deletedAll: true }))
+        handleCompleteTutorial()
+      }
     }
   }
 
@@ -1111,10 +1225,36 @@ export default function Home() {
           </div>
         </header>
 
+        {/* Guided 4-Step Walkthrough Card */}
+        <FirstTimeTutorial
+          userId={user?.id}
+          active={tutorialActive}
+          step={tutorialStep}
+          isDark={isDark}
+          progress={tutorialProgress}
+          refs={{
+            loginContainerRef,
+            historySectionRef,
+            searchInputRef,
+          }}
+          onStart={handleStartTutorial}
+          onComplete={handleCompleteTutorial}
+          onReset={handleStartTutorial}
+        />
+
         {/* Instant Search Bar with Integrated Nearby Button & Differentiated Dropdown */}
-        <div ref={searchBoxRef} className="relative">
+        <div
+          ref={searchBoxRef}
+          className={`relative transition-opacity ${
+            isSectionLocked('search') ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div
             className={`relative flex items-center rounded-2xl border shadow-sm transition-all ${
+              tutorialActive && tutorialStep === 3
+                ? 'ring-2 ring-[#ccf244] border-[#ccf244]'
+                : ''
+            } ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 focus-within:border-emerald-600'
                 : 'bg-white border-gray-100 focus-within:border-emerald-500'
@@ -1122,6 +1262,7 @@ export default function Home() {
           >
             <span className="pl-3.5 text-sm shrink-0">🔍</span>
             <input
+              ref={searchInputRef}
               type="text"
               placeholder="Search transactions or locations..."
               value={searchQuery}
@@ -1138,6 +1279,15 @@ export default function Home() {
                 isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'
               }`}
             />
+            {tutorialActive && tutorialStep === 3 && (
+              <button
+                type="button"
+                onClick={handleTriggerTutorialSearch}
+                className="px-3 py-1.5 mr-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer shrink-0"
+              >
+                Search
+              </button>
+            )}
             {searchQuery && (
               <button
                 type="button"
@@ -1186,7 +1336,7 @@ export default function Home() {
                       setIsSearchDropdownOpen(false)
                       if (opt.kind === 'transaction') {
                         setSearchQuery(opt.title)
-                        setSelectedTransaction(opt.tx)
+                        handleOpenTransactionDetail(opt.tx)
                         historySectionRef.current?.scrollIntoView({ behavior: 'smooth' })
                       } else {
                         const targetUrl = `/nearby?spot=${encodeURIComponent(
@@ -1233,7 +1383,11 @@ export default function Home() {
         </div>
 
         {/* Top Badges */}
-        <div className="grid grid-cols-2 gap-3.5">
+        <div
+          className={`grid grid-cols-2 gap-3.5 transition-opacity ${
+            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div className="relative min-w-0" ref={dropdownRef}>
             <button
               type="button"
@@ -1341,7 +1495,11 @@ export default function Home() {
         </div>
 
         {/* Balance Card */}
-        <div className="bg-[#ccf244] rounded-3xl p-5 shadow-md shadow-lime-900/10 text-[#1a2e05] transition-all">
+        <div
+          className={`bg-[#ccf244] rounded-3xl p-5 shadow-md shadow-lime-900/10 text-[#1a2e05] transition-all ${
+            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div className="flex justify-between items-center text-xs font-medium text-[#465a12] mb-2">
             <span>Available balance</span>
             <div className="flex items-center gap-1 whitespace-nowrap">
@@ -1397,7 +1555,12 @@ export default function Home() {
         </div>
 
         {/* Savings Goals Banner */}
-        <Link href="/goals" className="block">
+        <Link
+          href="/goals"
+          className={`block transition-opacity ${
+            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div
             className={`animate-pulse-subtle px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${
               isDark
@@ -1469,7 +1632,12 @@ export default function Home() {
         </Link>
 
         {/* New Transaction Form Section */}
-        <div className="space-y-3.5">
+        <div
+          ref={loginContainerRef}
+          className={`space-y-3.5 pt-2 scroll-mt-6 transition-opacity ${
+            isSectionLocked('login') ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-lg font-medium tracking-tight">New transaction</h3>
             <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-600 text-[11px] font-medium flex items-center gap-1 shrink-0">
@@ -1480,8 +1648,8 @@ export default function Home() {
           <form
             onSubmit={handleAddTransaction}
             className={`rounded-3xl p-5 border shadow-sm space-y-4 ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
+              tutorialActive && tutorialStep === 1 ? 'ring-2 ring-[#ccf244]' : ''
+            } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
           >
             <div
               className={`grid grid-cols-2 p-1.5 rounded-2xl text-xs font-medium gap-1 ${
@@ -1617,7 +1785,12 @@ export default function Home() {
         </div>
 
         {/* Transaction History Section */}
-        <div ref={historySectionRef} className="space-y-3.5 pt-2 scroll-mt-6">
+        <div
+          ref={historySectionRef}
+          className={`space-y-3.5 pt-2 scroll-mt-6 transition-opacity ${
+            isSectionLocked('history') ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <div className="flex justify-between items-center">
             <h3 className="text-lg font-medium tracking-tight">Transaction history</h3>
             <span className="text-xs text-gray-400 tabular-nums">
@@ -1718,8 +1891,10 @@ export default function Home() {
 
           <div
             className={`rounded-3xl px-4 py-3 border shadow-sm ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
+              tutorialActive && (tutorialStep === 2 || tutorialStep === 4)
+                ? 'ring-2 ring-[#ccf244]'
+                : ''
+            } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
           >
             {filteredTransactions.length === 0 ? (
               <p className="text-xs text-gray-400 text-center py-6">
@@ -1735,11 +1910,11 @@ export default function Home() {
                         key={t.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedTransaction(t)}
+                        onClick={() => handleOpenTransactionDetail(t)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
-                            setSelectedTransaction(t)
+                            handleOpenTransactionDetail(t)
                           }
                         }}
                         className={`py-3.5 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
@@ -1844,7 +2019,9 @@ export default function Home() {
         </div>
 
         <footer
-          className={`mt-6 pt-3 border-t text-center text-[10px] ${
+          className={`mt-6 pt-3 border-t text-center text-[10px] transition-opacity ${
+            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+          } ${
             isDark
               ? 'border-gray-800/70 text-gray-500/80'
               : 'border-gray-200/80 text-gray-400'
@@ -1879,11 +2056,7 @@ export default function Home() {
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base shrink-0 ${
-                    isDark ? 'bg-[#ccf244] text-[#1a2e05]' : 'bg-[#ccf244] text-[#1a2e05]'
-                  }`}
-                >
+                <div className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base shrink-0 bg-[#ccf244] text-[#1a2e05]">
                   {mounted ? userInitials : 'U'}
                 </div>
                 <div className="min-w-0">
@@ -1911,7 +2084,6 @@ export default function Home() {
             </div>
 
             <div className="space-y-4">
-              {/* Editable Display Name */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
@@ -1977,7 +2149,6 @@ export default function Home() {
                 )}
               </div>
 
-              {/* Role / Status Selector Pills */}
               <div>
                 <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-2">
                   Status
@@ -2005,7 +2176,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Read-only Account Info */}
               <div
                 className={`rounded-2xl p-3.5 border space-y-2.5 ${
                   isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
@@ -2059,7 +2229,7 @@ export default function Home() {
       {/* Transaction Details Modal */}
       {selectedTransaction && (
         <div
-          onClick={() => setSelectedTransaction(null)}
+          onClick={handleCloseTransactionDetail}
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
@@ -2103,7 +2273,7 @@ export default function Home() {
 
               <button
                 type="button"
-                onClick={() => setSelectedTransaction(null)}
+                onClick={handleCloseTransactionDetail}
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
                   isDark
                     ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
@@ -2181,7 +2351,7 @@ export default function Home() {
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedTransaction(null)}
+                onClick={handleCloseTransactionDetail}
                 className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
                   isDark
                     ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
@@ -2479,3 +2649,4 @@ export default function Home() {
     </div>
   )
 }
+
