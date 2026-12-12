@@ -489,11 +489,16 @@ export default function Home() {
                 }
 
                 try {
+                  const {
+                    data: { session: pushSession },
+                  } = await supabase.auth.getSession()
                   await fetch('/api/send-push', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${pushSession?.access_token || ''}`,
+                    },
                     body: JSON.stringify({
-                      userId: user.id,
                       title: `${geofenceTitle} 🐸📍`,
                       body: geofenceBody,
                     }),

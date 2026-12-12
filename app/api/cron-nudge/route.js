@@ -28,8 +28,14 @@ function initWebPush() {
 
 export async function GET(request) {
   try {
+    // Fail closed: if CRON_SECRET isn't configured, nobody can run this route
+    const cronSecret = process.env.CRON_SECRET
+    if (!cronSecret) {
+      console.error('CRON_SECRET is not set; refusing to run cron nudge')
+      return NextResponse.json({ error: 'Server not configured' }, { status: 500 })
+    }
     const authHeader = request.headers.get('authorization')
-    if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (authHeader !== `Bearer ${cronSecret}`) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
