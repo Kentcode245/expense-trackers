@@ -350,8 +350,9 @@ function NearbyPlacesContent() {
   const [isSearchListOpen, setIsSearchListOpen] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
-  // Exclusive pin mode: 'address' | 'current_gps' | null
+  // Exclusive pin mode: 'address' | 'current_gps' | 'search_result' | null
   const [pinMode, setPinMode] = useState(null)
+  const [pendingSearchPlace, setPendingSearchPlace] = useState(null)
   const [customPinName, setCustomPinName] = useState('')
   const [customPinCategory, setCustomPinCategory] = useState('Food & drink')
   const [customPinCoords, setCustomPinCoords] = useState(null)
@@ -437,7 +438,12 @@ function NearbyPlacesContent() {
       return
     }
     const parsedInputCoords = parseGoogleMapsCoords(addressOrCoordsInput)
-    if (previewDraftPlace) {
+    if (pendingSearchPlace && Number.isFinite(Number(pendingSearchPlace.lat)) && Number.isFinite(Number(pendingSearchPlace.lng))) {
+      draftMarkerCoordsRef.current = {
+        lat: Number(pendingSearchPlace.lat),
+        lng: Number(pendingSearchPlace.lng),
+      }
+    } else if (previewDraftPlace) {
       draftMarkerCoordsRef.current = {
         lat: Number(previewDraftPlace.lat),
         lng: Number(previewDraftPlace.lng),
@@ -456,6 +462,7 @@ function NearbyPlacesContent() {
     }
   }, [
     pinMode,
+    pendingSearchPlace,
     previewDraftPlace,
     addressOrCoordsInput,
     customPinCoords,
@@ -526,6 +533,7 @@ function NearbyPlacesContent() {
 
   const closePinDrawer = () => {
     setPinMode(null)
+    setPendingSearchPlace(null)
     setCustomPinCoords(null)
     setPreviewDraftPlace(null)
   }
@@ -536,10 +544,28 @@ function NearbyPlacesContent() {
       setCustomPinName(trimmedQuery)
       setCustomPinCategory(inferCategoryFromText(trimmedQuery))
     }
+    setPendingSearchPlace(null)
     setCustomPinCoords(prefillCoords)
     setPreviewDraftPlace(null)
     setPinMode(mode)
     setIsSearchListOpen(false)
+  }
+
+  const openSearchResultCategoryDrawer = (place) => {
+    if (!user) {
+      setStatusMsg('Please sign in first to pin places.')
+      return
+    }
+    const guessed =
+      place.category && PIN_CATEGORIES.includes(place.category)
+        ? place.category
+        : inferCategoryFromText(`${place.name || ''} ${place.subtitle || ''}`)
+    setPendingSearchPlace(place)
+    setCustomPinCategory(guessed)
+    setCustomPinCoords({ lat: Number(place.lat), lng: Number(place.lng) })
+    setPreviewDraftPlace(null)
+    setPinMode('search_result')
+    setStatusMsg('')
   }
 
   const openCurrentGpsCategoryDrawer = () => {
@@ -547,6 +573,7 @@ function NearbyPlacesContent() {
       setStatusMsg('Wait for a live My GPS fix first before saving your current spot.')
       return
     }
+    setPendingSearchPlace(null)
     setPreviewDraftPlace(null)
     setCustomPinCoords({
       lat: latestCoordsRef.current.lat,
@@ -1018,6 +1045,7 @@ function NearbyPlacesContent() {
 
         mapInstanceRef.current.on('click', (e) => {
           const { lat, lng } = e.latlng
+          setPendingSearchPlace(null)
           setCustomPinCoords({ lat, lng })
           setAddressOrCoordsInput(`${lat.toFixed(6)}, ${lng.toFixed(6)}`)
           setPreviewDraftPlace(null)
@@ -1334,6 +1362,21 @@ function NearbyPlacesContent() {
     setStatusMsg(`Pinned "${place.name}" (${place.category} · ${defaultRadius}m radius)`)
     fetchSavedPlaces(user.id)
     return true
+  }
+
+  const handleConfirmSearchResultPin = async (e) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault()
+    }
+    if (!pendingSearchPlace) return
+    const chosenCategory = customPinCategory || pendingSearchPlace.category || 'Shopping'
+    const ok = await handlePinPlace({
+      ...pendingSearchPlace,
+      category: chosenCategory,
+    })
+    if (ok) {
+      closePinDrawer()
+    }
   }
 
   const handleTogglePinActive = async (place) => {
@@ -1926,6 +1969,8 @@ function NearbyPlacesContent() {
                     >
                       {visibleSearchResults.map((place) => {
                         const pinned = isAlreadyPinned(place)
+                        const pickingThis =
+                          pinMode === 'search_result' && pendingSearchPlace?.id === place.id
                         return (
                           <div
                             key={place.id}
@@ -1966,14 +2011,18 @@ function NearbyPlacesContent() {
                             <button
                               type="button"
                               disabled={pinned || pinningId === place.id}
-                              onClick={() => handlePinPlace(place)}
+                              onClick={() =>
+                                pickingThis ? closePinDrawer() : openSearchResultCategoryDrawer(place)
+                              }
                               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
                                 pinned
                                   ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
+                                  : pickingThis
+                                  ? 'bg-[#1c2a23] text-[#ccf244]'
                                   : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
                               }`}
                             >
-                              {pinned ? 'Pinned ✓' : pinningId === place.id ? '...' : 'Pin'}
+                              {pinned ? 'Pinned ✓' : pickingThis ? 'Choosing...' : 'Pin'}
                             </button>
                           </div>
                         )
@@ -2030,6 +2079,68 @@ function NearbyPlacesContent() {
                 </>
               )}
             </div>
+          )}
+
+          {/* Path S: Choose Category When Pinning a Search / Nearby Place */}
+          {pinMode === 'search_result' && pendingSearchPlace && (
+            <form
+              onSubmit={handleConfirmSearchResultPin}
+              className={`p-3 rounded-2xl border space-y-2.5 ${
+                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold break-words">
+                  Choose category for “{pendingSearchPlace.name}”
+                </span>
+                <button
+                  type="button"
+                  onClick={closePinDrawer}
+                  className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                  Location category
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {PIN_CATEGORIES.map((cat) => {
+                    const active = customPinCategory === cat
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCustomPinCategory(cat)}
+                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors border ${
+                          active
+                            ? 'bg-[#ccf244] text-[#1a2e05] border-[#ccf244]'
+                            : isDark
+                            ? 'bg-[#1e2723] text-gray-300 border-gray-700 hover:bg-[#25302b]'
+                            : 'bg-gray-100 text-gray-700 border-gray-200 hover:bg-gray-200/70'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={pinningId === pendingSearchPlace.id}
+                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer whitespace-nowrap"
+                >
+                  {pinningId === pendingSearchPlace.id
+                    ? 'Pinning...'
+                    : `Confirm pin (${customPinCategory})`}
+                </button>
+              </div>
+            </form>
           )}
 
           {/* Path A: Choose Category & Save Current My GPS Location */}
@@ -2424,7 +2535,11 @@ function NearbyPlacesContent() {
                 <button
                   type="button"
                   disabled={selectedPinned || pinningId === selectedSearchPlace.id}
-                  onClick={() => handlePinPlace(selectedSearchPlace)}
+                  onClick={() =>
+                    pinMode === 'search_result' && pendingSearchPlace?.id === selectedSearchPlace.id
+                      ? closePinDrawer()
+                      : openSearchResultCategoryDrawer(selectedSearchPlace)
+                  }
                   className={`py-2 px-3.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
                     selectedPinned
                       ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
@@ -2619,6 +2734,8 @@ function NearbyPlacesContent() {
           ) : (
             nearbyPlaces.map((place) => {
               const pinned = isAlreadyPinned(place)
+              const pickingThis =
+                pinMode === 'search_result' && pendingSearchPlace?.id === place.id
               return (
                 <div
                   key={place.id}
@@ -2647,14 +2764,24 @@ function NearbyPlacesContent() {
                   <button
                     type="button"
                     disabled={pinned || pinningId === place.id}
-                    onClick={() => handlePinPlace(place)}
+                    onClick={() =>
+                      pickingThis ? closePinDrawer() : openSearchResultCategoryDrawer(place)
+                    }
                     className={`px-3 py-2 rounded-2xl text-xs font-bold shrink-0 transition-all cursor-pointer whitespace-nowrap ${
                       pinned
                         ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
+                        : pickingThis
+                        ? 'bg-[#1c2a23] text-[#ccf244]'
                         : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
                     }`}
                   >
-                    {pinned ? 'Pinned ✓' : pinningId === place.id ? 'Pinning...' : 'Pin place'}
+                    {pinned
+                      ? 'Pinned ✓'
+                      : pinningId === place.id
+                      ? 'Pinning...'
+                      : pickingThis
+                      ? 'Choosing...'
+                      : 'Pin place'}
                   </button>
                 </div>
               )
@@ -2679,4 +2806,3 @@ export default function NearbyPlacesPage() {
     </Suspense>
   )
 }
-
