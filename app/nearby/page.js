@@ -1797,7 +1797,7 @@ function NearbyPlacesContent() {
               </span>
               <span className="shrink-0">{activePrompt.timestamp}</span>
             </div>
-            <p className="text-sm font-bold break-words">
+            <p className="text-sm font-bold wrap-break-words">
               {activePrompt.type === 'enter'
                 ? `You are in ${activePrompt.place.place_name} (${activePrompt.distance} m) — remember to log your expense!`
                 : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m).`}
@@ -1839,7 +1839,7 @@ function NearbyPlacesContent() {
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold break-words">
+              <p className="text-xs font-bold wrap-break-words">
                 Log expense in pinned spot: {quickLogSpotName}
               </p>
               <button
@@ -1906,7 +1906,7 @@ function NearbyPlacesContent() {
 
         {statusMsg && (
           <div
-            className={`px-4 py-2.5 rounded-2xl text-xs font-semibold border break-words ${
+            className={`px-4 py-2.5 rounded-2xl text-xs font-semibold border wrap-break-words ${
               isDark
                 ? 'bg-[#1e2723] border-emerald-700/40 text-emerald-300'
                 : 'bg-emerald-50 border-emerald-200 text-emerald-900'
@@ -1964,7 +1964,7 @@ function NearbyPlacesContent() {
                   {visibleSearchResults.length > 0 && (
                     <div
                       className={`space-y-2 ${
-                        showAllSearchSlots ? 'max-h-[26rem] overflow-y-auto pr-1' : ''
+                        showAllSearchSlots ? 'max-h-104 overflow-y-auto pr-1' : ''
                       }`}
                     >
                       {visibleSearchResults.map((place) => {
@@ -1986,7 +1986,7 @@ function NearbyPlacesContent() {
                               className="min-w-0 text-left flex-1 cursor-pointer"
                             >
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="text-xs font-bold leading-snug break-words">
+                                <p className="text-xs font-bold leading-snug wrap-break-words">
                                   {place.name}
                                 </p>
                                 {gpsEnabled && hasGpsFix && place.distance !== null && (
@@ -2002,7 +2002,7 @@ function NearbyPlacesContent() {
                                 )}
                               </div>
                               {place.subtitle && (
-                                <p className="text-[10px] text-gray-400 leading-snug break-words mt-0.5">
+                                <p className="text-[10px] text-gray-400 leading-snug wrap-break-words mt-0.5">
                                   {place.subtitle}
                                 </p>
                               )}
@@ -2040,7 +2040,7 @@ function NearbyPlacesContent() {
                         : 'bg-white border-gray-200/80 text-gray-900 hover:bg-gray-50'
                     }`}
                   >
-                    <span className="break-words">
+                    <span className="wrap-break-words">
                       {searchQuery.trim()
                         ? `Search on Google Maps “${searchQuery.trim()}”`
                         : 'Search on Google Maps'}
@@ -2090,7 +2090,7 @@ function NearbyPlacesContent() {
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold break-words">
+                <span className="text-[11px] font-bold wrap-break-words">
                   Choose category for “{pendingSearchPlace.name}”
                 </span>
                 <button
@@ -2224,7 +2224,7 @@ function NearbyPlacesContent() {
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold break-words">
+                <span className="text-[11px] font-bold wrap-break-words">
                   {customPinCoords ? 'Name tapped map spot' : 'Pin via address or coordinates'}
                 </span>
                 <button
@@ -2279,7 +2279,7 @@ function NearbyPlacesContent() {
 
               {previewDraftPlace && (
                 <div
-                  className={`px-2.5 py-2 rounded-xl text-[10px] font-semibold break-words ${
+                  className={`px-2.5 py-2 rounded-xl text-[10px] font-semibold wrap-break-words ${
                     isDark ? 'bg-[#1e2723] text-emerald-300' : 'bg-emerald-50 text-emerald-900'
                   }`}
                 >
@@ -2292,7 +2292,7 @@ function NearbyPlacesContent() {
                 <select
                   value={customPinCategory}
                   onChange={(e) => setCustomPinCategory(e.target.value)}
-                  className={`flex-1 min-w-[115px] p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                  className={`flex-1 min-w-28.75 p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
                     isDark ? 'bg-[#1e2723] text-gray-200' : 'bg-gray-100 text-gray-800'
                   }`}
                 >
@@ -2426,7 +2426,7 @@ function NearbyPlacesContent() {
           }`}
         >
           <div className="flex items-center justify-between gap-2 px-1">
-            <span className="text-[11px] font-medium text-gray-400 break-words">
+            <span className="text-[11px] font-medium text-gray-400 wrap-wrap-break-words">
               {formatPinnedSummary(savedPlaces)} ·{' '}
               {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
             </span>
@@ -2489,7 +2489,7 @@ function NearbyPlacesContent() {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold leading-snug break-words">
+                  <p className="text-xs font-bold leading-snug wrap-break-word">
                     {selectedSearchPlace.name}
                   </p>
                   <p className="text-[11px] text-gray-400 mt-0.5">
@@ -2523,7 +2523,7 @@ function NearbyPlacesContent() {
                   href={buildGoogleMapsPlaceUrl(selectedSearchPlace)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`flex-1 min-w-[140px] text-center py-2 px-3 rounded-xl text-[11px] font-bold border ${
+                  className={`flex-1 min-w-35 text-center py-2 px-3 rounded-xl text-[11px] font-bold border ${
                     isDark
                       ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
                       : 'bg-gray-50 border-gray-200 text-gray-800'
@@ -2615,7 +2615,7 @@ function NearbyPlacesContent() {
                       className="min-w-0 text-left flex-1 cursor-pointer"
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="text-sm font-bold leading-snug break-words">
+                        <h3 className="text-sm font-bold leading-snug wrap-break-word">
                           {sp.place_name}
                         </h3>
                         {dist !== null && (
@@ -2749,7 +2749,7 @@ function NearbyPlacesContent() {
                     className="min-w-0 text-left flex-1 cursor-pointer"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h3 className="text-sm font-bold leading-snug break-words">{place.name}</h3>
+                      <h3 className="text-sm font-bold leading-snug wrap-break-word">{place.name}</h3>
                       <span
                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
                           isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'

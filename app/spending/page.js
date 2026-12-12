@@ -649,7 +649,7 @@ export default function SpendingSummaryPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#f8f9f5] text-[#1c2a23] flex items-center justify-center text-xs text-gray-400">
+        <div className="min-h-screen bg-[#f8f9f5] text-[#1c2a23] flex items-center justify-center text-xs">
           Loading spending summary...
         </div>
       }
