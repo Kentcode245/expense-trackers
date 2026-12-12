@@ -31,6 +31,7 @@ const categoryColors = {
   'Food & drink': '#f43f5e',
   'Transport': '#0ea5e9',
   'Utilities': '#f59e0b',
+  'Entertainment': '#ec4899',
   'Other': '#a855f7'
 }
 

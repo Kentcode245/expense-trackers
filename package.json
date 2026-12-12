@@ -1,12 +1,14 @@
 {
   "name": "expense_tracker",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "licenses": "npx -y license-checker-rseidelsohn --production --plainVertical --out public/THIRD-PARTY-LICENSES.txt"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

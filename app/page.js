@@ -69,6 +69,12 @@ function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
 }
 
+function getRoleKey(userId) {
+  return userId ? `user_role_status_${userId}` : 'user_role_status_default'
+}
+
+const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
+
 // Distance calculation utility (Haversine formula in meters)
 function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   const R = 6371e3 // Earth radius in meters
@@ -92,6 +98,13 @@ export default function Home() {
   const [profile, setProfile] = useState(null)
   const router = useRouter()
 
+  // Profile Review Modal State
+  const [isProfileOpen, setIsProfileOpen] = useState(false)
+  const [isEditingName, setIsEditingName] = useState(false)
+  const [nameInput, setNameInput] = useState('')
+  const [roleStatus, setRoleStatus] = useState('Student')
+  const [savingProfile, setSavingProfile] = useState(false)
+
   async function fetchProfile(userId) {
     const { data, error } = await supabase
       .from('profiles')
@@ -101,6 +114,12 @@ export default function Home() {
 
     if (!error && data) {
       setProfile(data)
+      if (data.role && ROLE_OPTIONS.includes(data.role)) {
+        setRoleStatus(data.role)
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(getRoleKey(userId), data.role)
+        }
+      }
     }
   }
 
@@ -137,7 +156,17 @@ export default function Home() {
     }
   }, [router])
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return
+    const savedRole = localStorage.getItem(getRoleKey(user.id))
+    if (savedRole && ROLE_OPTIONS.includes(savedRole)) {
+      setRoleStatus(savedRole)
+    }
+  }, [user?.id])
+
   const handleSignOut = async () => {
+    setIsSettingsOpen(false)
+    setIsProfileOpen(false)
     await supabase.auth.signOut()
     setUser(null)
     setProfile(null)
@@ -275,6 +304,60 @@ export default function Home() {
   }
 
   const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
+
+  const openProfileModal = () => {
+    setNameInput(displayName)
+    setIsEditingName(false)
+    setIsProfileOpen(true)
+  }
+
+  const handleSaveDisplayName = async (e) => {
+    e.preventDefault()
+    const trimmed = nameInput.trim()
+    if (!trimmed || !user?.id) return
+
+    setSavingProfile(true)
+    const { data, error } = await supabase
+      .from('profiles')
+      .upsert({ id: user.id, display_name: trimmed }, { onConflict: 'id' })
+      .select()
+      .single()
+
+    if (error) {
+      showToast(error.message || 'Could not update name.', 'Update Failed')
+    } else {
+      setProfile((prev) => ({ ...(prev || {}), ...(data || {}), display_name: trimmed }))
+      setIsEditingName(false)
+      showToast(`Display name updated to ${trimmed}.`, 'Profile Updated')
+    }
+    setSavingProfile(false)
+  }
+
+  const handleSelectRoleStatus = async (nextRole) => {
+    setRoleStatus(nextRole)
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.setItem(getRoleKey(user.id), nextRole)
+    }
+
+    if (!user?.id) return
+    const { error } = await supabase
+      .from('profiles')
+      .upsert({ id: user.id, display_name: displayName, role: nextRole }, { onConflict: 'id' })
+
+    if (error) {
+      showToast(`Status set to ${nextRole}.`, 'Status Updated')
+    } else {
+      setProfile((prev) => ({ ...(prev || {}), role: nextRole }))
+      showToast(`Status saved as ${nextRole}.`, 'Status Updated')
+    }
+  }
+
+  const formattedMemberSince = user?.created_at
+    ? `Joined ${new Date(user.created_at).toLocaleDateString('en-US', {
+        month: 'short',
+        year: 'numeric',
+      })}`
+    : 'Member'
 
   // Sync active account email & display name to Android ReminderReceiver
   useEffect(() => {
@@ -880,6 +963,8 @@ export default function Home() {
         return '⚡'
       case 'Housing':
         return '🏠'
+      case 'Entertainment':
+        return '🎟️'
       case 'Savings Goals':
         return '🎯'
       default:
@@ -893,6 +978,7 @@ export default function Home() {
     Groceries: '#10b981',
     'Food & drink': '#f43f5e',
     Transport: '#0ea5e9',
+    Entertainment: '#ec4899',
     'Savings Goals': '#ccf244',
     Other: '#a855f7',
   }
@@ -985,14 +1071,14 @@ export default function Home() {
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={openProfileModal}
               className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-xs shadow-sm cursor-pointer transition-all hover:scale-105 ${
                 isDark
-                  ? 'bg-[#28342f] text-gray-200 hover:bg-rose-900/40'
-                  : 'bg-[#e8ece5] text-gray-700 hover:bg-rose-100'
+                  ? 'bg-[#28342f] text-gray-200 hover:bg-[#32423c]'
+                  : 'bg-[#e8ece5] text-gray-700 hover:bg-[#dde3d9]'
               }`}
-              title="Sign Out"
-              aria-label="Sign out"
+              title="Profile Review"
+              aria-label="Open profile review"
             >
               {mounted ? userInitials : 'U'}
             </button>
@@ -1456,6 +1542,7 @@ export default function Home() {
                       <option value="Transport">Transport</option>
                       <option value="Utilities">Utilities</option>
                       <option value="Housing">Housing</option>
+                      <option value="Entertainment">Entertainment</option>
                       <option value="Savings Goals">Savings Goals</option>
                     </>
                   )}
@@ -1532,6 +1619,7 @@ export default function Home() {
                 <option value="Transport">Transport</option>
                 <option value="Utilities">Utilities</option>
                 <option value="Housing">Housing</option>
+                <option value="Entertainment">Entertainment</option>
                 <option value="Savings Goals">Savings Goals</option>
               </select>
 
@@ -1748,6 +1836,199 @@ export default function Home() {
           </a>
         </footer>
       </main>
+
+      {/* Profile Review Modal */}
+      {isProfileOpen && (
+        <div
+          onClick={() => setIsProfileOpen(false)}
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 transition-all ${
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 text-white'
+                : 'bg-white border-gray-100 text-gray-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base shrink-0 ${
+                    isDark ? 'bg-[#ccf244] text-[#1a2e05]' : 'bg-[#ccf244] text-[#1a2e05]'
+                  }`}
+                >
+                  {mounted ? userInitials : 'U'}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Profile Review
+                  </p>
+                  <p className="text-xs text-gray-400 mt-0.5 truncate">
+                    {mounted ? formattedMemberSince : 'Member'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsProfileOpen(false)}
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
+                  isDark
+                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+                aria-label="Close profile review"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Editable Display Name */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                    Display Name
+                  </label>
+                  {!isEditingName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNameInput(displayName)
+                        setIsEditingName(true)
+                      }}
+                      className="text-[11px] font-semibold text-emerald-500 hover:underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
+
+                {isEditingName ? (
+                  <form onSubmit={handleSaveDisplayName} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      placeholder="Enter display name"
+                      className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl text-xs font-semibold border focus:outline-none ${
+                        isDark
+                          ? 'bg-[#151c19] border-emerald-700 text-white'
+                          : 'bg-[#f8f9f5] border-emerald-400 text-gray-900'
+                      }`}
+                      autoFocus
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="px-3.5 py-2.5 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {savingProfile ? '...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingName(false)}
+                      className={`px-2.5 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer shrink-0 ${
+                        isDark
+                          ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <div
+                    className={`px-3.5 py-3 rounded-2xl border flex items-center justify-between ${
+                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold truncate">{displayName}</span>
+                    <span className="text-[11px] text-gray-400 shrink-0">✎</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Role / Status Selector Pills */}
+              <div>
+                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-2">
+                  Status
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {ROLE_OPTIONS.map((roleOpt) => {
+                    const active = roleStatus === roleOpt
+                    return (
+                      <button
+                        key={roleOpt}
+                        type="button"
+                        onClick={() => handleSelectRoleStatus(roleOpt)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#ccf244] text-[#1a2e05] shadow-2xs'
+                            : isDark
+                            ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
+                            : 'bg-[#f5f6f2] text-gray-600 hover:bg-gray-200/70'
+                        }`}
+                      >
+                        {roleOpt}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Read-only Account Info */}
+              <div
+                className={`rounded-2xl p-3.5 border space-y-2.5 ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
+                }`}
+              >
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Email Address
+                  </p>
+                  <p className="text-xs font-semibold mt-0.5 truncate">
+                    {mounted ? user?.email || '—' : '—'}
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-gray-700/20">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Member Since
+                  </p>
+                  <p className="text-xs font-semibold mt-0.5">
+                    {mounted
+                      ? user?.created_at
+                        ? new Date(user.created_at).toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          })
+                        : '—'
+                      : '—'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-1 text-right">
+              <button
+                type="button"
+                onClick={() => setIsProfileOpen(false)}
+                className={`px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
+                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                }`}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Transaction Details Modal */}
       {selectedTransaction && (
@@ -2141,7 +2422,19 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="mt-8 text-right">
+            <div className="mt-8 flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900/80'
+                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                }`}
+              >
+                Sign Out
+              </button>
+
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}

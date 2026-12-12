@@ -18,6 +18,7 @@ const PIN_CATEGORIES = [
   'Groceries',
   'Sports',
   'Transport',
+  'Entertainment',
   'Other',
 ]
 
@@ -189,6 +190,9 @@ function mapOsmCategory(tags = {}) {
   if (tags.amenity === 'cafe' || tags.amenity === 'restaurant' || tags.amenity === 'fast_food') {
     return 'Food & drink'
   }
+  if (tags.amenity === 'cinema' || tags.amenity === 'karaoke' || tags.leisure === 'bowling_alley') {
+    return 'Entertainment'
+  }
   if (tags.shop === 'mall' || tags.shop === 'department_store') {
     return 'Shopping'
   }
@@ -197,6 +201,26 @@ function mapOsmCategory(tags = {}) {
 
 function inferCategoryFromText(text = '') {
   const lower = text.toLowerCase()
+  if (
+    lower.includes('cinema') ||
+    lower.includes('tgv') ||
+    lower.includes('gsc') ||
+    lower.includes('movie') ||
+    lower.includes('karaoke') ||
+    lower.includes('bowling') ||
+    lower.includes('arcade') ||
+    lower.includes('concert') ||
+    text.includes('电影') ||
+    text.includes('電影') ||
+    text.includes('影院') ||
+    text.includes('唱K') ||
+    text.includes('卡拉OK') ||
+    text.includes('保龄球') ||
+    text.includes('娱乐') ||
+    text.includes('娛樂')
+  ) {
+    return 'Entertainment'
+  }
   if (
     lower.includes('cafe') ||
     lower.includes('coffee') ||
@@ -438,7 +462,11 @@ function NearbyPlacesContent() {
       return
     }
     const parsedInputCoords = parseGoogleMapsCoords(addressOrCoordsInput)
-    if (pendingSearchPlace && Number.isFinite(Number(pendingSearchPlace.lat)) && Number.isFinite(Number(pendingSearchPlace.lng))) {
+    if (
+      pendingSearchPlace &&
+      Number.isFinite(Number(pendingSearchPlace.lat)) &&
+      Number.isFinite(Number(pendingSearchPlace.lng))
+    ) {
       draftMarkerCoordsRef.current = {
         lat: Number(pendingSearchPlace.lat),
         lng: Number(pendingSearchPlace.lng),
@@ -944,7 +972,8 @@ function NearbyPlacesContent() {
         [out:json][timeout:15];
         (
           node["shop"~"supermarket|convenience|mall"](around:${radiusMeters},${coords.lat},${coords.lng});
-          node["amenity"~"cafe|restaurant|fast_food"](around:${radiusMeters},${coords.lat},${coords.lng});
+          node["amenity"~"cafe|restaurant|fast_food|cinema|karaoke"](around:${radiusMeters},${coords.lat},${coords.lng});
+          node["leisure"="bowling_alley"](around:${radiusMeters},${coords.lat},${coords.lng});
         );
         out body 30;
       `
@@ -1878,6 +1907,7 @@ function NearbyPlacesContent() {
                 <option value="Groceries">Groceries</option>
                 <option value="Sports">Sports</option>
                 <option value="Transport">Transport</option>
+                <option value="Entertainment">Entertainment</option>
                 <option value="Other">Other</option>
               </select>
             </div>
