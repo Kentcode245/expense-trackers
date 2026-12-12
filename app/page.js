@@ -1728,6 +1728,25 @@ export default function Home() {
             </p>
           </div>
         </div>
+
+        <footer
+          className={`mt-6 pt-3 border-t text-center text-[10px] ${
+            isDark
+              ? 'border-gray-800/70 text-gray-500/80'
+              : 'border-gray-200/80 text-gray-400'
+          }`}
+        >
+          <a
+            href="/THIRD-PARTY-LICENSES.txt"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`inline-block py-1 underline decoration-dotted underline-offset-2 ${
+              isDark ? 'hover:text-gray-300' : 'hover:text-gray-600'
+            }`}
+          >
+            Open Source Licenses
+          </a>
+        </footer>
       </main>
 
       {/* Transaction Details Modal */}
