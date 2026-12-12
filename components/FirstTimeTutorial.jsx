@@ -3,6 +3,20 @@
 import { useEffect, useRef, useState } from 'react'
 
 const STORAGE_PREFIX = 'frog_tutorial_done_'
+const STEP_KEY_PREFIX = 'frog_tutorial_step_'
+const PENDING_STEP_KEY = 'frog_tutorial_pending_step'
+
+function readPendingStepFromUrlOrStorage() {
+  if (typeof window === 'undefined') return 0
+  const params = new URLSearchParams(window.location.search)
+  const qTutorial = params.get('tutorial')
+  const qStep = Number(params.get('step') || '0')
+  const pendingStep = Number(localStorage.getItem(PENDING_STEP_KEY) || '0')
+
+  if (qTutorial === '1' && [5, 6, 7].includes(qStep)) return qStep
+  if ([5, 6, 7].includes(pendingStep)) return pendingStep
+  return 0
+}
 
 export default function FirstTimeTutorial({
   userId,
@@ -19,25 +33,34 @@ export default function FirstTimeTutorial({
   const cardRef = useRef(null)
   const lastScrolledStepKeyRef = useRef('')
   const [completed, setCompleted] = useState(false)
+  const [fallbackStep, setFallbackStep] = useState(0)
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !userId) return
+    if (typeof window === 'undefined') return
+    if (!userId) {
+      setFallbackStep(readPendingStepFromUrlOrStorage())
+      return
+    }
+    setFallbackStep(0)
     setCompleted(localStorage.getItem(`${STORAGE_PREFIX}${userId}`) === 'true')
-  }, [userId, active])
+  }, [userId, active, step])
+
+  const effectiveActive = Boolean(active || (!userId && fallbackStep > 0))
+  const effectiveStep = active ? step : fallbackStep
 
   // Scroll to the new instruction ONLY when active or step changes (never while typing)
   useEffect(() => {
-    if (!active) {
+    if (!effectiveActive) {
       lastScrolledStepKeyRef.current = ''
       return
     }
 
-    const stepKey = `${step}`
+    const stepKey = `${effectiveStep}`
     if (lastScrolledStepKeyRef.current === stepKey) return
     lastScrolledStepKeyRef.current = stepKey
 
     const timer = setTimeout(() => {
-      if (step === 4) {
+      if (effectiveStep === 4) {
         const footerEl = refs?.footerInstructionRef?.current
         if (footerEl) {
           footerEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -48,10 +71,10 @@ export default function FirstTimeTutorial({
     }, 100)
 
     return () => clearTimeout(timer)
-  }, [active, step, refs])
+  }, [effectiveActive, effectiveStep, refs])
 
   const handleCardClick = () => {
-    if (!active) return
+    if (!effectiveActive) return
 
     if (typeof onInstructionClick === 'function') {
       onInstructionClick()
@@ -68,18 +91,28 @@ export default function FirstTimeTutorial({
       7: refs?.deleteGoalBtnRef?.current || refs?.goalsListRef?.current,
     }
 
-    const targetEl = targetMap[step]
+    const targetEl = targetMap[effectiveStep]
     if (targetEl) {
       targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      if (step === 3 && typeof targetEl.focus === 'function') {
+      if (effectiveStep === 3 && typeof targetEl.focus === 'function') {
         targetEl.focus()
       }
+    }
+  }
+
+  const clearPersistedTutorialKeys = () => {
+    if (typeof window === 'undefined') return
+    localStorage.removeItem(PENDING_STEP_KEY)
+    if (userId) {
+      localStorage.removeItem(`${STEP_KEY_PREFIX}${userId}`)
     }
   }
 
   const markCompleted = (e) => {
     e?.stopPropagation?.()
     lastScrolledStepKeyRef.current = ''
+    setFallbackStep(0)
+    clearPersistedTutorialKeys()
     if (typeof window !== 'undefined' && userId) {
       localStorage.setItem(`${STORAGE_PREFIX}${userId}`, 'true')
     }
@@ -90,16 +123,22 @@ export default function FirstTimeTutorial({
   const handleReplay = (e) => {
     e?.stopPropagation?.()
     lastScrolledStepKeyRef.current = ''
+    setFallbackStep(0)
+    clearPersistedTutorialKeys()
     if (typeof window !== 'undefined' && userId) {
       localStorage.removeItem(`${STORAGE_PREFIX}${userId}`)
     }
     setCompleted(false)
-    onReset?.()
+    if (onStart) {
+      onStart()
+    } else {
+      onReset?.()
+    }
   }
 
-  if (!userId) return null
+  if (!userId && !effectiveActive) return null
 
-  if (!active) {
+  if (!effectiveActive) {
     return (
       <div
         className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-xs ${
@@ -147,7 +186,7 @@ export default function FirstTimeTutorial({
   }
 
   // Step 4 instruction is rendered in the footer of app/page.js
-  if (step === 4) return null
+  if (effectiveStep === 4) return null
 
   const stepConfig = {
     1: {
@@ -194,7 +233,7 @@ export default function FirstTimeTutorial({
       body: 'Click ✕ on the goal card and confirm deletion to finish the FroggyBank walkthrough.',
       status: progress?.goalDeleted ? 'Goal deleted ✓' : 'Waiting for goal deletion...',
     },
-  }[step]
+  }[effectiveStep]
 
   if (!stepConfig) return null
 
