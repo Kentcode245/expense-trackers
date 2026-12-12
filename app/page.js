@@ -151,6 +151,11 @@ export default function Home() {
   const [filteredTransactions, setFilteredTransactions] = useState([])
   const [showAllHistory, setShowAllHistory] = useState(false)
 
+  // Pinned locations for combined search dropdown
+  const [savedPlaces, setSavedPlaces] = useState([])
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false)
+  const searchBoxRef = useRef(null)
+
   // Selected transaction for full details modal
   const [selectedTransaction, setSelectedTransaction] = useState(null)
 
@@ -345,12 +350,12 @@ export default function Home() {
     async function startGeofenceWatcher() {
       if (!user?.id || !isGpsEnabled) return
 
-      const { data: savedPlaces } = await supabase
+      const { data: places } = await supabase
         .from('saved_places')
         .select('*')
         .eq('user_id', user.id)
 
-      if (!savedPlaces || savedPlaces.length === 0) return
+      if (!places || places.length === 0) return
 
       if ('geolocation' in navigator) {
         watchId = navigator.geolocation.watchPosition(
@@ -358,7 +363,7 @@ export default function Home() {
             const currentLat = position.coords.latitude
             const currentLng = position.coords.longitude
 
-            for (const place of savedPlaces) {
+            for (const place of places) {
               const distance = getDistanceInMeters(
                 currentLat,
                 currentLng,
@@ -544,6 +549,9 @@ export default function Home() {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setIsCurrencyDropdownOpen(false)
       }
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target)) {
+        setIsSearchDropdownOpen(false)
+      }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
@@ -595,6 +603,21 @@ export default function Home() {
       setTransactions(data || [])
       setFilteredTransactions(data || [])
     }
+  }
+
+  async function fetchSavedPlaces(activeUserId = user?.id) {
+    if (!activeUserId) {
+      setSavedPlaces([])
+      return
+    }
+
+    const { data, error } = await supabase
+      .from('saved_places')
+      .select('*')
+      .eq('user_id', activeUserId)
+
+    if (error) console.error('Error fetching saved places:', error)
+    else setSavedPlaces(data || [])
   }
 
   const handleTimePresetChange = (preset) => {
@@ -673,6 +696,7 @@ export default function Home() {
   useEffect(() => {
     if (!user?.id) return
     fetchAllTransactions(user.id)
+    fetchSavedPlaces(user.id)
     fetchGoals(user.id)
   }, [user?.id])
 
@@ -685,6 +709,7 @@ export default function Home() {
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault()
+      setIsSearchDropdownOpen(false)
       if (historySectionRef.current) {
         historySectionRef.current.scrollIntoView({ behavior: 'smooth' })
       }
@@ -773,6 +798,43 @@ export default function Home() {
 
   const currentRate = exchangeRates[currency] || 1.0
   const currentSymbol = currencySymbols[currency] || 'RM'
+
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+
+  const combinedSearchOptions = trimmedQuery
+    ? [
+        ...transactions
+          .filter(
+            (t) =>
+              (t.description || '').toLowerCase().includes(trimmedQuery) ||
+              (t.category || '').toLowerCase().includes(trimmedQuery)
+          )
+          .slice(0, 5)
+          .map((t) => ({
+            key: `tx-${t.id}`,
+            kind: 'transaction',
+            title: t.description,
+            meta: `${t.category || 'General'} · ${currentSymbol}${Math.abs(
+              Number(t.amount) * currentRate
+            ).toFixed(2)}`,
+            tx: t,
+          })),
+        ...savedPlaces
+          .filter(
+            (p) =>
+              (p.place_name || '').toLowerCase().includes(trimmedQuery) ||
+              (p.category || '').toLowerCase().includes(trimmedQuery)
+          )
+          .slice(0, 5)
+          .map((p) => ({
+            key: `loc-${p.id}`,
+            kind: 'location',
+            title: p.place_name,
+            meta: `Pinned spot · ${p.category || 'Saved'} · ${p.radius_meters || 60}m`,
+            place: p,
+          })),
+      ]
+    : []
 
   const currentMonthLabel = new Date().toLocaleDateString('en-US', {
     month: 'short',
@@ -937,49 +999,125 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Instant Search Bar with Integrated Nearby Button */}
-        <div
-          className={`relative flex items-center rounded-2xl border shadow-sm transition-all ${
-            isDark
-              ? 'bg-[#1e2723] border-gray-800 focus-within:border-emerald-600'
-              : 'bg-white border-gray-100 focus-within:border-emerald-500'
-          }`}
-        >
-          <span className="pl-3.5 text-sm shrink-0">🔍</span>
-          <input
-            type="text"
-            placeholder="Search transactions..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            className={`w-full min-w-0 px-3 py-3.5 text-xs bg-transparent focus:outline-none ${
-              isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'
+        {/* Instant Search Bar with Integrated Nearby Button & Differentiated Dropdown */}
+        <div ref={searchBoxRef} className="relative">
+          <div
+            className={`relative flex items-center rounded-2xl border shadow-sm transition-all ${
+              isDark
+                ? 'bg-[#1e2723] border-gray-800 focus-within:border-emerald-600'
+                : 'bg-white border-gray-100 focus-within:border-emerald-500'
             }`}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="px-2.5 py-2 text-xs text-gray-400 hover:text-gray-600 cursor-pointer shrink-0"
-              aria-label="Clear search"
-            >
-              ✕
-            </button>
-          )}
-
-          <div className={`h-5 w-px shrink-0 ${isDark ? 'bg-gray-700' : 'bg-gray-200'}`} />
-
-          <Link
-            href="/nearby"
-            onClick={handleNearbyClick}
-            className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 ${
-              isDark ? 'text-emerald-400 hover:bg-[#28342f]' : 'text-emerald-800 hover:bg-gray-50'
-            }`}
-            title="Explore Nearby Places"
           >
-            <span>📍</span>
-            <span>Nearby</span>
-          </Link>
+            <span className="pl-3.5 text-sm shrink-0">🔍</span>
+            <input
+              type="text"
+              placeholder="Search transactions or locations..."
+              value={searchQuery}
+              onFocus={() => {
+                if (searchQuery.trim()) setIsSearchDropdownOpen(true)
+              }}
+              onChange={(e) => {
+                const nextVal = e.target.value
+                setSearchQuery(nextVal)
+                setIsSearchDropdownOpen(Boolean(nextVal.trim()))
+              }}
+              onKeyDown={handleSearchKeyDown}
+              className={`w-full min-w-0 px-3 py-3.5 text-xs bg-transparent focus:outline-none ${
+                isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'
+              }`}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setIsSearchDropdownOpen(false)
+                }}
+                className="px-2.5 py-2 text-xs text-gray-400 hover:text-gray-600 cursor-pointer shrink-0"
+                aria-label="Clear search"
+              >
+                ✕
+              </button>
+            )}
+
+            <div className={`h-5 w-px shrink-0 ${isDark ? 'bg-gray-700' : 'bg-gray-200'}`} />
+
+            <Link
+              href="/nearby"
+              onClick={handleNearbyClick}
+              className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 ${
+                isDark ? 'text-emerald-400 hover:bg-[#28342f]' : 'text-emerald-800 hover:bg-gray-50'
+              }`}
+              title="Explore Nearby Places"
+            >
+              <span>📍</span>
+              <span>Nearby</span>
+            </Link>
+          </div>
+
+          {isSearchDropdownOpen && trimmedQuery && (
+            <div
+              className={`absolute top-full left-0 right-0 mt-2 rounded-2xl border shadow-xl py-1.5 z-40 max-h-72 overflow-y-auto ${
+                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
+              }`}
+            >
+              {combinedSearchOptions.length === 0 ? (
+                <div className="px-3.5 py-3 text-xs text-gray-400">
+                  No matching history or location for &ldquo;{searchQuery.trim()}&rdquo;.
+                </div>
+              ) : (
+                combinedSearchOptions.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setIsSearchDropdownOpen(false)
+                      if (opt.kind === 'transaction') {
+                        setSearchQuery(opt.title)
+                        setSelectedTransaction(opt.tx)
+                        historySectionRef.current?.scrollIntoView({ behavior: 'smooth' })
+                      } else {
+                        const targetUrl = `/nearby?spot=${encodeURIComponent(
+                          opt.place.place_name
+                        )}&category=${encodeURIComponent(opt.place.category || 'Food & drink')}`
+                        if (!isGpsEnabled) {
+                          setIsGpsPromptOpen(true)
+                        } else {
+                          router.push(targetUrl)
+                        }
+                      }
+                    }}
+                    className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                      isDark ? 'hover:bg-[#28342f]' : 'hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                            opt.kind === 'transaction'
+                              ? isDark
+                                ? 'bg-sky-950 text-sky-300'
+                                : 'bg-sky-50 text-sky-700'
+                              : isDark
+                              ? 'bg-lime-950 text-[#ccf244]'
+                              : 'bg-[#ccf244]/50 text-[#1a2e05]'
+                          }`}
+                        >
+                          {opt.kind === 'transaction' ? 'History' : 'Location'}
+                        </span>
+                        <p className="text-xs font-semibold truncate">{opt.title}</p>
+                      </div>
+                      <p className="text-[10px] text-gray-400 mt-0.5 truncate">{opt.meta}</p>
+                    </div>
+                    <span className="text-[11px] text-gray-400 shrink-0">
+                      {opt.kind === 'transaction' ? 'View' : 'Map →'}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
 
         {/* Top Badges */}
