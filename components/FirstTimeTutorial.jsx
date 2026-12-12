@@ -63,6 +63,9 @@ export default function FirstTimeTutorial({
       2: refs?.historySectionRef?.current,
       3: refs?.searchInputRef?.current,
       4: refs?.historySectionRef?.current,
+      5: refs?.addGoalBtnRef?.current || refs?.goalsListRef?.current,
+      6: refs?.allocateBtnRef?.current || refs?.goalsListRef?.current,
+      7: refs?.deleteGoalBtnRef?.current || refs?.goalsListRef?.current,
     }
 
     const targetEl = targetMap[step]
@@ -148,7 +151,7 @@ export default function FirstTimeTutorial({
 
   const stepConfig = {
     1: {
-      badge: 'FroggyBank · Step 1 of 4 · Log Entries',
+      badge: 'FroggyBank · Step 1 of 7 · Log Entries',
       title: !progress?.hasIncome
         ? 'Step 1a: Log 1 Income First'
         : 'Step 1b: Now Log 1 Expense',
@@ -160,18 +163,36 @@ export default function FirstTimeTutorial({
       }`,
     },
     2: {
-      badge: 'FroggyBank · Step 2 of 4 · Transaction History',
+      badge: 'FroggyBank · Step 2 of 7 · Transaction History',
       title: 'Open a Transaction to View Details',
       body: 'Tap this card to jump to Transaction History, then tap any transaction to open its details.',
       status: progress?.viewedDetail ? 'Detail opened ✓' : 'Waiting for transaction click...',
     },
     3: {
-      badge: 'FroggyBank · Step 3 of 4 · Search Record',
+      badge: 'FroggyBank · Step 3 of 7 · Search Record',
       title: 'Search Your Expense Record',
       body: `Tap this card to focus the search bar ("${
         progress?.expenseName || 'expense'
       }"), then tap Search to view the record.`,
       status: progress?.searchedRecord ? 'Search completed ✓' : 'Waiting for Search click...',
+    },
+    5: {
+      badge: 'FroggyBank · Step 5 of 7 · Set Goal',
+      title: 'Click + Add Goal & Create a Goal',
+      body: 'Tap + Add Goal to set a goal name and target amount, then create the goal card.',
+      status: progress?.goalAdded ? 'Goal added ✓' : 'Waiting for + Add Goal & Create Goal Card...',
+    },
+    6: {
+      badge: 'FroggyBank · Step 6 of 7 · Allocate Savings',
+      title: 'Allocate Savings Within Goal Target',
+      body: 'Tap Allocate / Add Funds and enter an amount up to the goal target (capped so it never exceeds the goal or triggers the target-reached modal).',
+      status: progress?.savingsAllocated ? 'Allocation saved ✓' : 'Waiting for savings allocation...',
+    },
+    7: {
+      badge: 'FroggyBank · Step 7 of 7 · Delete Goal',
+      title: 'Delete the Tutorial Goal',
+      body: 'Click ✕ on the goal card and confirm deletion to finish the FroggyBank walkthrough.',
+      status: progress?.goalDeleted ? 'Goal deleted ✓' : 'Waiting for goal deletion...',
     },
   }[step]
 

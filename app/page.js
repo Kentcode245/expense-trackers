@@ -74,6 +74,10 @@ function getRoleKey(userId) {
   return userId ? `user_role_status_${userId}` : 'user_role_status_default'
 }
 
+function getTutorialStepKey(userId) {
+  return userId ? `frog_tutorial_step_${userId}` : null
+}
+
 const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
 
 // Distance calculation utility (Haversine formula in meters)
@@ -106,7 +110,7 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (Steps 1 to 4)
+  // Tutorial state (Steps 1 to 7; Steps 1–4 on Home, Steps 5–7 on /goals)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
   const [tutorialProgress, setTutorialProgress] = useState({
@@ -201,7 +205,14 @@ export default function Home() {
     if (savedRole && ROLE_OPTIONS.includes(savedRole)) {
       setRoleStatus(savedRole)
     }
-  }, [user?.id])
+
+    // If user returns to / while mid-walkthrough on Steps 5–7, route them to /goals
+    const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
+    const savedStep = Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
+    if (!done && [5, 6, 7].includes(savedStep)) {
+      router.replace(`/goals?tutorial=1&step=${savedStep}`)
+    }
+  }, [user?.id, router])
 
   const handleSignOut = async () => {
     setIsSettingsOpen(false)
@@ -286,6 +297,9 @@ export default function Home() {
   const resetTutorialState = () => {
     lastScrolledStepKeyRef.current = ''
     setTutorialStep(1)
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.setItem(getTutorialStepKey(user.id), '1')
+    }
     setTutorialProgress({
       hasIncome: false,
       hasExpense: false,
@@ -310,8 +324,9 @@ export default function Home() {
     lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined' && user?.id) {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+      localStorage.removeItem(getTutorialStepKey(user.id))
     }
-    showToast('Walkthrough stage completed!', 'FroggyBank Guide Finished')
+    showToast('Walkthrough completed!', 'FroggyBank Guide Finished')
   }
 
   // Force 1 income first, then automatically switch to 1 expense in Step 1
@@ -1086,7 +1101,11 @@ export default function Home() {
 
       if (tutorialActive && tutorialStep === 4 && remaining.length === 0) {
         setTutorialProgress((prev) => ({ ...prev, deletedAll: true }))
-        handleCompleteTutorial()
+        setTutorialStep(5)
+        if (typeof window !== 'undefined' && user?.id) {
+          localStorage.setItem(getTutorialStepKey(user.id), '5')
+        }
+        router.push('/goals?tutorial=1&step=5')
       }
     }
   }
@@ -1315,7 +1334,7 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Guided 4-Step Walkthrough Card (Steps 1–3) */}
+        {/* Guided 7-Step Walkthrough Card (Steps 1–3 on Home; Steps 5–7 on /goals) */}
         <div ref={tutorialCardRef}>
           <FirstTimeTutorial
             userId={user?.id}
@@ -2130,7 +2149,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Footer with Step 4 Instruction (Clear filter FIRST, then delete all transaction records) */}
+        {/* Footer with Step 4 Instruction (Clear filter FIRST, then delete all transaction records to continue to Goals Step 5) */}
         <footer
           ref={step4FooterRef}
           className={`mt-6 pt-3 border-t text-[10px] transition-opacity ${
@@ -2157,13 +2176,13 @@ export default function Home() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ccf244] text-[#1a2e05]">
-                  FROGGYBANK · STEP 4 OF 4
+                  FROGGYBANK · STEP 4 OF 7
                 </span>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation()
-                    setTutorialActive(false)
+                    handleCompleteTutorial()
                   }}
                   className="text-[11px] text-gray-400 hover:text-gray-200 cursor-pointer"
                 >
@@ -2174,7 +2193,7 @@ export default function Home() {
                 1. Clear filter FIRST · 2. Delete all transaction records
               </p>
               <p className="text-[11px] text-gray-400 leading-relaxed">
-                Clear any active search/category/date filter first so no entries stay hidden, then delete all transaction records ({transactions.length} remaining).
+                Clear any active search/category/date filter first so no entries stay hidden, then delete all transaction records ({transactions.length} remaining) to move on to Savings Goals.
               </p>
             </div>
           )}
@@ -2803,4 +2822,3 @@ export default function Home() {
     </div>
   )
 }
-

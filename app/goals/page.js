@@ -1,8 +1,10 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import FirstTimeTutorial from '@/components/FirstTimeTutorial'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
@@ -11,7 +13,12 @@ function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
 }
 
+function getTutorialStepKey(userId) {
+  return userId ? `frog_tutorial_step_${userId}` : null
+}
+
 export default function GoalsPage() {
+  const router = useRouter()
   const [user, setUser] = useState(null)
   const [goals, setGoals] = useState([])
   const [loading, setLoading] = useState(true)
@@ -34,6 +41,21 @@ export default function GoalsPage() {
   const [newTarget, setNewTarget] = useState('')
   const [newIcon, setNewIcon] = useState('🎯')
   const [allocateAmount, setAllocateAmount] = useState('')
+
+  // Tutorial state (Steps 5–7)
+  const [tutorialActive, setTutorialActive] = useState(false)
+  const [tutorialStep, setTutorialStep] = useState(5)
+  const [tutorialGoalId, setTutorialGoalId] = useState(null)
+  const [tutorialProgress, setTutorialProgress] = useState({
+    goalAdded: false,
+    savingsAllocated: false,
+    goalDeleted: false,
+  })
+
+  const addGoalBtnRef = useRef(null)
+  const allocateBtnRef = useRef(null)
+  const deleteGoalBtnRef = useRef(null)
+  const goalsListRef = useRef(null)
 
   // In-App Toast Notification State
   const [toast, setToast] = useState(null)
@@ -68,6 +90,79 @@ export default function GoalsPage() {
     window.addEventListener('storage', handleStorageChange)
     return () => window.removeEventListener('storage', handleStorageChange)
   }, [user?.id])
+
+  // Sync tutorial step from query string or per-user storage
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return
+    const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
+    if (done) {
+      setTutorialActive(false)
+      return
+    }
+
+    const params = new URLSearchParams(window.location.search)
+    const qTutorial = params.get('tutorial')
+    const qStep = Number(params.get('step') || '0')
+    const savedStep = Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
+
+    if (qTutorial === '1' && [5, 6, 7].includes(qStep)) {
+      setTutorialActive(true)
+      setTutorialStep(qStep)
+      localStorage.setItem(getTutorialStepKey(user.id), String(qStep))
+    } else if ([5, 6, 7].includes(savedStep)) {
+      setTutorialActive(true)
+      setTutorialStep(savedStep)
+    }
+  }, [user?.id])
+
+  const setStepAndPersist = (nextStep) => {
+    setTutorialStep(nextStep)
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
+    }
+  }
+
+  const handleCompleteTutorial = () => {
+    setTutorialActive(false)
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+      localStorage.removeItem(getTutorialStepKey(user.id))
+    }
+    showToast('Walkthrough stage completed!', 'FroggyBank Guide Finished')
+  }
+
+  const handleSkipTutorial = () => {
+    setTutorialActive(false)
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+      localStorage.removeItem(getTutorialStepKey(user.id))
+    }
+  }
+
+  const handleRestartTutorial = () => {
+    if (typeof window !== 'undefined' && user?.id) {
+      localStorage.removeItem(`frog_tutorial_done_${user.id}`)
+      localStorage.removeItem(getTutorialStepKey(user.id))
+    }
+    router.push('/')
+  }
+
+  const handleInstructionCardClick = () => {
+    if (!tutorialActive) return
+    if (tutorialStep === 5) {
+      setIsAddGoalOpen(true)
+      addGoalBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 6) {
+      const target = goals.find((g) => g.id === tutorialGoalId) || goals[0]
+      if (target) {
+        setSelectedGoalId(target.id)
+        setIsAllocateOpen(true)
+      }
+      allocateBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 7) {
+      deleteGoalBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }
 
   const isDark = theme === 'dark'
   const currencySymbol = 'RM'
@@ -117,8 +212,10 @@ export default function GoalsPage() {
       const fetchedGoals = data || []
       setGoals(fetchedGoals)
 
+      // During Step 6, prevent auto-opening the celebration modal so the user allocates within cap
+      const allowCelebration = !(tutorialActive && tutorialStep === 6)
       const finishedGoal = fetchedGoals.find((g) => Number(g.current) >= Number(g.target))
-      if (finishedGoal && !completedGoal) {
+      if (finishedGoal && !completedGoal && allowCelebration) {
         setCompletedGoal(finishedGoal)
       }
     }
@@ -135,24 +232,28 @@ export default function GoalsPage() {
     e.preventDefault()
     if (!newTitle || !newTarget || !user) return
 
-    const createdTitle = newTitle
+    const createdTitle = newTitle.trim()
     const createdTargetNum = parseFloat(newTarget)
 
-    const { error } = await supabase.from('goals').insert([
-      {
-        user_id: user.id,
-        title: createdTitle,
-        icon: newIcon || '🎯',
-        current: 0,
-        target: createdTargetNum,
-      },
-    ])
+    const { data: insertedRows, error } = await supabase
+      .from('goals')
+      .insert([
+        {
+          user_id: user.id,
+          title: createdTitle,
+          icon: newIcon || '🎯',
+          current: 0,
+          target: createdTargetNum,
+        },
+      ])
+      .select()
 
     if (error) {
       alert('Error adding goal: ' + error.message)
       return
     }
 
+    const createdGoal = insertedRows?.[0] || null
     showToast(
       `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)}).`,
       'Goal Created'
@@ -162,7 +263,42 @@ export default function GoalsPage() {
     setNewTarget('')
     setNewIcon('🎯')
     setIsAddGoalOpen(false)
-    fetchGoals(user.id)
+    await fetchGoals(user.id)
+
+    if (tutorialActive && tutorialStep === 5) {
+      if (createdGoal?.id) {
+        setTutorialGoalId(createdGoal.id)
+        setSelectedGoalId(createdGoal.id)
+      }
+      setTutorialProgress((prev) => ({ ...prev, goalAdded: true }))
+      setStepAndPersist(6)
+    }
+  }
+
+  const activeAllocateGoal = goals.find((g) => g.id === selectedGoalId) || null
+  const remainingForSelectedGoal = activeAllocateGoal
+    ? Math.max(Number(activeAllocateGoal.target) - Number(activeAllocateGoal.current || 0), 0)
+    : 0
+
+  const handleAllocateAmountChange = (rawVal) => {
+    if (rawVal === '') {
+      setAllocateAmount('')
+      return
+    }
+    const num = parseFloat(rawVal)
+    if (Number.isNaN(num) || num < 0) return
+
+    if (tutorialActive && tutorialStep === 6 && activeAllocateGoal) {
+      if (num > remainingForSelectedGoal) {
+        setAllocateAmount(String(remainingForSelectedGoal))
+        showToast(
+          `Capped at ${currencySymbol}${remainingForSelectedGoal.toFixed(2)} so it does not exceed the goal.`,
+          'Allocation Capped'
+        )
+        return
+      }
+    }
+    setAllocateAmount(rawVal)
   }
 
   const handleAllocateFunds = async (e) => {
@@ -172,12 +308,20 @@ export default function GoalsPage() {
     const targetGoal = goals.find((g) => g.id === selectedGoalId)
     if (!targetGoal) return
 
-    const added = parseFloat(allocateAmount)
-    const prevCurrent = Number(targetGoal.current)
-    const updatedCurrent = prevCurrent + added
-    const targetAmount = Number(targetGoal.target)
+    const rawAdded = parseFloat(allocateAmount)
+    if (Number.isNaN(rawAdded) || rawAdded <= 0) return
 
-    const finalCurrent = Math.min(updatedCurrent, targetAmount)
+    const prevCurrent = Number(targetGoal.current)
+    const targetAmount = Number(targetGoal.target)
+    const remainingCapacity = Math.max(targetAmount - prevCurrent, 0)
+
+    // Cap allocation so it never exceeds target
+    const cappedAdded =
+      tutorialActive && tutorialStep === 6
+        ? Math.min(rawAdded, remainingCapacity)
+        : rawAdded
+
+    const finalCurrent = Math.min(prevCurrent + cappedAdded, targetAmount)
 
     const { error } = await supabase
       .from('goals')
@@ -193,7 +337,7 @@ export default function GoalsPage() {
       const newPercentage = Math.min(Math.round((finalCurrent / targetAmount) * 100), 100)
 
       let toastTitle = 'Savings Allocated'
-      const toastBody = `Added ${currencySymbol}${added.toFixed(2)} to "${targetGoal.title}" (${newPercentage}%).`
+      const toastBody = `Added ${currencySymbol}${cappedAdded.toFixed(2)} to "${targetGoal.title}" (${newPercentage}%).`
 
       if (newPercentage >= 100 && prevPercentage < 100) {
         toastTitle = 'Goal Achieved'
@@ -208,7 +352,10 @@ export default function GoalsPage() {
       setIsAllocateOpen(false)
       await fetchGoals(user.id)
 
-      if (finalCurrent >= targetAmount) {
+      if (tutorialActive && tutorialStep === 6) {
+        setTutorialProgress((prev) => ({ ...prev, savingsAllocated: true }))
+        setStepAndPersist(7)
+      } else if (finalCurrent >= targetAmount) {
         setCompletedGoal({ ...targetGoal, current: finalCurrent })
       }
     }
@@ -217,6 +364,10 @@ export default function GoalsPage() {
   // Step 1 of double-confirm: opens confirmation prompt with goal details
   const requestDeleteGoal = (goal) => {
     if (!goal) return
+    if (tutorialActive && tutorialStep === 6) {
+      showToast('Please complete Step 6 (Allocate Savings) before deleting.', 'Step 6 Required')
+      return
+    }
     setGoalPendingDelete(goal)
   }
 
@@ -243,7 +394,12 @@ export default function GoalsPage() {
       }
       setGoalPendingDelete(null)
       showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted')
-      fetchGoals(user.id)
+      await fetchGoals(user.id)
+
+      if (tutorialActive && tutorialStep === 7) {
+        setTutorialProgress((prev) => ({ ...prev, goalDeleted: true }))
+        handleCompleteTutorial()
+      }
     }
     setIsDeletingGoal(false)
   }
@@ -343,6 +499,24 @@ export default function GoalsPage() {
           </Link>
         </div>
 
+        <FirstTimeTutorial
+          userId={user?.id}
+          active={tutorialActive}
+          step={tutorialStep}
+          isDark={isDark}
+          progress={tutorialProgress}
+          refs={{
+            addGoalBtnRef,
+            allocateBtnRef,
+            deleteGoalBtnRef,
+            goalsListRef,
+          }}
+          onInstructionClick={handleInstructionCardClick}
+          onStart={handleRestartTutorial}
+          onComplete={handleSkipTutorial}
+          onReset={handleRestartTutorial}
+        />
+
         <div className="flex justify-between items-start gap-3">
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap">
@@ -355,9 +529,14 @@ export default function GoalsPage() {
           </div>
 
           <button
+            ref={addGoalBtnRef}
             type="button"
             onClick={() => setIsAddGoalOpen(true)}
-            className="bg-[#ccf244] text-[#1a2e05] px-4 py-2.5 rounded-2xl text-xs font-bold shadow-md shadow-lime-900/10 transition-all duration-200 hover:scale-105 hover:shadow-lg cursor-pointer shrink-0 whitespace-nowrap"
+            className={`bg-[#ccf244] text-[#1a2e05] px-4 py-2.5 rounded-2xl text-xs font-bold shadow-md shadow-lime-900/10 transition-all duration-200 hover:scale-105 hover:shadow-lg cursor-pointer shrink-0 whitespace-nowrap ${
+              tutorialActive && tutorialStep === 5 ? 'ring-2 ring-emerald-700' : ''
+            } ${
+              tutorialActive && tutorialStep !== 5 ? 'opacity-45 pointer-events-none' : ''
+            }`}
           >
             + Add Goal
           </button>
@@ -428,7 +607,7 @@ export default function GoalsPage() {
           </div>
         )}
 
-        <div className="space-y-4">
+        <div ref={goalsListRef} className="space-y-4">
           {loading ? (
             <p
               className={`text-xs text-center py-8 ${
@@ -456,17 +635,20 @@ export default function GoalsPage() {
               </p>
             </div>
           ) : (
-            goals.map((goal) => {
+            goals.map((goal, idx) => {
               const rawPct = (Number(goal.current) / Number(goal.target)) * 100
               const percentage = Math.min(Math.round(rawPct), 100)
               const remaining = Math.max(Number(goal.target) - Number(goal.current), 0)
               const barColorClass = getProgressBarColor(percentage)
               const isCompleted = percentage >= 100
+              const isTutorialTargetGoal = tutorialGoalId ? goal.id === tutorialGoalId : idx === 0
 
               return (
                 <div
                   key={goal.id}
                   className={`rounded-3xl p-6 border shadow-sm space-y-4 transition-all duration-200 hover:shadow-md relative ${
+                    tutorialActive && isTutorialTargetGoal ? 'ring-2 ring-[#ccf244]' : ''
+                  } ${
                     isDark
                       ? 'bg-[#1e2723] border-gray-800 text-white'
                       : 'bg-[#f7f4eb] border-[#ebe5d5] text-gray-900'
@@ -485,9 +667,16 @@ export default function GoalsPage() {
                     </div>
 
                     <button
+                      ref={isTutorialTargetGoal ? deleteGoalBtnRef : null}
                       type="button"
                       onClick={() => requestDeleteGoal(goal)}
-                      className="text-xs text-gray-400 hover:text-rose-500 transition-colors cursor-pointer p-1 shrink-0"
+                      className={`text-xs transition-colors cursor-pointer p-1 shrink-0 ${
+                        tutorialActive && tutorialStep === 7 && isTutorialTargetGoal
+                          ? 'text-rose-500 font-bold scale-125'
+                          : tutorialActive && tutorialStep !== 7
+                          ? 'opacity-30 pointer-events-none text-gray-400'
+                          : 'text-gray-400 hover:text-rose-500'
+                      }`}
                       title="Delete goal"
                       aria-label={`Delete ${goal.title}`}
                     >
@@ -541,12 +730,18 @@ export default function GoalsPage() {
                     </button>
                   ) : (
                     <button
+                      ref={isTutorialTargetGoal ? allocateBtnRef : null}
                       type="button"
                       onClick={() => {
                         setSelectedGoalId(goal.id)
+                        setAllocateAmount('')
                         setIsAllocateOpen(true)
                       }}
                       className={`w-full py-3.5 rounded-2xl text-xs font-semibold shadow-md transition-all duration-200 hover:scale-[1.02] cursor-pointer ${
+                        tutorialActive && tutorialStep !== 6
+                          ? 'opacity-45 pointer-events-none'
+                          : ''
+                      } ${
                         isDark
                           ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d] shadow-emerald-950/20'
                           : 'bg-[#234232] text-white hover:bg-[#1a3327] shadow-emerald-950/10'
@@ -916,16 +1111,26 @@ export default function GoalsPage() {
 
             <form onSubmit={handleAllocateFunds} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1">
-                  Amount to Add ({currencySymbol})
-                </label>
+                <div className="flex items-center justify-between text-xs font-medium text-gray-400 mb-1">
+                  <span>Amount to Add ({currencySymbol})</span>
+                  {activeAllocateGoal && (
+                    <span className="text-[11px] tabular-nums">
+                      Max: {currencySymbol} {remainingForSelectedGoal.toFixed(2)}
+                    </span>
+                  )}
+                </div>
                 <input
                   type="number"
                   min="1"
+                  max={
+                    tutorialActive && tutorialStep === 6 && activeAllocateGoal
+                      ? remainingForSelectedGoal
+                      : undefined
+                  }
                   step="0.01"
                   placeholder="500"
                   value={allocateAmount}
-                  onChange={(e) => setAllocateAmount(e.target.value)}
+                  onChange={(e) => handleAllocateAmountChange(e.target.value)}
                   className={`w-full border border-transparent rounded-2xl p-3 text-sm font-bold focus:outline-none ${
                     isDark ? 'bg-[#151c19] text-white' : 'bg-[#f8f9f5] text-gray-900'
                   }`}
@@ -948,4 +1153,3 @@ export default function GoalsPage() {
     </div>
   )
 }
-
