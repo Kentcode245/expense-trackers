@@ -425,6 +425,27 @@ export default function Home() {
     }
   }, [isSettingsOpen, user?.id])
 
+  // Native Android sync: clear the active account on logout, and restore each
+  // account's saved notification switch on login (covers reinstall / cleared data)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.AndroidApp) return
+    const bridge = window.AndroidApp
+    try {
+      if (!user?.id) {
+        if (typeof bridge.setActiveAccountEmail === 'function') bridge.setActiveAccountEmail('')
+        return
+      }
+      const email = user.email?.trim().toLowerCase()
+      if (!email || typeof bridge.setAccountNotificationsEnabled !== 'function') return
+
+      const saved = localStorage.getItem(getAndroidNotifKey(user.id))
+      if (saved === 'true') bridge.setAccountNotificationsEnabled(email, true)
+      else if (saved === 'false') bridge.setAccountNotificationsEnabled(email, false)
+    } catch (err) {
+      console.error('Failed to sync notification state to Android:', err)
+    }
+  }, [user?.id, user?.email])
+
   // Live Geofence Watcher Effect (only runs when user has GPS turned on)
   useEffect(() => {
     let watchId

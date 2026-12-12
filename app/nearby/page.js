@@ -363,6 +363,8 @@ function buildGoogleMapsPlaceUrl(place) {
 function NearbyPlacesContent() {
   const searchParams = useSearchParams()
   const [user, setUser] = useState(null)
+  // Which user's saved places have finished loading (prevents syncing an empty list to Android)
+  const [placesLoadedFor, setPlacesLoadedFor] = useState(null)
   const [theme, setTheme] = useState(getInitialTheme)
   const [gpsEnabled, setGpsEnabled] = useState(() => readGpsPreference(null))
 
@@ -501,25 +503,32 @@ function NearbyPlacesContent() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const bridge = window.AndroidApp
-    if (bridge && typeof bridge.syncPinnedPlaces === 'function') {
-      try {
-        const activeSpots = savedPlaces.filter(isPlaceActive)
-        bridge.syncPinnedPlaces(
-          JSON.stringify(
-            activeSpots.map((p) => ({
-              id: String(p.id),
-              name: p.place_name,
-              lat: Number(p.latitude),
-              lng: Number(p.longitude),
-              radiusMeters: Number(p.radius_meters || 60),
-            }))
-          )
-        )
-      } catch (err) {
-        console.error('Failed to sync pinned places to AndroidApp:', err)
+    if (!bridge || !user?.id || placesLoadedFor !== user.id) return
+
+    const email = user.email?.trim().toLowerCase()
+    try {
+      const activeSpots = savedPlaces.filter(isPlaceActive)
+      const payload = JSON.stringify(
+        activeSpots.map((p) => ({
+          id: String(p.id),
+          name: p.place_name,
+          category: p.category || 'Food & drink',
+          lat: Number(p.latitude),
+          lng: Number(p.longitude),
+          radiusMeters: Number(p.radius_meters || 60),
+        }))
+      )
+
+      // Each account's pins are stored separately on the Android side
+      if (email && typeof bridge.syncPinnedPlacesForAccount === 'function') {
+        bridge.syncPinnedPlacesForAccount(email, payload)
+      } else if (typeof bridge.syncPinnedPlaces === 'function') {
+        bridge.syncPinnedPlaces(payload)
       }
+    } catch (err) {
+      console.error('Failed to sync pinned places to AndroidApp:', err)
     }
-  }, [savedPlaces])
+  }, [savedPlaces, user?.id, user?.email, placesLoadedFor])
 
   useEffect(() => {
     latestCoordsRef.current = coords
@@ -630,6 +639,7 @@ function NearbyPlacesContent() {
 
     if (!error && data) {
       setSavedPlaces(data)
+      setPlacesLoadedFor(userId)
     }
   }, [])
 
