@@ -422,6 +422,7 @@ function NearbyPlacesContent() {
   const fittedRouteKeyRef = useRef(null)
   const userMovedMapRef = useRef(false)
 
+  const categoryDrawerRef = useRef(null)
   const quickExpenseFormRef = useRef(null)
   const mapSectionRef = useRef(null)
   const mapContainerRef = useRef(null)
@@ -457,6 +458,14 @@ function NearbyPlacesContent() {
   useEffect(() => {
     hasGpsFixRef.current = hasGpsFix
   }, [hasGpsFix])
+
+  useEffect(() => {
+    if (pinMode === 'search_result' && pendingSearchPlace) {
+      requestAnimationFrame(() => {
+        categoryDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    }
+  }, [pinMode, pendingSearchPlace])
 
   useEffect(() => {
     if (!pinMode) {
@@ -597,6 +606,14 @@ function NearbyPlacesContent() {
       place.category && PIN_CATEGORIES.includes(place.category)
         ? place.category
         : inferCategoryFromText(`${place.name || ''} ${place.subtitle || ''}`)
+
+    fittedRouteKeyRef.current = null
+    hasCenteredOnceRef.current = true
+    userMovedMapRef.current = false
+    setSelectedSearchPlace({
+      ...place,
+      category: guessed,
+    })
     setPendingSearchPlace(place)
     setCustomPinCategory(guessed)
     setCustomPinCoords({ lat: Number(place.lat), lng: Number(place.lng) })
@@ -2121,17 +2138,18 @@ function NearbyPlacesContent() {
             </div>
           )}
 
-          {/* Path S: Choose Category When Pinning a Search / Nearby Place */}
+          {/* Path S: Dropdown Category + Route Preview When Pinning a Search / Nearby Place */}
           {pinMode === 'search_result' && pendingSearchPlace && (
             <form
+              ref={categoryDrawerRef}
               onSubmit={handleConfirmSearchResultPin}
-              className={`p-3 rounded-2xl border space-y-2.5 ${
+              className={`p-3.5 rounded-2xl border space-y-3 ${
                 isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold wrap-break-words">
-                  Choose category for “{pendingSearchPlace.name}”
+                <span className="text-xs font-bold wrap-break-words">
+                  Pin “{pendingSearchPlace.name}”
                 </span>
                 <button
                   type="button"
@@ -2142,34 +2160,52 @@ function NearbyPlacesContent() {
                 </button>
               </div>
 
-              <div className="space-y-1.5">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              <div className="space-y-1">
+                <label
+                  htmlFor="pin-category-select"
+                  className="block text-[10px] font-bold uppercase tracking-wider text-gray-400"
+                >
                   Location category
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {PIN_CATEGORIES.map((cat) => {
-                    const active = customPinCategory === cat
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setCustomPinCategory(cat)}
-                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors border ${
-                          active
-                            ? 'bg-[#ccf244] text-[#1a2e05] border-[#ccf244]'
-                            : isDark
-                            ? 'bg-[#1e2723] text-gray-300 border-gray-700 hover:bg-[#25302b]'
-                            : 'bg-gray-100 text-gray-700 border-gray-200 hover:bg-gray-200/70'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    )
-                  })}
-                </div>
+                </label>
+                <select
+                  id="pin-category-select"
+                  value={customPinCategory}
+                  onChange={(e) => setCustomPinCategory(e.target.value)}
+                  className={`w-full p-2.5 rounded-xl text-xs font-bold cursor-pointer focus:outline-none ${
+                    isDark
+                      ? 'bg-[#1e2723] text-white border border-gray-700'
+                      : 'bg-gray-100 text-gray-900 border border-gray-200'
+                  }`}
+                >
+                  {PIN_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                {gpsEnabled && hasGpsFix ? (
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap ${
+                      isDark
+                        ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
+                        : 'bg-gray-50 border-gray-200 text-gray-800'
+                    }`}
+                  >
+                    {loadingRoute
+                      ? 'Loading route...'
+                      : routeData
+                      ? `Preview route (${formatDistanceLabel(routeData.distanceMeters)})`
+                      : 'Preview route'}
+                  </button>
+                ) : (
+                  <span className="text-[10px] text-gray-400">Turn on GPS to preview route</span>
+                )}
+
                 <button
                   type="submit"
                   disabled={pinningId === pendingSearchPlace.id}
@@ -2529,7 +2565,7 @@ function NearbyPlacesContent() {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold leading-snug wrap-break-word">
+                  <p className="text-xs font-bold leading-snug wrap-break-words">
                     {selectedSearchPlace.name}
                   </p>
                   <p className="text-[11px] text-gray-400 mt-0.5">
@@ -2789,7 +2825,7 @@ function NearbyPlacesContent() {
                     className="min-w-0 text-left flex-1 cursor-pointer"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h3 className="text-sm font-bold leading-snug wrap-break-word">{place.name}</h3>
+                      <h3 className="text-sm font-bold leading-snug wrap-break-words">{place.name}</h3>
                       <span
                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
                           isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
@@ -2846,3 +2882,4 @@ export default function NearbyPlacesPage() {
     </Suspense>
   )
 }
+
