@@ -17,6 +17,7 @@ export default function FirstTimeTutorial({
   onReset,
 }) {
   const cardRef = useRef(null)
+  const lastScrolledStepKeyRef = useRef('')
   const [completed, setCompleted] = useState(false)
 
   useEffect(() => {
@@ -24,9 +25,16 @@ export default function FirstTimeTutorial({
     setCompleted(localStorage.getItem(`${STORAGE_PREFIX}${userId}`) === 'true')
   }, [userId, active])
 
-  // Whenever a new instruction appears, scroll to the instruction first
+  // Scroll to the new instruction ONLY when active or step changes (never while typing)
   useEffect(() => {
-    if (!active) return
+    if (!active) {
+      lastScrolledStepKeyRef.current = ''
+      return
+    }
+
+    const stepKey = `${step}`
+    if (lastScrolledStepKeyRef.current === stepKey) return
+    lastScrolledStepKeyRef.current = stepKey
 
     const timer = setTimeout(() => {
       if (step === 4) {
@@ -68,6 +76,7 @@ export default function FirstTimeTutorial({
 
   const markCompleted = (e) => {
     e?.stopPropagation?.()
+    lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined' && userId) {
       localStorage.setItem(`${STORAGE_PREFIX}${userId}`, 'true')
     }
@@ -77,6 +86,7 @@ export default function FirstTimeTutorial({
 
   const handleReplay = (e) => {
     e?.stopPropagation?.()
+    lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined' && userId) {
       localStorage.removeItem(`${STORAGE_PREFIX}${userId}`)
     }
@@ -96,7 +106,9 @@ export default function FirstTimeTutorial({
         }`}
       >
         <span className="font-semibold">
-          {completed ? 'FroggyBank walkthrough completed ✓' : 'New to FroggyBank? Quick guided walkthrough'}
+          {completed
+            ? 'FroggyBank walkthrough completed ✓'
+            : 'New to FroggyBank? Quick guided walkthrough'}
         </span>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -104,7 +116,7 @@ export default function FirstTimeTutorial({
             <>
               <button
                 type="button"
-                onClick={() => onStart?.()}
+                onClick={handleReplay}
                 className="px-2.5 py-1 rounded-xl font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
               >
                 Start guide
@@ -131,7 +143,7 @@ export default function FirstTimeTutorial({
     )
   }
 
-  // Step 4 instruction is rendered on the page footer so the user sees it with filters & records
+  // Step 4 instruction is rendered in the footer of app/page.js
   if (step === 4) return null
 
   const stepConfig = {

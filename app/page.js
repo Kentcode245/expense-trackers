@@ -125,6 +125,7 @@ export default function Home() {
   const historySectionRef = useRef(null)
   const searchInputRef = useRef(null)
   const step4FooterRef = useRef(null)
+  const lastScrolledStepKeyRef = useRef('')
 
   // Selected transaction for full details modal
   const [selectedTransaction, setSelectedTransaction] = useState(null)
@@ -206,6 +207,7 @@ export default function Home() {
     setIsSettingsOpen(false)
     setIsProfileOpen(false)
     setTutorialActive(false)
+    lastScrolledStepKeyRef.current = ''
     await supabase.auth.signOut()
     setUser(null)
     setProfile(null)
@@ -282,6 +284,7 @@ export default function Home() {
   }, [user?.id])
 
   const resetTutorialState = () => {
+    lastScrolledStepKeyRef.current = ''
     setTutorialStep(1)
     setTutorialProgress({
       hasIncome: false,
@@ -304,6 +307,7 @@ export default function Home() {
 
   const handleCompleteTutorial = () => {
     setTutorialActive(false)
+    lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined' && user?.id) {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
     }
@@ -327,9 +331,16 @@ export default function Home() {
     }
   }, [tutorialActive, tutorialStep, tutorialProgress.hasIncome, tutorialProgress.hasExpense, type])
 
-  // Auto-scroll to new instruction first whenever tutorial activates or step changes
+  // Scroll to new instruction ONLY when tutorialActive or tutorialStep changes (never while typing)
   useEffect(() => {
-    if (!tutorialActive) return
+    if (!tutorialActive) {
+      lastScrolledStepKeyRef.current = ''
+      return
+    }
+
+    const stepKey = `${tutorialStep}`
+    if (lastScrolledStepKeyRef.current === stepKey) return
+    lastScrolledStepKeyRef.current = stepKey
 
     const timer = setTimeout(() => {
       if (tutorialStep === 4 && step4FooterRef.current) {
@@ -1305,11 +1316,7 @@ export default function Home() {
         </header>
 
         {/* Guided 4-Step Walkthrough Card (Steps 1–3) */}
-        <div
-          ref={tutorialCardRef}
-          onClick={handleInstructionCardClick}
-          className={tutorialActive && tutorialStep < 4 ? 'cursor-pointer' : ''}
-        >
+        <div ref={tutorialCardRef}>
           <FirstTimeTutorial
             userId={user?.id}
             active={tutorialActive && tutorialStep < 4}
@@ -1320,6 +1327,7 @@ export default function Home() {
               loginContainerRef,
               historySectionRef,
               searchInputRef,
+              footerInstructionRef: step4FooterRef,
             }}
             onInstructionClick={handleInstructionCardClick}
             onStart={handleStartTutorial}
@@ -1739,7 +1747,7 @@ export default function Home() {
           >
             {tutorialActive && tutorialStep === 1 && (
               <div
-                className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-between gap-2 ${
+                className={`min-h-9 px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-between gap-2 ${
                   isDark ? 'bg-[#151c19] text-[#ccf244]' : 'bg-[#f4fce3] text-[#365314]'
                 }`}
               >
@@ -1748,7 +1756,7 @@ export default function Home() {
                     ? 'Step 1a: Log 1 Income first'
                     : 'Step 1b: Now log 1 Expense'}
                 </span>
-                <span className="text-[11px] opacity-80">
+                <span className="text-[11px] opacity-80 shrink-0">
                   Income: {tutorialProgress.hasIncome ? '✓' : 'Pending'} · Expense:{' '}
                   {tutorialProgress.hasExpense ? '✓' : 'Pending'}
                 </span>
@@ -2795,3 +2803,4 @@ export default function Home() {
     </div>
   )
 }
+
