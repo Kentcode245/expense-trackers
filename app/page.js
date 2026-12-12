@@ -110,7 +110,7 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (Steps 1 to 7; Steps 1–4 on Home, Steps 5–7 on /goals)
+  // Tutorial state (Steps 1 to 7; Steps 1–5 on Home, Steps 5–7 on /goals)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
   const [tutorialProgress, setTutorialProgress] = useState({
@@ -129,6 +129,7 @@ export default function Home() {
   const historySectionRef = useRef(null)
   const searchInputRef = useRef(null)
   const step4FooterRef = useRef(null)
+  const savingsGoalsBannerRef = useRef(null)
   const lastScrolledStepKeyRef = useRef('')
 
   // Selected transaction for full details modal
@@ -143,6 +144,7 @@ export default function Home() {
       2: ['history'],
       3: ['search'],
       4: ['history', 'modal'],
+      5: ['goals'],
     }
 
     return !(allowedByStep[tutorialStep] || []).includes(section)
@@ -206,16 +208,18 @@ export default function Home() {
       setRoleStatus(savedRole)
     }
 
-    // If user returns to / while mid-walkthrough on Steps 5–7, route them to /goals
     const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
     const savedStep = Number(
       localStorage.getItem(getTutorialStepKey(user.id)) ||
         localStorage.getItem('frog_tutorial_pending_step') ||
         '0'
     )
-    if (!done && [5, 6, 7].includes(savedStep)) {
+    if (!done && [6, 7].includes(savedStep)) {
       localStorage.setItem(getTutorialStepKey(user.id), String(savedStep))
       router.replace(`/goals?tutorial=1&step=${savedStep}`)
+    } else if (!done && [1, 2, 3, 4, 5].includes(savedStep)) {
+      setTutorialActive(true)
+      setTutorialStep(savedStep)
     }
   }, [user?.id, router])
 
@@ -340,6 +344,16 @@ export default function Home() {
     showToast('Walkthrough completed!', 'FroggyBank Guide Finished')
   }
 
+  const prepareStep5Navigation = () => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('frog_tutorial_pending_step', '5')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), '5')
+        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
+      }
+    }
+  }
+
   // Force 1 income first, then automatically switch to 1 expense in Step 1
   useEffect(() => {
     if (!tutorialActive || tutorialStep !== 1) return
@@ -369,7 +383,9 @@ export default function Home() {
     lastScrolledStepKeyRef.current = stepKey
 
     const timer = setTimeout(() => {
-      if (tutorialStep === 4 && step4FooterRef.current) {
+      if (tutorialStep === 5 && savingsGoalsBannerRef.current) {
+        savingsGoalsBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else if (tutorialStep === 4 && step4FooterRef.current) {
         step4FooterRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (tutorialCardRef.current) {
         tutorialCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -399,6 +415,8 @@ export default function Home() {
       searchInputRef.current?.focus()
     } else if (tutorialStep === 4) {
       historySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 5) {
+      savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   }
 
@@ -1110,20 +1128,21 @@ export default function Home() {
       const remaining = await fetchAllTransactions(user.id)
       await fetchFilteredTransactions(user.id)
 
-      if (tutorialActive && tutorialStep === 4 && remaining.length === 0) {
+      const isStep4Complete =
+        remaining.length === 0 &&
+        (tutorialStep === 4 ||
+          (typeof window !== 'undefined' &&
+            localStorage.getItem(getTutorialStepKey(user.id)) === '4'))
+
+      if (isStep4Complete) {
+        lastScrolledStepKeyRef.current = ''
+        setTutorialActive(true)
         setTutorialProgress((prev) => ({ ...prev, deletedAll: true }))
         setTutorialStep(5)
-        if (typeof window !== 'undefined') {
-          if (user?.id) {
-            localStorage.setItem(getTutorialStepKey(user.id), '5')
-            localStorage.removeItem(`frog_tutorial_done_${user.id}`)
-          }
-          localStorage.setItem('frog_tutorial_pending_step', '5')
-          window.location.assign('/goals?tutorial=1&step=5')
-        } else {
-          router.push('/goals?tutorial=1&step=5')
-        }
-        return
+        prepareStep5Navigation()
+        setTimeout(() => {
+          savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }, 120)
       }
     }
   }
@@ -1297,12 +1316,27 @@ export default function Home() {
     0
   )
 
+  const isStep5GoalsTarget = tutorialActive && tutorialStep === 5
+
   return (
     <div
       className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
+      {/* Full-screen tap shield on Step 5 so only the Goals -> target can be tapped */}
+      {isStep5GoalsTarget && (
+        <div
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }}
+          className="fixed inset-0 z-30 bg-transparent cursor-not-allowed"
+          aria-hidden="true"
+        />
+      )}
+
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         {/* Header Section */}
         <header className="flex justify-between items-start gap-3">
@@ -1685,82 +1719,124 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Savings Goals Banner */}
-        <Link
-          href="/goals"
-          className={`block transition-opacity ${
-            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+        {/* Savings Goals Banner (Target for Step 5: forced click on Goals -> above tap shield) */}
+        <div
+          ref={savingsGoalsBannerRef}
+          className={`scroll-mt-6 space-y-2.5 transition-opacity ${
+            isStep5GoalsTarget
+              ? 'relative z-40'
+              : isSectionLocked('goals')
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
-          <div
-            className={`animate-pulse-subtle px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
-                : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
-            }`}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-2xl flex items-center justify-center text-base shrink-0 ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-white text-stone-700'
-                }`}
-              >
-                🎯
-              </div>
+          {isStep5GoalsTarget && (
+            <div
+              className={`p-3.5 rounded-2xl border-2 flex items-center justify-between gap-2 shadow-md ${
+                isDark
+                  ? 'bg-[#1e2723] border-[#ccf244] text-white'
+                  : 'bg-white border-[#ccf244] text-[#1c2a23]'
+              }`}
+            >
               <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-bold tracking-tight">Savings Goals</p>
-                  <span
-                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md tabular-nums ${
-                      isDark ? 'text-[#ffffff] bg-[#ccf244]/20' : 'text-[#5d7310] bg-[#ccf244]/40'
-                    }`}
-                  >
-                    {overallPercentage}% Saved
-                  </span>
-                </div>
-                <p
-                  className={`text-[11px] mt-0.5 truncate font-medium ${
-                    isDark ? 'text-gray-300' : 'text-gray-500'
-                  }`}
-                >
-                  {activeGoalTitles}
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#ccf244] text-[#1a2e05]">
+                  FROGGYBANK · STEP 5 OF 7
+                </span>
+                <p className="text-xs font-bold mt-1">
+                  Tap &ldquo;Goals →&rdquo; to set up your Savings Goal
                 </p>
               </div>
+              <Link
+                href="/goals?tutorial=1&step=5"
+                onClick={prepareStep5Navigation}
+                className="text-[11px] font-bold px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] shrink-0"
+              >
+                Goals →
+              </Link>
             </div>
+          )}
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              <span className="text-[11px] font-bold px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] border border-[#b2db2a] shadow-2xs flex items-center gap-1 whitespace-nowrap">
-                <span>Goals</span>
-                <span>→</span>
-              </span>
-
-              <div className="hidden sm:flex items-center gap-2 border-l border-stone-300/40 pl-2.5">
+          <Link
+            href={isStep5GoalsTarget ? '/goals?tutorial=1&step=5' : '/goals'}
+            onClick={isStep5GoalsTarget ? prepareStep5Navigation : undefined}
+            className="block"
+          >
+            <div
+              className={`animate-pulse-subtle px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${
+                isStep5GoalsTarget ? 'ring-2 ring-[#ccf244] border-[#ccf244]' : ''
+              } ${
+                isDark
+                  ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
+                  : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
                 <div
-                  className="w-7 h-7 aspect-square shrink-0 rounded-full p-[2.5px] flex items-center justify-center"
-                  style={{
-                    background: `conic-gradient(${getProgressColorHex(overallPercentage)} ${overallPercentage}%, #e5e7eb 0%)`,
-                  }}
+                  className={`w-9 h-9 rounded-2xl flex items-center justify-center text-base shrink-0 ${
+                    isDark ? 'bg-[#151c19] text-gray-200' : 'bg-white text-stone-700'
+                  }`}
                 >
-                  <div
-                    className={`w-full h-full aspect-square rounded-full ${
-                      isDark ? 'bg-[#1e2723]' : 'bg-[#f7f4eb]'
-                    }`}
-                  />
+                  🎯
                 </div>
-                <div className="text-[10px] leading-tight tabular-nums">
-                  <p className={`font-bold ${isDark ? 'text-white' : 'text-gray-800'}`}>
-                    {currentSymbol}
-                    {totalCurrentSavedScaled.toLocaleString('en-US', {
-                      minimumFractionDigits: 0,
-                      maximumFractionDigits: 0,
-                    })}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-bold tracking-tight">Savings Goals</p>
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md tabular-nums ${
+                        isDark ? 'text-[#ffffff] bg-[#ccf244]/20' : 'text-[#5d7310] bg-[#ccf244]/40'
+                      }`}
+                    >
+                      {overallPercentage}% Saved
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] mt-0.5 truncate font-medium ${
+                      isDark ? 'text-gray-300' : 'text-gray-500'
+                    }`}
+                  >
+                    {activeGoalTitles}
                   </p>
-                  <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>saved</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span
+                  className={`text-[11px] font-bold px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] border border-[#b2db2a] shadow-2xs flex items-center gap-1 whitespace-nowrap ${
+                    isStep5GoalsTarget ? 'ring-2 ring-emerald-700 scale-105' : ''
+                  }`}
+                >
+                  <span>Goals</span>
+                  <span>→</span>
+                </span>
+
+                <div className="hidden sm:flex items-center gap-2 border-l border-stone-300/40 pl-2.5">
+                  <div
+                    className="w-7 h-7 aspect-square shrink-0 rounded-full p-[2.5px] flex items-center justify-center"
+                    style={{
+                      background: `conic-gradient(${getProgressColorHex(overallPercentage)} ${overallPercentage}%, #e5e7eb 0%)`,
+                    }}
+                  >
+                    <div
+                      className={`w-full h-full aspect-square rounded-full ${
+                        isDark ? 'bg-[#1e2723]' : 'bg-[#f7f4eb]'
+                      }`}
+                    />
+                  </div>
+                  <div className="text-[10px] leading-tight tabular-nums">
+                    <p className={`font-bold ${isDark ? 'text-white' : 'text-gray-800'}`}>
+                      {currentSymbol}
+                      {totalCurrentSavedScaled.toLocaleString('en-US', {
+                        minimumFractionDigits: 0,
+                        maximumFractionDigits: 0,
+                      })}
+                    </p>
+                    <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>saved</p>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </Link>
+          </Link>
+        </div>
 
         {/* New Transaction Form Section */}
         <div
@@ -2167,7 +2243,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Footer with Step 4 Instruction (Clear filter FIRST, then delete all transaction records to continue to Goals Step 5) */}
+        {/* Footer with Step 4 Instruction */}
         <footer
           ref={step4FooterRef}
           className={`mt-6 pt-3 border-t text-[10px] transition-opacity ${
@@ -2211,7 +2287,7 @@ export default function Home() {
                 1. Clear filter FIRST · 2. Delete all transaction records
               </p>
               <p className="text-[11px] text-gray-400 leading-relaxed">
-                Clear any active search/category/date filter first so no entries stay hidden, then delete all transaction records ({transactions.length} remaining) to move on to Savings Goals.
+                Clear any active search/category/date filter first so no entries stay hidden, then delete all transaction records ({transactions.length} remaining) to unlock Step 5 on Savings Goals.
               </p>
             </div>
           )}
