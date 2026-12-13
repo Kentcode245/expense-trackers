@@ -2839,28 +2839,39 @@ function NearbyPlacesContent() {
           )}
         </div>
 
-        {/* Your Pinned Malls & Stores — only rendered when savedPlaces has items */}
-        {savedPlaces.length > 0 && (
-          <div
-            ref={pinnedSpotsSectionRef}
-            className={`space-y-2.5 ${
-              isStep13Lock || isStep14Lock
-                ? 'relative z-50'
-                : isBackgroundBlocked
-                ? 'pointer-events-none opacity-45 select-none'
-                : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold tracking-tight">
-                Your Pinned Spots ({savedPlaces.length})
-              </h2>
-              <span className="text-[10px] text-gray-400">
-                {savedPlaces.filter(isPlaceActive).length} active
-              </span>
-            </div>
+        {/* Your Pinned Malls & Stores — always below the map */}
+        <div
+          ref={pinnedSpotsSectionRef}
+          className={`space-y-2.5 ${
+            isStep13Lock || isStep14Lock
+              ? 'relative z-50'
+              : isBackgroundBlocked
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold tracking-tight">
+              Your Pinned Spots ({savedPlaces.length})
+            </h2>
+            <span className="text-[10px] text-gray-400">
+              {savedPlaces.filter(isPlaceActive).length} active
+            </span>
+          </div>
 
-            {savedPlaces.map((sp, idx) => {
+          {savedPlaces.length === 0 ? (
+            <div
+              className={`rounded-3xl p-4 border text-center space-y-2 ${
+                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
+              }`}
+            >
+              <p className="text-xs font-bold">No spots are pinned yet</p>
+              <p className="text-[11px] text-gray-400">
+                Search a place above or tap + Pin / Address to add your first spot.
+              </p>
+            </div>
+          ) : (
+            savedPlaces.map((sp, idx) => {
               const spotRad = Number(sp.radius_meters || 60)
               const activePin = isPlaceActive(sp)
               const dist =
@@ -3003,9 +3014,9 @@ function NearbyPlacesContent() {
                   </div>
                 </div>
               )
-            })}
-          </div>
-        )}
+            })
+          )}
+        </div>
       </main>
     </div>
   )
