@@ -205,22 +205,6 @@ function deduplicatePlaces(places = [], maxSameSpotMeters = 100) {
   return unique
 }
 
-function mapOsmCategory(tags = {}) {
-  if (tags.shop === 'supermarket' || tags.shop === 'groceries' || tags.shop === 'convenience') {
-    return 'Groceries'
-  }
-  if (tags.amenity === 'cafe' || tags.amenity === 'restaurant' || tags.amenity === 'fast_food') {
-    return 'Food & drink'
-  }
-  if (tags.amenity === 'cinema' || tags.amenity === 'karaoke' || tags.leisure === 'bowling_alley') {
-    return 'Entertainment'
-  }
-  if (tags.shop === 'mall' || tags.shop === 'department_store') {
-    return 'Shopping'
-  }
-  return 'Other'
-}
-
 function inferCategoryFromText(text = '') {
   const lower = text.toLowerCase()
   if (
@@ -426,8 +410,6 @@ function NearbyPlacesContent() {
   const [coords, setCoords] = useState(() => readLastRealGps() || { lat: 3.0258, lng: 101.6156 })
   const [hasGpsFix, setHasGpsFix] = useState(false)
   const [savedPlaces, setSavedPlaces] = useState([])
-  const [nearbyPlaces, setNearbyPlaces] = useState([])
-  const [loadingPlaces, setLoadingPlaces] = useState(false)
   const [pinningId, setPinningId] = useState(null)
   const [togglingId, setTogglingId] = useState(null)
   const [statusMsg, setStatusMsg] = useState('')
@@ -1109,64 +1091,6 @@ function NearbyPlacesContent() {
   }, [selectedSearchPlace, gpsEnabled, hasGpsFix, coords.lat, coords.lng])
 
   useEffect(() => {
-    if (!gpsEnabled || !hasGpsFix) {
-      setNearbyPlaces([])
-      setLoadingPlaces(false)
-      return
-    }
-
-    let cancelled = false
-
-    async function loadOverpassPlaces() {
-      setLoadingPlaces(true)
-      const query = `
-        [out:json][timeout:15];
-        (
-          node["shop"~"supermarket|convenience|mall"](around:${radiusMeters},${coords.lat},${coords.lng});
-          node["amenity"~"cafe|restaurant|fast_food|cinema|karaoke"](around:${radiusMeters},${coords.lat},${coords.lng});
-          node["leisure"="bowling_alley"](around:${radiusMeters},${coords.lat},${coords.lng});
-        );
-        out body 30;
-      `
-
-      try {
-        const res = await fetch('https://overpass-api.de/api/interpreter', {
-          method: 'POST',
-          body: query,
-        })
-        const json = await res.json()
-        if (cancelled) return
-
-        const elements = (json.elements || [])
-          .filter((el) => el.tags && (el.tags['name:zh'] || el.tags.name) && el.lat && el.lon)
-          .map((el) => {
-            const displayName = el.tags['name:zh'] || el.tags.name
-            return {
-              id: `osm-${el.id}`,
-              name: displayName,
-              category: mapOsmCategory(el.tags),
-              lat: el.lat,
-              lng: el.lon,
-              distance: Math.round(getDistanceMeters(coords.lat, coords.lng, el.lat, el.lon)),
-            }
-          })
-          .sort((a, b) => a.distance - b.distance)
-
-        setNearbyPlaces(deduplicatePlaces(elements, 80))
-      } catch (err) {
-        console.error('Overpass fetch error:', err)
-      } finally {
-        if (!cancelled) setLoadingPlaces(false)
-      }
-    }
-
-    loadOverpassPlaces()
-    return () => {
-      cancelled = true
-    }
-  }, [gpsEnabled, hasGpsFix, coords.lat, coords.lng, radiusMeters])
-
-  useEffect(() => {
     if (!gpsEnabled && mapInstanceRef.current) {
       mapInstanceRef.current.remove()
       mapInstanceRef.current = null
@@ -1374,20 +1298,6 @@ function NearbyPlacesContent() {
           }
         }
       }
-
-      nearbyPlaces.forEach((place) => {
-        L.circleMarker([place.lat, place.lng], {
-          radius: 5,
-          color: '#1e293b',
-          weight: 1.5,
-          fillColor: '#38bdf8',
-          fillOpacity: 0.9,
-        })
-          .bindPopup(`<b>${place.name}</b><br/>${place.category} · ${place.distance}m`, {
-            autoPan: false,
-          })
-          .addTo(group)
-      })
     }
 
     renderMap()
@@ -1401,7 +1311,6 @@ function NearbyPlacesContent() {
     coords.lng,
     radiusMeters,
     savedPlaces,
-    nearbyPlaces,
     selectedSearchPlace,
     routeData,
     isCustomPinOpen,
@@ -2387,7 +2296,7 @@ function NearbyPlacesContent() {
             </div>
           )}
 
-          {/* Path S: Dropdown Category + Route Preview When Pinning a Search / Nearby Place */}
+          {/* Path S: Dropdown Category + Route Preview When Pinning a Search Place */}
           {pinMode === 'search_result' && pendingSearchPlace && (
             <form
               ref={categoryDrawerRef}
@@ -2801,8 +2710,7 @@ function NearbyPlacesContent() {
         >
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="text-[11px] font-medium text-gray-400 wrap-break-words">
-              {formatPinnedSummary(savedPlaces)} ·{' '}
-              {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
+              {formatPinnedSummary(savedPlaces)}
             </span>
           </div>
 
@@ -2821,10 +2729,10 @@ function NearbyPlacesContent() {
                 Map Inactive · GPS Off
               </p>
               <p className="text-xs font-bold">
-                Live map and nearby scan are disabled while GPS is off
+                Live map and location scan are disabled while GPS is off
               </p>
               <p className="text-[11px] text-gray-400 max-w-xs leading-relaxed">
-                Turn on GPS location to view the interactive map, scan nearby places, and pin spots.
+                Turn on GPS location to view the interactive map and pin spots.
               </p>
               <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
                 <button
@@ -3098,92 +3006,6 @@ function NearbyPlacesContent() {
             })}
           </div>
         )}
-
-        {/* Nearby Places List (Overpass API) */}
-        <div
-          className={`space-y-2.5 ${
-            isBackgroundBlocked ? 'pointer-events-none opacity-45 select-none' : ''
-          }`}
-        >
-          <h2 className="text-sm font-bold tracking-tight">Nearby Stores &amp; Malls</h2>
-          {!gpsEnabled ? (
-            <div
-              className={`rounded-3xl p-5 border text-center text-xs text-gray-400 ${
-                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
-              }`}
-            >
-              Nearby scanning is paused because GPS is turned off.
-            </div>
-          ) : !hasGpsFix || loadingPlaces ? (
-            <p className="text-xs text-gray-400 py-4 text-center">
-              {!hasGpsFix ? 'Waiting for live GPS fix...' : 'Scanning nearby places...'}
-            </p>
-          ) : nearbyPlaces.length === 0 ? (
-            <div
-              className={`rounded-3xl p-5 border text-center text-xs text-gray-400 ${
-                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
-              }`}
-            >
-              No matching places found within {radiusMeters}m. Try searching above, increasing the
-              radius, or tapping “+ Pin / Address”.
-            </div>
-          ) : (
-            nearbyPlaces.map((place) => {
-              const pinned = isAlreadyPinned(place)
-              const pickingThis =
-                pinMode === 'search_result' && pendingSearchPlace?.id === place.id
-              return (
-                <div
-                  key={place.id}
-                  className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs flex items-center justify-between gap-2.5 ${
-                    isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handlePreviewOnMap(place)}
-                    className="min-w-0 text-left flex-1 cursor-pointer"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h3 className="text-sm font-bold leading-snug wrap-break-words">{place.name}</h3>
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                          isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-gray-100 text-gray-700'
-                        }`}
-                      >
-                        {formatDistanceLabel(place.distance)}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-gray-400 mt-0.5">{place.category}</p>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={pinned || pinningId === place.id}
-                    onClick={() =>
-                      pickingThis ? closePinDrawer() : openSearchResultCategoryDrawer(place)
-                    }
-                    className={`px-3 py-2 rounded-2xl text-xs font-bold shrink-0 transition-all cursor-pointer whitespace-nowrap ${
-                      pinned
-                        ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
-                        : pickingThis
-                        ? 'bg-[#1c2a23] text-[#ccf244]'
-                        : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
-                    }`}
-                  >
-                    {pinned
-                      ? 'Pinned ✓'
-                      : pinningId === place.id
-                      ? 'Pinning...'
-                      : pickingThis
-                      ? 'Choosing...'
-                      : 'Pin place'}
-                  </button>
-                </div>
-              )
-            })
-          )}
-        </div>
       </main>
     </div>
   )
@@ -3202,4 +3024,3 @@ export default function NearbyPlacesPage() {
     </Suspense>
   )
 }
-
