@@ -78,6 +78,32 @@ function getTutorialStepKey(userId) {
   return userId ? `frog_tutorial_step_${userId}` : null
 }
 
+function persistTutorialSessionStep(userId, step, phase = null) {
+  if (typeof window === 'undefined') return
+  localStorage.setItem('frog_tutorial_pending_step', String(step))
+  if (phase) {
+    localStorage.setItem('frog_tutorial_phase', String(phase))
+  } else {
+    localStorage.removeItem('frog_tutorial_phase')
+  }
+  if (userId) {
+    localStorage.setItem(getTutorialStepKey(userId), String(step))
+    localStorage.removeItem(`frog_tutorial_done_${userId}`)
+  }
+}
+
+function clearTutorialSession(userId, markDone = false) {
+  if (typeof window === 'undefined') return
+  localStorage.removeItem('frog_tutorial_pending_step')
+  localStorage.removeItem('frog_tutorial_phase')
+  if (userId) {
+    localStorage.removeItem(getTutorialStepKey(userId))
+    if (markDone) {
+      localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
+    }
+  }
+}
+
 const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
 
 // Distance calculation utility (Haversine formula in meters)
@@ -216,21 +242,18 @@ export default function Home() {
     if (completedParam) {
       setTutorialCompletedBanner(true)
       setTutorialActive(false)
-      if (user?.id) {
-        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-        localStorage.removeItem(getTutorialStepKey(user.id))
-      }
-      localStorage.removeItem('frog_tutorial_pending_step')
+      clearTutorialSession(user?.id, Boolean(user?.id))
       return
     }
 
     if (!user?.id) {
       const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
+      const savedPhase = localStorage.getItem('frog_tutorial_phase')
       const activeStep = qTutorial === '1' && qStep >= 8 && qStep <= 16 ? qStep : pendingStep
       if (activeStep === 8) {
         setTutorialActive(true)
         setTutorialStep(8)
-        setStep8Phase('nearby')
+        setStep8Phase(savedPhase === 'back_to_balance' ? 'back_to_balance' : 'nearby')
       }
       return
     }
@@ -246,26 +269,43 @@ export default function Home() {
         localStorage.getItem('frog_tutorial_pending_step') ||
         '0'
     )
+    const savedPhase = localStorage.getItem('frog_tutorial_phase')
     const resolvedStep = qTutorial === '1' && qStep >= 1 && qStep <= 16 ? qStep : savedStep
 
     if (!done && [5, 6, 7].includes(resolvedStep)) {
-      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      persistTutorialSessionStep(user.id, resolvedStep)
       router.replace(`/goals?tutorial=1&step=${resolvedStep}`)
     } else if (!done && resolvedStep >= 9 && resolvedStep <= 14) {
-      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      persistTutorialSessionStep(user.id, resolvedStep)
       router.replace(`/nearby?tutorial=1&step=${resolvedStep}`)
     } else if (!done && [15, 16].includes(resolvedStep)) {
-      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      persistTutorialSessionStep(user.id, resolvedStep)
       router.replace(`/spending?tutorial=1&step=${resolvedStep}`)
     } else if (!done && resolvedStep === 8) {
       setTutorialActive(true)
       setTutorialStep(8)
-      setStep8Phase('nearby')
+      setStep8Phase(savedPhase === 'back_to_balance' ? 'back_to_balance' : 'nearby')
+      persistTutorialSessionStep(
+        user.id,
+        8,
+        savedPhase === 'back_to_balance' ? 'back_to_balance' : 'nearby'
+      )
     } else if (!done && [1, 2, 3, 4].includes(resolvedStep)) {
       setTutorialActive(true)
       setTutorialStep(resolvedStep)
+      persistTutorialSessionStep(user.id, resolvedStep)
     }
   }, [user?.id, router])
+
+  // Keep active tutorial session wired into storage whenever tutorial state advances
+  useEffect(() => {
+    if (!tutorialActive) return
+    persistTutorialSessionStep(
+      user?.id,
+      tutorialStep,
+      tutorialStep === 8 ? step8Phase : null
+    )
+  }, [tutorialActive, tutorialStep, step8Phase, user?.id])
 
   const handleSignOut = async () => {
     setIsSettingsOpen(false)
@@ -353,12 +393,7 @@ export default function Home() {
     setTutorialCompletedBanner(false)
     setTutorialStep(1)
     setStep8Phase('nearby')
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('frog_tutorial_pending_step')
-      if (user?.id) {
-        localStorage.setItem(getTutorialStepKey(user.id), '1')
-      }
-    }
+    persistTutorialSessionStep(user?.id, 1)
     setTutorialProgress({
       hasIncome: false,
       hasExpense: false,
@@ -382,39 +417,22 @@ export default function Home() {
     setTutorialActive(false)
     setTutorialCompletedBanner(false)
     lastScrolledStepKeyRef.current = ''
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('frog_tutorial_pending_step')
-      if (user?.id) {
-        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-        localStorage.removeItem(getTutorialStepKey(user.id))
-      }
-    }
+    clearTutorialSession(user?.id, true)
     showToast('Walkthrough completed!', 'FroggyBank Guide Finished')
   }
 
   const prepareStep5Navigation = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('frog_tutorial_pending_step', '5')
-      if (user?.id) {
-        localStorage.setItem(getTutorialStepKey(user.id), '5')
-        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
-      }
-    }
+    persistTutorialSessionStep(user?.id, 5)
   }
 
   const prepareStep9Navigation = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('frog_tutorial_pending_step', '9')
-      if (user?.id) {
-        localStorage.setItem(getTutorialStepKey(user.id), '9')
-        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
-      }
-    }
+    persistTutorialSessionStep(user?.id, 9)
   }
 
   const handleStep8Action = () => {
     if (step8Phase === 'back_to_balance') {
       setStep8Phase('nearby')
+      persistTutorialSessionStep(user?.id, 8, 'nearby')
       window.scrollTo({ top: 0, behavior: 'smooth' })
       setTimeout(() => {
         nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -514,6 +532,7 @@ export default function Home() {
         setSearchQuery(tutorialProgress.expenseName)
       }
       setTutorialStep(3)
+      persistTutorialSessionStep(user?.id, 3)
     } else if (tutorialStep === 4) {
       setTutorialProgress((prev) => ({ ...prev, openedRecord: true }))
     }
@@ -539,6 +558,7 @@ export default function Home() {
         expenseName: queryToUse || prev.expenseName,
       }))
       setTutorialStep(4)
+      persistTutorialSessionStep(user?.id, 4)
     }
     if (historySectionRef.current) {
       historySectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -1193,6 +1213,7 @@ export default function Home() {
           setCategory('Groceries')
         } else if (justLoggedIncome && justLoggedExpense) {
           setTutorialStep(2)
+          persistTutorialSessionStep(user.id, 2)
         }
       }
     }
@@ -1814,6 +1835,7 @@ export default function Home() {
               type="button"
               onClick={() => {
                 setStep8Phase('nearby')
+                persistTutorialSessionStep(user?.id, 8, 'nearby')
                 nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
               }}
               className="text-left hover:underline cursor-pointer"
