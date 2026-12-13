@@ -12,6 +12,7 @@ const MAX_SEARCH_RESULTS = 10
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 const INTERSECTION_STORAGE_PREFIX = 'frog_gps_intersecting_'
 const LAST_REAL_GPS_KEY = 'frog_last_real_gps'
+const TUTORIAL_TARGET_QUERY = 'IOI Mall Puchong'
 
 const PIN_CATEGORIES = [
   'Food & drink',
@@ -379,7 +380,7 @@ function NearbyPlacesContent() {
   // Tutorial state for Steps 9–14
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(9)
-  const [step10SubPhase, setStep10SubPhase] = useState('pin')
+  const [step10SubPhase, setStep10SubPhase] = useState('pin') // 'pin' | 'preview' | 'confirm'
 
   // Search state for malls/stores (English & Chinese)
   const [searchQuery, setSearchQuery] = useState('')
@@ -452,15 +453,28 @@ function NearbyPlacesContent() {
 
   const persistTutorialStep = useCallback(
     (nextStep) => {
+      setTutorialActive(true)
       setTutorialStep(nextStep)
       if (typeof window === 'undefined') return
       localStorage.setItem('frog_tutorial_pending_step', String(nextStep))
       if (user?.id) {
         localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
+        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
       }
     },
     [user?.id]
   )
+
+  const completeTutorialAndReturnHome = useCallback(() => {
+    setTutorialActive(false)
+    if (typeof window === 'undefined') return
+    localStorage.removeItem('frog_tutorial_pending_step')
+    if (user?.id) {
+      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+      localStorage.removeItem(getTutorialStepKey(user.id))
+    }
+    router.push('/?tutorial=1&tutorialCompleted=1')
+  }, [router, user?.id])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1837,8 +1851,7 @@ function NearbyPlacesContent() {
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       await fetchSavedPlaces(user.id)
       if (tutorialActive && tutorialStep === 14) {
-        persistTutorialStep(15)
-        router.push('/spending?tutorial=1&step=15')
+        completeTutorialAndReturnHome()
       }
     }
   }
@@ -1873,9 +1886,10 @@ function NearbyPlacesContent() {
 
   const handleTutorialAction = () => {
     if (tutorialStep === 9) {
-      const nextQuery = searchQuery.trim() || 'IOI Mall Puchong'
-      setSearchQuery(nextQuery)
+      setSearchQuery(TUTORIAL_TARGET_QUERY)
       setIsSearchListOpen(true)
+      setStep10SubPhase('pin')
+      persistTutorialStep(10)
       searchInputRef.current?.focus()
     } else if (tutorialStep === 11) {
       persistTutorialStep(12)
@@ -1924,6 +1938,16 @@ function NearbyPlacesContent() {
     : cappedSearchResults.slice(0, INITIAL_VISIBLE_SEARCH_RESULTS)
   const canExtendSearchSlots = cappedSearchResults.length > INITIAL_VISIBLE_SEARCH_RESULTS
 
+  const isStep9Lock = tutorialActive && tutorialStep === 9
+  const isStep10PinLock = tutorialActive && tutorialStep === 10 && step10SubPhase === 'pin'
+  const isStep10PreviewLock = tutorialActive && tutorialStep === 10 && step10SubPhase === 'preview'
+  const isStep10ConfirmLock = tutorialActive && tutorialStep === 10 && step10SubPhase === 'confirm'
+  const isStep11Lock = tutorialActive && tutorialStep === 11
+  const isStep12Lock = tutorialActive && tutorialStep === 12
+  const isStep13Lock = tutorialActive && tutorialStep === 13
+  const isStep14Lock = tutorialActive && tutorialStep === 14
+  const isBackgroundBlocked = tutorialActive && tutorialStep >= 9 && tutorialStep <= 14
+
   return (
     <div
       className={`min-h-screen font-sans antialiased pb-32 ${
@@ -1931,7 +1955,11 @@ function NearbyPlacesContent() {
       }`}
     >
       <main className="max-w-md mx-auto px-3.5 pt-8 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className={`flex items-center justify-between gap-2 ${
+            isBackgroundBlocked ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <Link
             href="/"
             className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap ${
@@ -1952,7 +1980,7 @@ function NearbyPlacesContent() {
           </div>
         </div>
 
-        <div>
+        <div className={isBackgroundBlocked ? 'pointer-events-none opacity-45 select-none' : ''}>
           <h1 className="text-base sm:text-xl font-bold tracking-tight whitespace-nowrap">
             Live map &amp; nearby places
           </h1>
@@ -1965,6 +1993,7 @@ function NearbyPlacesContent() {
 
         {tutorialActive && (
           <FirstTimeTutorial
+            userId={user?.id}
             active={true}
             step={tutorialStep}
             isDark={isDark}
@@ -1979,12 +2008,12 @@ function NearbyPlacesContent() {
             }}
             onInstructionClick={handleTutorialInstructionClick}
             onActionClick={handleTutorialAction}
-            onComplete={handleSkipTutorial}
+            onComplete={completeTutorialAndReturnHome}
           />
         )}
 
         {/* Per-Pinned-Spot Enter / Exit Prompt */}
-        {gpsEnabled && activePrompt && (
+        {gpsEnabled && activePrompt && !isBackgroundBlocked && (
           <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
             <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider">
               <span className="truncate">
@@ -2027,7 +2056,7 @@ function NearbyPlacesContent() {
         )}
 
         {/* Quick Expense Logger */}
-        {gpsEnabled && quickExpenseOpen && quickLogSpotName && (
+        {gpsEnabled && quickExpenseOpen && quickLogSpotName && !isBackgroundBlocked && (
           <form
             ref={quickExpenseFormRef}
             onSubmit={handleQuickLogExpense}
@@ -2102,7 +2131,7 @@ function NearbyPlacesContent() {
           </form>
         )}
 
-        {statusMsg && (
+        {statusMsg && !isBackgroundBlocked && (
           <div
             className={`px-4 py-2.5 rounded-2xl text-xs font-semibold border wrap-break-words ${
               isDark
@@ -2117,8 +2146,12 @@ function NearbyPlacesContent() {
         {/* Global Search Box + Mutually Exclusive Pin Modes */}
         <div
           className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-3 ${
-            isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
-          }`}
+            isStep9Lock || isStep10PinLock || isStep10ConfirmLock || isStep11Lock || isStep12Lock
+              ? 'relative z-50'
+              : isBackgroundBlocked
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
+          } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'}`}
         >
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-bold">Search any mall or store to pin</label>
@@ -2142,28 +2175,22 @@ function NearbyPlacesContent() {
           <input
             ref={searchInputRef}
             type="text"
+            readOnly={isStep9Lock || isStep10PinLock}
             placeholder="Search any mall, store or cafe"
             value={searchQuery}
             onFocus={() => setIsSearchListOpen(true)}
             onChange={(e) => {
+              if (isStep9Lock || isStep10PinLock) return
               setSearchQuery(e.target.value)
               setIsSearchListOpen(true)
             }}
             className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
-              tutorialActive && (tutorialStep === 9 || tutorialStep === 10)
-                ? 'relative z-50 ring-2 ring-[#ccf244]'
-                : ''
+              isStep9Lock || isStep10PinLock ? 'ring-2 ring-[#ccf244]' : ''
             } ${isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'}`}
           />
 
           {isSearchListOpen && (
-            <div
-              className={`space-y-2 pt-1 ${
-                tutorialActive && (tutorialStep === 9 || tutorialStep === 10)
-                  ? 'relative z-50'
-                  : ''
-              }`}
-            >
+            <div className="space-y-2 pt-1">
               {searchingGlobal && searchResults.length === 0 ? (
                 <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
               ) : (
@@ -2178,10 +2205,15 @@ function NearbyPlacesContent() {
                         const pinned = isAlreadyPinned(place)
                         const pickingThis =
                           pinMode === 'search_result' && pendingSearchPlace?.id === place.id
+                        const isIoiSpot = place.name.toLowerCase().includes('ioi mall puchong')
+                        const disabledInStep10Pin = isStep10PinLock && !isIoiSpot
+
                         return (
                           <div
                             key={place.id}
                             className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
+                              disabledInStep10Pin ? 'opacity-40 pointer-events-none' : ''
+                            } ${
                               isDark
                                 ? 'bg-[#151c19] border-gray-800'
                                 : 'bg-white border-gray-200/80'
@@ -2226,6 +2258,8 @@ function NearbyPlacesContent() {
                                   ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
                                   : pickingThis
                                   ? 'bg-[#1c2a23] text-[#ccf244]'
+                                  : isStep10PinLock && isIoiSpot
+                                  ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105'
                                   : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
                               }`}
                             >
@@ -2294,20 +2328,24 @@ function NearbyPlacesContent() {
               ref={categoryDrawerRef}
               onSubmit={handleConfirmSearchResultPin}
               className={`p-3.5 rounded-2xl border space-y-3 ${
-                tutorialActive && tutorialStep === 10 ? 'relative z-50 ring-2 ring-[#ccf244]' : ''
+                isStep10PreviewLock || isStep10ConfirmLock
+                  ? 'relative z-50 ring-2 ring-[#ccf244]'
+                  : ''
               } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold wrap-break-words">
                   Pin “{pendingSearchPlace.name}”
                 </span>
-                <button
-                  type="button"
-                  onClick={closePinDrawer}
-                  className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
-                >
-                  Cancel
-                </button>
+                {!tutorialActive && (
+                  <button
+                    type="button"
+                    onClick={closePinDrawer}
+                    className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -2340,8 +2378,10 @@ function NearbyPlacesContent() {
                   <button
                     type="button"
                     onClick={() => handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })}
-                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap ${
-                      isDark
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-all ${
+                      isStep10PreviewLock
+                        ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 shadow-lg'
+                        : isDark
                         ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
                         : 'bg-gray-50 border-gray-200 text-gray-800'
                     }`}
@@ -2358,8 +2398,10 @@ function NearbyPlacesContent() {
 
                 <button
                   type="submit"
-                  disabled={pinningId === pendingSearchPlace.id}
-                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer whitespace-nowrap"
+                  disabled={pinningId === pendingSearchPlace.id || isStep10PreviewLock}
+                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-40 cursor-pointer whitespace-nowrap transition-all ${
+                    isStep10ConfirmLock ? 'ring-4 ring-white scale-105 shadow-lg' : ''
+                  }`}
                 >
                   {pinningId === pendingSearchPlace.id
                     ? 'Pinning...'
@@ -2374,8 +2416,8 @@ function NearbyPlacesContent() {
             <form
               onSubmit={handleConfirmSaveCurrentGps}
               className={`p-3 rounded-2xl border space-y-2.5 ${
-                tutorialActive && tutorialStep === 12 ? 'relative z-50 ring-2 ring-[#ccf244]' : ''
-              } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
+                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold">Pin current My GPS spot</span>
@@ -2446,20 +2488,22 @@ function NearbyPlacesContent() {
             <form
               onSubmit={handleSaveCustomPin}
               className={`p-3 rounded-2xl border space-y-2.5 ${
-                tutorialActive && tutorialStep === 11 ? 'relative z-50 ring-2 ring-[#ccf244]' : ''
+                isStep11Lock ? 'relative z-50 ring-2 ring-[#ccf244]' : ''
               } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold wrap-break-words">
                   {customPinCoords ? 'Name tapped map spot' : 'Pin via address or coordinates'}
                 </span>
-                <button
-                  type="button"
-                  onClick={closePinDrawer}
-                  className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
-                >
-                  Cancel
-                </button>
+                {!isStep11Lock && (
+                  <button
+                    type="button"
+                    onClick={closePinDrawer}
+                    className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
 
               <input
@@ -2565,6 +2609,7 @@ function NearbyPlacesContent() {
               <button
                 ref={pinAddressBtnRef}
                 type="button"
+                disabled={isBackgroundBlocked && !isStep11Lock}
                 onClick={() => {
                   if (pinMode === 'address') {
                     closePinDrawer()
@@ -2572,8 +2617,12 @@ function NearbyPlacesContent() {
                     openPinDrawerWithQuery(null, 'address')
                   }
                 }}
-                className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer ${
-                  tutorialActive && tutorialStep === 11 ? 'relative z-50' : ''
+                className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer transition-all ${
+                  isStep11Lock
+                    ? 'relative z-50 ring-4 ring-white scale-105 shadow-xl opacity-100'
+                    : isBackgroundBlocked
+                    ? 'opacity-40 pointer-events-none'
+                    : ''
                 }`}
               >
                 {pinMode === 'address'
@@ -2587,7 +2636,7 @@ function NearbyPlacesContent() {
                 <button
                   ref={saveGpsBtnRef}
                   type="button"
-                  disabled={savingCurrentGps}
+                  disabled={savingCurrentGps || (isBackgroundBlocked && !isStep12Lock)}
                   onClick={() => {
                     if (pinMode === 'current_gps') {
                       closePinDrawer()
@@ -2595,10 +2644,12 @@ function NearbyPlacesContent() {
                       openCurrentGpsCategoryDrawer()
                     }
                   }}
-                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 border cursor-pointer ${
-                    tutorialActive && tutorialStep === 12 ? 'relative z-50' : ''
-                  } ${
-                    pinMode === 'current_gps'
+                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 border cursor-pointer transition-all ${
+                    isStep12Lock
+                      ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] border-[#ccf244] ring-4 ring-white scale-105 shadow-xl opacity-100'
+                      : isBackgroundBlocked
+                      ? 'opacity-40 pointer-events-none'
+                      : pinMode === 'current_gps'
                       ? 'bg-[#1c2a23] text-[#ccf244] border-[#1c2a23]'
                       : isDark
                       ? 'bg-[#151c19] text-emerald-300 border-emerald-700/40'
@@ -2610,7 +2661,11 @@ function NearbyPlacesContent() {
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div
+              className={`flex items-center gap-2 shrink-0 ${
+                isBackgroundBlocked ? 'pointer-events-none opacity-40 select-none' : ''
+              }`}
+            >
               <button
                 type="button"
                 disabled={!gpsEnabled || !hasGpsFix}
@@ -2654,13 +2709,15 @@ function NearbyPlacesContent() {
         <div
           ref={mapSectionRef}
           className={`rounded-3xl p-3.5 border space-y-2.5 ${
-            tutorialActive && tutorialStep === 10 && step10SubPhase === 'preview'
+            isStep10PreviewLock
               ? 'relative z-50 ring-2 ring-[#ccf244]'
+              : isBackgroundBlocked
+              ? 'pointer-events-none opacity-45 select-none'
               : ''
           } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#f7f8f4] border-[#eaebe5]'}`}
         >
           <div className="flex items-center justify-between gap-2 px-1">
-            <span className="text-[11px] font-medium text-gray-400 wrap-wrap-break-words">
+            <span className="text-[11px] font-medium text-gray-400 wrap-break-words">
               {formatPinnedSummary(savedPlaces)} ·{' '}
               {gpsEnabled ? `${nearbyPlaces.length} nearby` : 'GPS off'}
             </span>
@@ -2795,8 +2852,10 @@ function NearbyPlacesContent() {
         {savedPlaces.length > 0 && (
           <div
             className={`space-y-2.5 ${
-              tutorialActive && (tutorialStep === 13 || tutorialStep === 14)
+              isStep13Lock || isStep14Lock
                 ? 'relative z-50'
+                : isBackgroundBlocked
+                ? 'pointer-events-none opacity-45 select-none'
                 : ''
             }`}
           >
@@ -2892,14 +2951,12 @@ function NearbyPlacesContent() {
                       <button
                         ref={idx === 0 ? pauseSpotBtnRef : null}
                         type="button"
-                        disabled={togglingId === sp.id}
+                        disabled={togglingId === sp.id || isStep14Lock}
                         onClick={() => handleTogglePinActive(sp)}
-                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                          tutorialActive && tutorialStep === 13 && idx === 0
-                            ? 'relative z-50 ring-2 ring-[#ccf244]'
-                            : ''
-                        } ${
-                          activePin
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap transition-all ${
+                          isStep13Lock && idx === 0
+                            ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 shadow-lg'
+                            : activePin
                             ? isDark
                               ? 'bg-[#151c19] text-emerald-300 border border-emerald-700/40'
                               : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
@@ -2915,7 +2972,7 @@ function NearbyPlacesContent() {
                           : 'Paused · Tap to activate'}
                       </button>
 
-                      {isIntersectingNow && (
+                      {isIntersectingNow && !isBackgroundBlocked && (
                         <button
                           type="button"
                           onClick={() => {
@@ -2941,11 +2998,12 @@ function NearbyPlacesContent() {
                     <button
                       ref={idx === 0 ? unpinSpotBtnRef : null}
                       type="button"
+                      disabled={isStep13Lock}
                       onClick={() => handleUnpinPlace(sp.id, sp.place_name)}
-                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-red-400 hover:bg-red-500/10 shrink-0 cursor-pointer whitespace-nowrap ${
-                        tutorialActive && tutorialStep === 14 && idx === 0
-                          ? 'relative z-50 ring-2 ring-[#ccf244]'
-                          : ''
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap transition-all ${
+                        isStep14Lock && idx === 0
+                          ? 'relative z-50 bg-rose-500 text-white ring-4 ring-[#ccf244] scale-110 shadow-lg'
+                          : 'text-red-400 hover:bg-red-500/10'
                       }`}
                     >
                       Unpin
@@ -2958,7 +3016,11 @@ function NearbyPlacesContent() {
         )}
 
         {/* Nearby Places List (Overpass API) */}
-        <div className="space-y-2.5">
+        <div
+          className={`space-y-2.5 ${
+            isBackgroundBlocked ? 'pointer-events-none opacity-45 select-none' : ''
+          }`}
+        >
           <h2 className="text-sm font-bold tracking-tight">Nearby Stores &amp; Malls</h2>
           {!gpsEnabled ? (
             <div

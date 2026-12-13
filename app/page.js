@@ -110,9 +110,11 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (Steps 1 to 7; Steps 1–5 on Home, Steps 5–7 on /goals)
+  // Tutorial state (Steps 1 to 14; Step 8 on Home after goal deletion)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
+  const [step8Phase, setStep8Phase] = useState('nearby')
+  const [tutorialCompletedBanner, setTutorialCompletedBanner] = useState(false)
   const [tutorialProgress, setTutorialProgress] = useState({
     hasIncome: false,
     hasExpense: false,
@@ -130,6 +132,8 @@ export default function Home() {
   const searchInputRef = useRef(null)
   const step4FooterRef = useRef(null)
   const savingsGoalsBannerRef = useRef(null)
+  const backToBalanceBtnRef = useRef(null)
+  const nearbyBtnRef = useRef(null)
   const lastScrolledStepKeyRef = useRef('')
 
   // Selected transaction for full details modal
@@ -138,6 +142,7 @@ export default function Home() {
   function isSectionLocked(section) {
     if (!tutorialActive) return false
     if (selectedTransaction && section === 'modal') return false
+    if (tutorialStep === 8) return section !== 'nearby'
 
     const allowedByStep = {
       1: ['login'],
@@ -202,7 +207,34 @@ export default function Home() {
   }, [router])
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !user?.id) return
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const completedParam = params.get('tutorialCompleted') === '1'
+    const qTutorial = params.get('tutorial')
+    const qStep = Number(params.get('step') || '0')
+
+    if (completedParam) {
+      setTutorialCompletedBanner(true)
+      setTutorialActive(false)
+      if (user?.id) {
+        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+        localStorage.removeItem(getTutorialStepKey(user.id))
+      }
+      localStorage.removeItem('frog_tutorial_pending_step')
+      return
+    }
+
+    if (!user?.id) {
+      const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
+      const activeStep = qTutorial === '1' && qStep >= 8 && qStep <= 14 ? qStep : pendingStep
+      if (activeStep === 8) {
+        setTutorialActive(true)
+        setTutorialStep(8)
+        setStep8Phase('nearby')
+      }
+      return
+    }
+
     const savedRole = localStorage.getItem(getRoleKey(user.id))
     if (savedRole && ROLE_OPTIONS.includes(savedRole)) {
       setRoleStatus(savedRole)
@@ -214,12 +246,21 @@ export default function Home() {
         localStorage.getItem('frog_tutorial_pending_step') ||
         '0'
     )
-    if (!done && [6, 7].includes(savedStep)) {
-      localStorage.setItem(getTutorialStepKey(user.id), String(savedStep))
-      router.replace(`/goals?tutorial=1&step=${savedStep}`)
-    } else if (!done && [1, 2, 3, 4, 5].includes(savedStep)) {
+    const resolvedStep = qTutorial === '1' && qStep >= 1 && qStep <= 14 ? qStep : savedStep
+
+    if (!done && [5, 6, 7].includes(resolvedStep)) {
+      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      router.replace(`/goals?tutorial=1&step=${resolvedStep}`)
+    } else if (!done && resolvedStep >= 9 && resolvedStep <= 14) {
+      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      router.replace(`/nearby?tutorial=1&step=${resolvedStep}`)
+    } else if (!done && resolvedStep === 8) {
       setTutorialActive(true)
-      setTutorialStep(savedStep)
+      setTutorialStep(8)
+      setStep8Phase('nearby')
+    } else if (!done && [1, 2, 3, 4].includes(resolvedStep)) {
+      setTutorialActive(true)
+      setTutorialStep(resolvedStep)
     }
   }, [user?.id, router])
 
@@ -227,6 +268,7 @@ export default function Home() {
     setIsSettingsOpen(false)
     setIsProfileOpen(false)
     setTutorialActive(false)
+    setTutorialCompletedBanner(false)
     lastScrolledStepKeyRef.current = ''
     await supabase.auth.signOut()
     setUser(null)
@@ -305,7 +347,9 @@ export default function Home() {
 
   const resetTutorialState = () => {
     lastScrolledStepKeyRef.current = ''
+    setTutorialCompletedBanner(false)
     setTutorialStep(1)
+    setStep8Phase('nearby')
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
       if (user?.id) {
@@ -333,6 +377,7 @@ export default function Home() {
 
   const handleCompleteTutorial = () => {
     setTutorialActive(false)
+    setTutorialCompletedBanner(false)
     lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
@@ -352,6 +397,29 @@ export default function Home() {
         localStorage.removeItem(`frog_tutorial_done_${user.id}`)
       }
     }
+  }
+
+  const prepareStep9Navigation = () => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('frog_tutorial_pending_step', '9')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), '9')
+        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
+      }
+    }
+  }
+
+  const handleStep8Action = () => {
+    if (step8Phase === 'back_to_balance') {
+      setStep8Phase('nearby')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      setTimeout(() => {
+        nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }, 150)
+      return
+    }
+    prepareStep9Navigation()
+    router.push('/nearby?tutorial=1&step=9')
   }
 
   // Force 1 income first, then automatically switch to 1 expense in Step 1
@@ -378,12 +446,18 @@ export default function Home() {
       return
     }
 
-    const stepKey = `${tutorialStep}`
+    const stepKey = `${tutorialStep}-${step8Phase}`
     if (lastScrolledStepKeyRef.current === stepKey) return
     lastScrolledStepKeyRef.current = stepKey
 
     const timer = setTimeout(() => {
-      if (tutorialStep === 5 && savingsGoalsBannerRef.current) {
+      if (tutorialStep === 8) {
+        if (step8Phase === 'back_to_balance' && backToBalanceBtnRef.current) {
+          backToBalanceBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        } else if (nearbyBtnRef.current) {
+          nearbyBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      } else if (tutorialStep === 5 && savingsGoalsBannerRef.current) {
         savingsGoalsBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (tutorialStep === 4 && step4FooterRef.current) {
         step4FooterRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -393,7 +467,7 @@ export default function Home() {
     }, 120)
 
     return () => clearTimeout(timer)
-  }, [tutorialActive, tutorialStep])
+  }, [tutorialActive, tutorialStep, step8Phase])
 
   // When user clicks the instruction card, scroll to the current task
   const handleInstructionCardClick = () => {
@@ -417,6 +491,12 @@ export default function Home() {
       historySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 5) {
       savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 8) {
+      if (step8Phase === 'back_to_balance') {
+        backToBalanceBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else {
+        nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
     }
   }
 
@@ -511,6 +591,12 @@ export default function Home() {
   }
 
   const handleNearbyClick = (e) => {
+    if (tutorialActive && tutorialStep === 8) {
+      e.preventDefault()
+      prepareStep9Navigation()
+      router.push('/nearby?tutorial=1&step=9')
+      return
+    }
     if (!isGpsEnabled) {
       e.preventDefault()
       setIsGpsPromptOpen(true)
@@ -1317,6 +1403,7 @@ export default function Home() {
   )
 
   const isStep5GoalsTarget = tutorialActive && tutorialStep === 5
+  const isStep8NearbyTarget = tutorialActive && tutorialStep === 8
 
   return (
     <div
@@ -1324,20 +1411,58 @@ export default function Home() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {/* Full-screen tap shield on Step 5 so only the Goals -> target can be tapped */}
-      {isStep5GoalsTarget && (
+      {/* Full-screen tap shield on Step 5 or Step 8 so only the allowed control can be tapped */}
+      {(isStep5GoalsTarget || isStep8NearbyTarget) && (
         <div
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            if (isStep8NearbyTarget) {
+              if (step8Phase === 'back_to_balance') {
+                backToBalanceBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              } else {
+                nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }
+            } else {
+              savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }
           }}
-          className="fixed inset-0 z-30 bg-transparent cursor-not-allowed"
+          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] cursor-not-allowed"
           aria-hidden="true"
         />
       )}
 
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
+        {/* Tutorial Completed Banner when returning from Step 14 */}
+        {tutorialCompletedBanner && (
+          <div
+            className={`rounded-3xl p-4 border-2 shadow-lg flex items-start justify-between gap-3 ${
+              isDark
+                ? 'bg-[#1e2723] border-[#ccf244] text-white'
+                : 'bg-[#f7fce8] border-[#b2db2a] text-[#1a2e05]'
+            }`}
+          >
+            <div className="space-y-1 min-w-0">
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#ccf244] text-[#1a2e05]">
+                Tutorial Completed ✓
+              </span>
+              <h2 className="text-sm font-bold">
+                You&apos;ve completed the FroggyBank walkthrough!
+              </h2>
+              <p className={`text-xs ${isDark ? 'text-gray-300' : 'text-[#465a12]'}`}>
+                You&apos;re back on the main dashboard with full access to balances, goals, and nearby pins.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTutorialCompletedBanner(false)}
+              className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer shrink-0"
+            >
+              Done
+            </button>
+          </div>
+        )}
+
         {/* Header Section */}
         <header className="flex justify-between items-start gap-3">
           <div className="min-w-0">
@@ -1386,12 +1511,16 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Guided 7-Step Walkthrough Card (Steps 1–3 on Home; Steps 5–7 on /goals) */}
-        <div ref={tutorialCardRef}>
+        {/* Guided Walkthrough Card (Steps 1–3 and Step 8 on Home) */}
+        <div
+          ref={tutorialCardRef}
+          className={isStep8NearbyTarget ? 'relative z-40' : ''}
+        >
           <FirstTimeTutorial
             userId={user?.id}
-            active={tutorialActive && tutorialStep < 4}
+            active={tutorialActive && (tutorialStep < 4 || tutorialStep === 8)}
             step={tutorialStep}
+            step8Phase={step8Phase}
             isDark={isDark}
             progress={tutorialProgress}
             refs={{
@@ -1399,8 +1528,11 @@ export default function Home() {
               historySectionRef,
               searchInputRef,
               footerInstructionRef: step4FooterRef,
+              backToBalanceBtnRef,
+              nearbyBtnRef,
             }}
             onInstructionClick={handleInstructionCardClick}
+            onActionClick={handleStep8Action}
             onStart={handleStartTutorial}
             onComplete={handleCompleteTutorial}
             onReset={handleStartTutorial}
@@ -1411,7 +1543,11 @@ export default function Home() {
         <div
           ref={searchBoxRef}
           className={`relative transition-opacity ${
-            isSectionLocked('search') ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep8NearbyTarget
+              ? 'relative z-40'
+              : isSectionLocked('search')
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
           <div
@@ -1429,10 +1565,11 @@ export default function Home() {
             <input
               ref={searchInputRef}
               type="text"
+              disabled={isStep8NearbyTarget}
               placeholder="Search transactions or locations..."
               value={searchQuery}
               onFocus={() => {
-                if (searchQuery.trim()) setIsSearchDropdownOpen(true)
+                if (!isStep8NearbyTarget && searchQuery.trim()) setIsSearchDropdownOpen(true)
               }}
               onChange={(e) => {
                 const nextVal = e.target.value
@@ -1441,8 +1578,8 @@ export default function Home() {
               }}
               onKeyDown={handleSearchKeyDown}
               className={`w-full min-w-0 px-3 py-3.5 text-xs bg-transparent focus:outline-none ${
-                isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'
-              }`}
+                isStep8NearbyTarget ? 'opacity-45 cursor-not-allowed' : ''
+              } ${isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'}`}
             />
             {tutorialActive && tutorialStep === 3 && (
               <button
@@ -1453,7 +1590,7 @@ export default function Home() {
                 Search
               </button>
             )}
-            {searchQuery && (
+            {searchQuery && !isStep8NearbyTarget && (
               <button
                 type="button"
                 onClick={() => {
@@ -1470,10 +1607,15 @@ export default function Home() {
             <div className={`h-5 w-px shrink-0 ${isDark ? 'bg-gray-700' : 'bg-gray-200'}`} />
 
             <Link
-              href="/nearby"
+              ref={nearbyBtnRef}
+              href={isStep8NearbyTarget ? '/nearby?tutorial=1&step=9' : '/nearby'}
               onClick={handleNearbyClick}
-              className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 ${
-                isDark ? 'text-emerald-400 hover:bg-[#28342f]' : 'text-emerald-800 hover:bg-gray-50'
+              className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 ${
+                isStep8NearbyTarget && step8Phase === 'nearby'
+                  ? 'relative z-50 ring-4 ring-[#ccf244] bg-[#ccf244] text-[#1a2e05] font-extrabold scale-105'
+                  : isDark
+                  ? 'text-emerald-400 hover:bg-[#28342f]'
+                  : 'text-emerald-800 hover:bg-gray-50'
               }`}
               title="Explore Nearby Places"
             >
@@ -1482,7 +1624,7 @@ export default function Home() {
             </Link>
           </div>
 
-          {isSearchDropdownOpen && trimmedQuery && (
+          {isSearchDropdownOpen && trimmedQuery && !isStep8NearbyTarget && (
             <div
               className={`absolute top-full left-0 right-0 mt-2 rounded-2xl border shadow-xl py-1.5 z-40 max-h-72 overflow-y-auto ${
                 isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
@@ -1666,7 +1808,17 @@ export default function Home() {
           }`}
         >
           <div className="flex justify-between items-center text-xs font-medium text-[#465a12] mb-2">
-            <span>Available balance</span>
+            <button
+              ref={backToBalanceBtnRef}
+              type="button"
+              onClick={() => {
+                setStep8Phase('nearby')
+                nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }}
+              className="text-left hover:underline cursor-pointer"
+            >
+              Available balance
+            </button>
             <div className="flex items-center gap-1 whitespace-nowrap">
               <span>{currentMonthLabel}</span>
               <span>{'>'}</span>
@@ -1740,7 +1892,7 @@ export default function Home() {
             >
               <div className="min-w-0">
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#ccf244] text-[#1a2e05]">
-                  FROGGYBANK · STEP 5 OF 7
+                  FROGGYBANK · STEP 5 OF 14
                 </span>
                 <p className="text-xs font-bold mt-1">
                   Tap &ldquo;Goals →&rdquo; to set up your Savings Goal
@@ -2270,7 +2422,7 @@ export default function Home() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ccf244] text-[#1a2e05]">
-                  FROGGYBANK · STEP 4 OF 7
+                  FROGGYBANK · STEP 4 OF 14
                 </span>
                 <button
                   type="button"
