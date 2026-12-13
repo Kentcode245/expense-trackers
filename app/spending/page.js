@@ -118,8 +118,9 @@ function SpendingSummaryContent() {
   const [activeMonthKey, setActiveMonthKey] = useState(currentMonthKey)
   const [calendarMonth, setCalendarMonth] = useState('')
 
+  // Step 18 = View Current Monthly Spending; Step 19 = Previous monthly spending & end tutorial
   const [tutorialActive, setTutorialActive] = useState(false)
-  const [tutorialStep, setTutorialStep] = useState(17)
+  const [tutorialStep, setTutorialStep] = useState(18)
 
   const spendingSummaryRef = useRef(null)
   const historyCardRef = useRef(null)
@@ -159,19 +160,24 @@ function SpendingSummaryContent() {
     const savedStep = userId ? Number(localStorage.getItem(getTutorialStepKey(userId)) || '0') : 0
     const done = userId ? localStorage.getItem(`frog_tutorial_done_${userId}`) === 'true' : false
 
-    if (queryTutorial === '1' && [17, 18].includes(queryStep)) {
+    const resolvedStep =
+      queryTutorial === '1' && [17, 18, 19].includes(queryStep)
+        ? queryStep
+        : !done && [17, 18, 19].includes(savedStep)
+        ? savedStep
+        : !done && [17, 18, 19].includes(pendingStep)
+        ? pendingStep
+        : 0
+
+    if (resolvedStep === 17) {
       setTutorialActive(true)
-      setTutorialStep(queryStep)
-      if (queryStep === 18) setHistoryOpen(false)
-    } else if (!done && [17, 18].includes(savedStep)) {
+      setTutorialStep(18)
+      localStorage.setItem('frog_tutorial_pending_step', '18')
+      if (userId) localStorage.setItem(getTutorialStepKey(userId), '18')
+    } else if ([18, 19].includes(resolvedStep)) {
       setTutorialActive(true)
-      setTutorialStep(savedStep)
-    } else if (!done && [17, 18].includes(pendingStep)) {
-      setTutorialActive(true)
-      setTutorialStep(pendingStep)
-    } else if (!done && [15, 16].includes(queryStep)) {
-      setTutorialActive(true)
-      setTutorialStep(17)
+      setTutorialStep(resolvedStep)
+      if (resolvedStep === 19) setHistoryOpen(false)
     }
   }, [queryTutorial, queryStep, userId])
 
@@ -307,18 +313,18 @@ function SpendingSummaryContent() {
     }
   }
 
-  const isStep17Target = tutorialActive && tutorialStep === 17
   const isStep18Target = tutorialActive && tutorialStep === 18
+  const isStep19Target = tutorialActive && tutorialStep === 19
 
-  const advanceStep17To18 = () => {
+  const advanceStep18To19 = () => {
     setActiveMonthKey(currentMonthKey)
     setCalendarMonth('')
-    setTutorialStep(18)
+    setTutorialStep(19)
     if (typeof window !== 'undefined') {
-      localStorage.setItem('frog_tutorial_pending_step', '18')
+      localStorage.setItem('frog_tutorial_pending_step', '19')
       localStorage.removeItem('frog_tutorial_phase')
       if (userId) {
-        localStorage.setItem(getTutorialStepKey(userId), '18')
+        localStorage.setItem(getTutorialStepKey(userId), '19')
       }
     }
     requestAnimationFrame(() => {
@@ -367,19 +373,19 @@ function SpendingSummaryContent() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {isStep17Target && (
+      {isStep18Target && (
         <div
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            advanceStep17To18()
+            advanceStep18To19()
           }}
           aria-hidden="true"
           className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] cursor-pointer"
         />
       )}
 
-      {isStep18Target && (
+      {isStep19Target && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px]"
@@ -389,7 +395,7 @@ function SpendingSummaryContent() {
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         <header
           className={`flex items-center justify-between gap-2 transition-opacity ${
-            isStep17Target || isStep18Target ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep18Target || isStep19Target ? 'pointer-events-none opacity-45 select-none' : ''
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -432,13 +438,13 @@ function SpendingSummaryContent() {
           </select>
         </header>
 
-        {/* Step 17 instruction card right above the Monthly spending summary */}
-        {tutorialActive && isStep17Target && (
+        {/* Step 18 instruction card right above the Monthly spending summary */}
+        {tutorialActive && isStep18Target && (
           <div className="relative z-50">
             <FirstTimeTutorial
               userId={userId}
               active={true}
-              step={17}
+              step={18}
               isDark={isDark}
               blockBackgroundTaps={false}
               refs={{
@@ -446,8 +452,8 @@ function SpendingSummaryContent() {
                 historyCardRef,
                 viewHistoryBtnRef,
               }}
-              onInstructionClick={advanceStep17To18}
-              onActionClick={advanceStep17To18}
+              onInstructionClick={advanceStep18To19}
+              onActionClick={advanceStep18To19}
               onComplete={handleSkipTutorial}
             />
           </div>
@@ -456,9 +462,9 @@ function SpendingSummaryContent() {
         <section
           ref={spendingSummaryRef}
           className={`rounded-3xl p-6 border shadow-sm space-y-6 transition-all ${
-            isStep17Target
+            isStep18Target
               ? 'relative z-50 ring-4 ring-[#ccf244]'
-              : isStep18Target
+              : isStep19Target
               ? 'pointer-events-none opacity-45 select-none'
               : isDark
               ? 'bg-[#1e2723] border-gray-800'
@@ -583,13 +589,13 @@ function SpendingSummaryContent() {
           )}
         </section>
 
-        {/* Step 18 instruction card right above the Monthly spending history card container */}
-        {tutorialActive && isStep18Target && (
+        {/* Step 19 instruction card right above the Monthly spending history card container */}
+        {tutorialActive && isStep19Target && (
           <div className="relative z-50">
             <FirstTimeTutorial
               userId={userId}
               active={true}
-              step={18}
+              step={19}
               isDark={isDark}
               historyExpanded={historyOpen}
               blockBackgroundTaps={false}
@@ -610,9 +616,9 @@ function SpendingSummaryContent() {
         <section
           ref={historyCardRef}
           className={`rounded-3xl p-5 border shadow-sm space-y-4 transition-all ${
-            isStep18Target
+            isStep19Target
               ? 'relative z-50 ring-4 ring-[#ccf244]'
-              : isStep17Target
+              : isStep18Target
               ? 'pointer-events-none opacity-45 select-none'
               : isDark
               ? 'bg-[#1e2723] border-gray-800'
@@ -638,7 +644,7 @@ function SpendingSummaryContent() {
               type="button"
               onClick={handleViewHistoryClick}
               className={`px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
-                isStep18Target && !historyOpen
+                isStep19Target && !historyOpen
                   ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 font-extrabold'
                   : isDark
                   ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
