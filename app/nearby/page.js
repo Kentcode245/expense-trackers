@@ -110,6 +110,22 @@ function writePersistedIntersectionMap(userId, mapObj) {
   }
 }
 
+function notifyAndroidGeofenceTransition(type, placeName, distanceMeters) {
+  if (typeof window === 'undefined') return
+  const bridge = window.AndroidApp
+  if (!bridge || typeof bridge.showNotification !== 'function') return
+  const distText = Number.isFinite(distanceMeters) ? ` (${distanceMeters}m)` : ''
+  const message =
+    type === 'enter'
+      ? `You entered ${placeName}${distText} — tap to log your expense.`
+      : `You left ${placeName}${distText} — tap to log your expenses!`
+  try {
+    bridge.showNotification('FroggyBank 🐸', message)
+  } catch {
+    // Ignore bridge errors in browser
+  }
+}
+
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
   const R = 6371e3
   const dLat = ((lat2 - lat1) * Math.PI) / 180
@@ -605,6 +621,19 @@ function NearbyPlacesContent() {
     }
   }, [savedPlaces, user?.id, user?.email, placesLoadedFor])
 
+  // Sync live GPS coords + radius to AndroidApp so native geofence circle intersection stays current
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const bridge = window.AndroidApp
+    if (!bridge || typeof bridge.updateGpsCoords !== 'function') return
+    if (!gpsEnabled || !hasGpsFix) return
+    try {
+      bridge.updateGpsCoords(Number(coords.lat), Number(coords.lng), Number(radiusMeters))
+    } catch (err) {
+      console.error('Failed to sync GPS coords to AndroidApp:', err)
+    }
+  }, [gpsEnabled, hasGpsFix, coords.lat, coords.lng, radiusMeters])
+
   useEffect(() => {
     latestCoordsRef.current = coords
   }, [coords])
@@ -724,7 +753,11 @@ function NearbyPlacesContent() {
       .select('*')
       .eq('user_id', userId)
 
-    if (!error && data) {
+    if (error) {
+      setStatusMsg(`Could not load pinned places: ${error.message}`)
+      return
+    }
+    if (data) {
       setSavedPlaces(data)
       setPlacesLoadedFor(userId)
     }
@@ -794,11 +827,11 @@ function NearbyPlacesContent() {
         }
 
         const wasIntersecting = Boolean(prevState)
+        const spotName = place.place_name || 'pinned location'
 
         if (intersecting && !wasIntersecting) {
           intersectingStateRef.current[key] = true
           changed = true
-          const spotName = place.place_name || 'pinned location'
           const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
             spotName
           )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
@@ -814,6 +847,7 @@ function NearbyPlacesContent() {
             logUrl,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           })
+          notifyAndroidGeofenceTransition('enter', spotName, distanceMeters)
         } else if (!intersecting && wasIntersecting) {
           intersectingStateRef.current[key] = false
           changed = true
@@ -826,6 +860,7 @@ function NearbyPlacesContent() {
             logUrl: null,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           })
+          notifyAndroidGeofenceTransition('exit', spotName, distanceMeters)
         }
       }
 
@@ -849,6 +884,7 @@ function NearbyPlacesContent() {
       return
     }
     if (typeof window === 'undefined' || !('geolocation' in navigator)) {
+      setStatusMsg('Geolocation is not supported on this device.')
       return
     }
 
@@ -860,6 +896,15 @@ function NearbyPlacesContent() {
       writeLastRealGps(latitude, longitude)
       setCoords(nextCoords)
       setHasGpsFix(true)
+
+      if (typeof window !== 'undefined' && window.AndroidApp?.updateGpsCoords) {
+        try {
+          window.AndroidApp.updateGpsCoords(latitude, longitude, Number(radiusMetersRef.current))
+        } catch {
+          // Ignore bridge errors
+        }
+      }
+
       evaluateGeofences(latitude, longitude, radiusMetersRef.current, true)
 
       if (
@@ -873,13 +918,21 @@ function NearbyPlacesContent() {
       }
     }
 
-    navigator.geolocation.getCurrentPosition(applyPosition, () => {}, {
+    const handleGpsError = (err) => {
+      if (err?.code === 1) {
+        setStatusMsg('Location permission denied — enable GPS permission to update live position.')
+      } else if (err?.code === 3) {
+        setStatusMsg('GPS lookup timed out — showing last known coordinates.')
+      }
+    }
+
+    navigator.geolocation.getCurrentPosition(applyPosition, handleGpsError, {
       enableHighAccuracy: true,
       maximumAge: 0,
       timeout: 10000,
     })
 
-    const watchId = navigator.geolocation.watchPosition(applyPosition, () => {}, {
+    const watchId = navigator.geolocation.watchPosition(applyPosition, handleGpsError, {
       enableHighAccuracy: true,
       maximumAge: 5000,
       timeout: 15000,
@@ -1170,6 +1223,7 @@ function NearbyPlacesContent() {
         })
 
         mapInstanceRef.current.on('click', (e) => {
+          if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 14) return
           const { lat, lng } = e.latlng
           setPendingSearchPlace(null)
           setCustomPinCoords({ lat, lng })
@@ -1352,6 +1406,8 @@ function NearbyPlacesContent() {
     isCustomPinOpen,
     customPinCoords,
     previewDraftPlace,
+    tutorialActive,
+    tutorialStep,
   ])
 
   useEffect(() => {
@@ -1482,6 +1538,7 @@ function NearbyPlacesContent() {
           )}&category=${encodeURIComponent(place.category || 'Food & drink')}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         })
+        notifyAndroidGeofenceTransition('enter', place.name, distanceMeters)
       }
     }
 
@@ -1919,17 +1976,6 @@ function NearbyPlacesContent() {
     }
   }
 
-  const handleSkipTutorial = () => {
-    setTutorialActive(false)
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('frog_tutorial_pending_step')
-      if (user?.id) {
-        localStorage.removeItem(getTutorialStepKey(user.id))
-        localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-      }
-    }
-  }
-
   const isDark = theme === 'dark'
   const selectedPinned = selectedSearchPlace ? isAlreadyPinned(selectedSearchPlace) : false
   const cappedSearchResults = searchResults.slice(0, MAX_SEARCH_RESULTS)
@@ -2205,7 +2251,15 @@ function NearbyPlacesContent() {
                         const pinned = isAlreadyPinned(place)
                         const pickingThis =
                           pinMode === 'search_result' && pendingSearchPlace?.id === place.id
-                        const isIoiSpot = place.name.toLowerCase().includes('ioi mall puchong')
+                        const combinedSearchText = `${place.name || ''} ${
+                          place.subtitle || ''
+                        }`.toLowerCase()
+                        const isIoiSpot =
+                          combinedSearchText.includes('ioi mall puchong') ||
+                          combinedSearchText.includes('蒲种ioi商场') ||
+                          combinedSearchText.includes('蒲种ioi商場') ||
+                          combinedSearchText.includes('ioi商场') ||
+                          combinedSearchText.includes('ioi商場')
                         const disabledInStep10Pin = isStep10PinLock && !isIoiSpot
 
                         return (
@@ -2398,9 +2452,11 @@ function NearbyPlacesContent() {
 
                 <button
                   type="submit"
-                  disabled={pinningId === pendingSearchPlace.id || isStep10PreviewLock}
+                  disabled={pinningId === pendingSearchPlace.id}
                   className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-40 cursor-pointer whitespace-nowrap transition-all ${
-                    isStep10ConfirmLock ? 'ring-4 ring-white scale-105 shadow-lg' : ''
+                    isStep10ConfirmLock || isStep10PreviewLock
+                      ? 'ring-4 ring-white scale-105 shadow-lg'
+                      : ''
                   }`}
                 >
                   {pinningId === pendingSearchPlace.id
