@@ -311,7 +311,7 @@ export default function FirstTimeTutorial({
         step10SubPhase === 'pin'
           ? 'Tap the yellow "Pin" button next to IOI Mall Puchong in the search results.'
           : step10SubPhase === 'preview'
-          ? 'Tap "Preview route" to view the live route on the map before confirming.'
+          ? 'Tap "Preview route" to view the live route on the map and inspect the location before confirming.'
           : 'Route loaded! Now tap "Confirm pin" to save IOI Mall Puchong to your pinned spots.',
       status: `Pin: ${step10SubPhase !== 'pin' ? 'Done ✓' : 'Pending'} · Route: ${
         step10SubPhase === 'confirm' ? 'Done ✓' : 'Pending'
@@ -381,7 +381,10 @@ export default function FirstTimeTutorial({
 
   if (!stepConfig) return null
 
-  const showTapBlocker = Boolean(blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 15)
+  const isPreviewRouteStep = effectiveStep === 10 && step10SubPhase === 'preview'
+  const showTapBlocker = Boolean(
+    blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 15 && !isPreviewRouteStep
+  )
 
   return (
     <>

@@ -29,6 +29,16 @@ function getTutorialStepKey(userId) {
   return userId ? `frog_tutorial_step_${userId}` : null
 }
 
+function clearTutorialStorage(userId) {
+  if (typeof window === 'undefined') return
+  localStorage.removeItem('frog_tutorial_pending_step')
+  localStorage.removeItem(TUTORIAL_PHASE_KEY)
+  if (userId) {
+    localStorage.removeItem(`frog_tutorial_step_${userId}`)
+    localStorage.removeItem(`frog_tutorial_done_${userId}`)
+  }
+}
+
 function isPlaceActive(place) {
   if (!place) return true
   if (typeof place.is_active === 'boolean') return place.is_active
@@ -1800,7 +1810,6 @@ function NearbyPlacesContent() {
     }
   }
 
-  // Step 14 unpin -> advance to Step 15 where user must click "← Back to Balance" at top left
   const handleUnpinPlace = async (savedId, placeName) => {
     if (!user) return
     const { error } = await supabase
@@ -1826,8 +1835,8 @@ function NearbyPlacesContent() {
   const handleBackToBalanceClick = (e) => {
     if (tutorialActive && tutorialStep === 15) {
       e.preventDefault()
-      persistTutorialStep(16, 'monthly_spending')
-      router.push('/?tutorial=1&step=16&phase=monthly_spending')
+      clearTutorialStorage(user?.id)
+      router.push('/')
     }
   }
 
@@ -1928,32 +1937,25 @@ function NearbyPlacesContent() {
       }`}
     >
       <main className="max-w-md mx-auto px-3.5 pt-8 space-y-4">
-        <div
-          className={`flex items-center justify-between gap-2 ${
-            isStep15Lock
-              ? 'relative z-50'
-              : isBackgroundBlocked
-              ? 'pointer-events-none opacity-45 select-none'
-              : ''
-          }`}
-        >
+        {/* Top bar stays clickable on all steps so ← Back to Balance is never blocked */}
+        <div className="relative z-40 flex items-center justify-between gap-2 pointer-events-auto opacity-100">
           <Link
             ref={backToBalanceLinkRef}
             href="/"
             onClick={handleBackToBalanceClick}
-            className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap transition-all ${
+            className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap pointer-events-auto opacity-100 transition-all ${
               isStep15Lock
                 ? 'relative z-50 px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] font-extrabold ring-4 ring-white scale-105 shadow-xl'
                 : isDark
-                ? 'text-gray-400 hover:text-white'
-                : 'text-gray-500 hover:text-gray-900'
+                ? 'text-gray-300 hover:text-white'
+                : 'text-gray-600 hover:text-gray-900'
             }`}
           >
             ← Back to Balance
           </Link>
           <div
             className={`flex items-center gap-2 shrink-0 ${
-              isStep15Lock ? 'pointer-events-none opacity-45 select-none' : ''
+              isBackgroundBlocked ? 'pointer-events-none opacity-45 select-none' : ''
             }`}
           >
             <img
@@ -1978,7 +1980,6 @@ function NearbyPlacesContent() {
           </p>
         </div>
 
-        {/* Steps 9–12 & Step 15 rendered here; Steps 13–14 rendered right above Your Pinned Spots */}
         {tutorialActive && !isStep13Or14 && (
           <FirstTimeTutorial
             userId={user?.id}
@@ -2133,7 +2134,12 @@ function NearbyPlacesContent() {
 
         <div
           className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-3 ${
-            isStep9Lock || isStep10PinLock || isStep10ConfirmLock || isStep11Lock || isStep12Lock
+            isStep9Lock ||
+            isStep10PinLock ||
+            isStep10PreviewLock ||
+            isStep10ConfirmLock ||
+            isStep11Lock ||
+            isStep12Lock
               ? 'relative z-50'
               : isBackgroundBlocked
               ? 'pointer-events-none opacity-45 select-none'
@@ -2372,7 +2378,7 @@ function NearbyPlacesContent() {
                   <button
                     type="button"
                     onClick={() => handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })}
-                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-all ${
+                    className={`relative z-50 px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-all ${
                       isStep10PreviewLock
                         ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 shadow-lg'
                         : isDark
@@ -2394,9 +2400,7 @@ function NearbyPlacesContent() {
                   type="submit"
                   disabled={pinningId === pendingSearchPlace.id}
                   className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-40 cursor-pointer whitespace-nowrap transition-all ${
-                    isStep10ConfirmLock || isStep10PreviewLock
-                      ? 'ring-4 ring-white scale-105 shadow-lg'
-                      : ''
+                    isStep10ConfirmLock ? 'ring-4 ring-white scale-105 shadow-lg' : ''
                   }`}
                 >
                   {pinningId === pendingSearchPlace.id
@@ -2714,11 +2718,12 @@ function NearbyPlacesContent() {
           </div>
         </div>
 
+        {/* Map section stays interactive on step 10 preview so the user can view the route */}
         <div
           ref={mapSectionRef}
           className={`rounded-3xl p-3.5 border space-y-2.5 ${
             isStep10PreviewLock
-              ? 'relative z-50 ring-2 ring-[#ccf244]'
+              ? 'relative z-50 ring-2 ring-[#ccf244] pointer-events-auto opacity-100'
               : isBackgroundBlocked
               ? 'pointer-events-none opacity-45 select-none'
               : ''
@@ -2854,7 +2859,6 @@ function NearbyPlacesContent() {
           )}
         </div>
 
-        {/* Instruction card placed right on top of Your Pinned Spots for Steps 13–14 */}
         {tutorialActive && isStep13Or14 && (
           <FirstTimeTutorial
             userId={user?.id}
