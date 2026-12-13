@@ -455,6 +455,7 @@ function NearbyPlacesContent() {
   const searchInputRef = useRef(null)
   const pinAddressBtnRef = useRef(null)
   const saveGpsBtnRef = useRef(null)
+  const pinnedSpotsSectionRef = useRef(null)
   const pauseSpotBtnRef = useRef(null)
   const unpinSpotBtnRef = useRef(null)
   const categoryDrawerRef = useRef(null)
@@ -1950,6 +1951,8 @@ function NearbyPlacesContent() {
       searchInputRef.current?.focus()
     } else if (tutorialStep === 11) {
       persistTutorialStep(12)
+    } else if (tutorialStep === 12) {
+      persistTutorialStep(13)
     }
   }
 
@@ -1970,9 +1973,11 @@ function NearbyPlacesContent() {
     } else if (tutorialStep === 12) {
       saveGpsBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 13) {
-      pauseSpotBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const target = pauseSpotBtnRef.current || pinnedSpotsSectionRef.current
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 14) {
-      unpinSpotBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const target = unpinSpotBtnRef.current || pinnedSpotsSectionRef.current
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   }
 
@@ -1996,7 +2001,7 @@ function NearbyPlacesContent() {
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased pb-32 ${
+      className={`min-h-screen font-sans antialiased pb-44 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-white text-[#1c2a23]'
       }`}
     >
@@ -2907,6 +2912,7 @@ function NearbyPlacesContent() {
         {/* Your Pinned Malls & Stores */}
         {savedPlaces.length > 0 && (
           <div
+            ref={pinnedSpotsSectionRef}
             className={`space-y-2.5 ${
               isStep13Lock || isStep14Lock
                 ? 'relative z-50'

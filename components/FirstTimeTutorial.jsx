@@ -69,10 +69,10 @@ export default function FirstTimeTutorial({
         if (footerEl) {
           footerEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
         }
-      } else if (effectiveStep === 13 && refs?.pauseSpotBtnRef?.current) {
-        refs.pauseSpotBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      } else if (effectiveStep === 14 && refs?.unpinSpotBtnRef?.current) {
-        refs.unpinSpotBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else if (effectiveStep === 13 || effectiveStep === 14) {
+        // Put/show instruction card at the footer first and scroll smoothly to it
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+        cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
       } else if (cardRef.current) {
         cardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
@@ -308,21 +308,22 @@ export default function FirstTimeTutorial({
     },
     13: {
       badge: 'FroggyBank · Step 13 of 14 · Pause Pinned Spot',
-      title: 'Pause Your Pinned Spot',
-      body: 'Scroll to "Your Pinned Spots" and tap "Active · Tap to pause" to pause reminders for that spot.',
-      status: 'Waiting for pinned spot pause...',
+      title: 'Pause Your Pinned Location',
+      body: 'Tap this instruction card to scroll to your pinned location, then tap "Active · Tap to pause" to pause it.',
+      status: 'Tap instruction card to scroll to pinned location',
     },
     14: {
       badge: 'FroggyBank · Step 14 of 14 · Unpin & Finish',
-      title: 'Unpin the Pinned Spot',
-      body: 'Tap "Unpin" on the pinned spot to remove it and return to the main dashboard.',
-      status: 'Waiting for "Unpin" tap...',
+      title: 'Unpin Location & End Session',
+      body: 'Tap this instruction card to scroll to your pinned location, then tap "Unpin" to remove it and end the tutorial session.',
+      status: 'Tap instruction card to scroll to pinned location',
     },
   }[effectiveStep]
 
   if (!stepConfig) return null
 
   const showTapBlocker = Boolean(blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 14)
+  const isFooterInstruction = effectiveStep === 13 || effectiveStep === 14
 
   return (
     <>
@@ -339,63 +340,71 @@ export default function FirstTimeTutorial({
       )}
 
       <div
-        ref={cardRef}
-        role="button"
-        tabIndex={0}
-        onClick={handleCardClick}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            handleCardClick()
-          }
-        }}
-        className={`rounded-3xl p-4 border shadow-lg space-y-2.5 cursor-pointer transition-all hover:border-[#ccf244] ${
-          showTapBlocker ? 'relative z-50 ring-2 ring-[#ccf244]' : ''
-        } ${
-          isDark
-            ? 'bg-[#1e2723] border-[#ccf244]/50 text-white'
-            : 'bg-[#f7f8f4] border-[#1c2a23]/20 text-[#1c2a23]'
-        }`}
+        className={
+          isFooterInstruction
+            ? 'fixed inset-x-0 bottom-0 z-50 max-w-md mx-auto px-3.5 pb-3 pointer-events-none'
+            : ''
+        }
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#ccf244] text-[#1a2e05]">
-            {stepConfig.badge}
-          </span>
-          <button
-            type="button"
-            onClick={markCompleted}
-            className="text-[11px] font-semibold text-gray-400 hover:underline cursor-pointer"
-          >
-            Skip guide
-          </button>
-        </div>
-
-        <h3 className="text-sm font-bold">{stepConfig.title}</h3>
-        <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-          {stepConfig.body}
-        </p>
-
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <p className="text-[11px] font-bold text-emerald-600 dark:text-[#ccf244]">
-            {stepConfig.status}
-          </p>
-
-          {stepConfig.actionLabel ? (
+        <div
+          ref={cardRef}
+          role="button"
+          tabIndex={0}
+          onClick={handleCardClick}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              handleCardClick()
+            }
+          }}
+          className={`rounded-3xl p-4 border shadow-xl space-y-2.5 cursor-pointer transition-all hover:border-[#ccf244] ${
+            isFooterInstruction ? 'pointer-events-auto ring-2 ring-[#ccf244]' : ''
+          } ${showTapBlocker && !isFooterInstruction ? 'relative z-50 ring-2 ring-[#ccf244]' : ''} ${
+            isDark
+              ? 'bg-[#1e2723] border-[#ccf244]/50 text-white'
+              : 'bg-[#f7f8f4] border-[#1c2a23]/20 text-[#1c2a23]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#ccf244] text-[#1a2e05]">
+              {stepConfig.badge}
+            </span>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onActionClick?.(effectiveStep)
-              }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 shadow-xs"
+              onClick={markCompleted}
+              className="text-[11px] font-semibold text-gray-400 hover:underline cursor-pointer"
             >
-              {stepConfig.actionLabel}
+              Skip guide
             </button>
-          ) : (
-            <span className="text-[10px] font-semibold text-gray-400 shrink-0">
-              Tap to jump to task →
-            </span>
-          )}
+          </div>
+
+          <h3 className="text-sm font-bold">{stepConfig.title}</h3>
+          <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
+            {stepConfig.body}
+          </p>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <p className="text-[11px] font-bold text-emerald-600 dark:text-[#ccf244]">
+              {stepConfig.status}
+            </p>
+
+            {stepConfig.actionLabel ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onActionClick?.(effectiveStep)
+                }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 shadow-xs"
+              >
+                {stepConfig.actionLabel}
+              </button>
+            ) : (
+              <span className="text-[10px] font-semibold text-gray-400 shrink-0">
+                Tap instruction card to scroll →
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </>
