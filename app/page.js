@@ -209,8 +209,7 @@ export default function Home() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
-    const completedParam =
-      params.get('tutorialCompleted') === '1' || params.get('tutorial_ended') === '1'
+    const completedParam = params.get('tutorial_ended') === '1'
     const qTutorial = params.get('tutorial')
     const qStep = Number(params.get('step') || '0')
 

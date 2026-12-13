@@ -464,17 +464,6 @@ function NearbyPlacesContent() {
     [user?.id]
   )
 
-  const completeTutorialAndReturnHome = useCallback(() => {
-    setTutorialActive(false)
-    if (typeof window === 'undefined') return
-    localStorage.removeItem('frog_tutorial_pending_step')
-    if (user?.id) {
-      localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
-      localStorage.removeItem(getTutorialStepKey(user.id))
-    }
-    router.push('/?tutorial=1&tutorialCompleted=1')
-  }, [router, user?.id])
-
   useEffect(() => {
     if (typeof window === 'undefined') return
     const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
@@ -1824,7 +1813,7 @@ function NearbyPlacesContent() {
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       await fetchSavedPlaces(user.id)
       if (tutorialActive && tutorialStep === 14) {
-        completeTutorialAndReturnHome()
+        persistTutorialStep(15)
       }
     }
   }
@@ -1974,7 +1963,7 @@ function NearbyPlacesContent() {
             }}
             onInstructionClick={handleTutorialInstructionClick}
             onActionClick={handleTutorialAction}
-            onComplete={completeTutorialAndReturnHome}
+            onNext={() => persistTutorialStep(tutorialStep + 1)}
           />
         )}
 
