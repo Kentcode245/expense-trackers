@@ -360,10 +360,10 @@ export default function FirstTimeTutorial({
       status: 'Top-left "← Back to Balance" is highlighted',
     },
     16: {
-      badge: 'FroggyBank · Step 16 of 19 · Unpin Location',
-      title: 'Unpin Location to Continue',
-      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" or tap "Continue" to proceed to Step 17.',
-      status: 'Step 16 → 17 · Unpin a spot or tap Continue',
+      badge: 'FroggyBank · Step 16 of 19 · To check your monthly spending',
+      title: 'Click this to proceed',
+      body: 'Tap this instruction card and tap "Continue" to proceed to Step 17.',
+      status: 'Step 16 → 17 · Click continue to proceed to Monthly Spending',
       actionLabel: 'Continue',
     },
     17: {
