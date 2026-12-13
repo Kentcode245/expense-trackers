@@ -1833,11 +1833,10 @@ function NearbyPlacesContent() {
   }
 
   const handleBackToBalanceClick = (e) => {
-    if (tutorialActive && tutorialStep === 15) {
-      e.preventDefault()
-      clearTutorialStorage(user?.id)
-      router.push('/')
-    }
+    e.preventDefault()
+    setTutorialActive(false)
+    clearTutorialStorage(user?.id)
+    router.replace('/')
   }
 
   const handlePreviewOnMap = (place, { shouldScroll = false } = {}) => {
