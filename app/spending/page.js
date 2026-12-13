@@ -10,9 +10,9 @@ const exchangeRates = {
   MYR: 1.0,
   USD: 0.22,
   CNY: 1.58,
-  JPY: 34.50,
+  JPY: 34.5,
   GBP: 0.17,
-  THB: 7.90
+  THB: 7.9,
 }
 
 const currencySymbols = {
@@ -21,19 +21,19 @@ const currencySymbols = {
   CNY: '¥',
   JPY: '¥',
   GBP: '£',
-  THB: '฿'
+  THB: '฿',
 }
 
 const categoryColors = {
   'Savings Goals': '#ccf244',
-  'Groceries': '#10b981',
-  'Housing': '#6366f1',
-  'Sports': '#14b8a6',
+  Groceries: '#10b981',
+  Housing: '#6366f1',
+  Sports: '#14b8a6',
   'Food & drink': '#f43f5e',
-  'Transport': '#0ea5e9',
-  'Utilities': '#f59e0b',
-  'Entertainment': '#ec4899',
-  'Other': '#a855f7'
+  Transport: '#0ea5e9',
+  Utilities: '#f59e0b',
+  Entertainment: '#ec4899',
+  Other: '#a855f7',
 }
 
 const MAX_VISIBLE_MONTHS = 5
@@ -56,15 +56,12 @@ function formatMonthKeyLabel(monthKey) {
   const d = new Date(Number(yearStr), Number(monthStr) - 1, 1)
   return d.toLocaleDateString('en-US', {
     month: 'short',
-    year: 'numeric'
+    year: 'numeric',
   })
 }
 
 function buildSpendingBreakdown(expenseTransactions, rate, isDark) {
-  const totalSpent = expenseTransactions.reduce(
-    (acc, t) => acc + Number(t.amount) * rate,
-    0
-  )
+  const totalSpent = expenseTransactions.reduce((acc, t) => acc + Number(t.amount) * rate, 0)
 
   const categoryTotals = expenseTransactions.reduce((acc, t) => {
     const cat = t.category || 'Other'
@@ -77,7 +74,7 @@ function buildSpendingBreakdown(expenseTransactions, rate, isDark) {
       name: catName,
       amount: amt,
       percentage: totalSpent > 0 ? (amt / totalSpent) * 100 : 0,
-      color: categoryColors[catName] || '#14b8a6'
+      color: categoryColors[catName] || '#14b8a6',
     }))
     .sort((a, b) => b.amount - a.amount)
 
@@ -92,13 +89,13 @@ function buildSpendingBreakdown(expenseTransactions, rate, isDark) {
     gradientStops.length > 0
       ? `conic-gradient(${gradientStops.join(', ')})`
       : isDark
-        ? 'conic-gradient(#28342f 0% 100%)'
-        : 'conic-gradient(#e5e7eb 0% 100%)'
+      ? 'conic-gradient(#28342f 0% 100%)'
+      : 'conic-gradient(#e5e7eb 0% 100%)'
 
   return {
     totalSpent,
     breakdown,
-    conicGradient
+    conicGradient,
   }
 }
 
@@ -111,10 +108,7 @@ function SpendingSummaryContent() {
 
   const now = useMemo(() => new Date(), [])
   const currentMonthKey = useMemo(() => getMonthKey(now), [now])
-  const currentMonthLabel = useMemo(
-    () => formatMonthKeyLabel(currentMonthKey),
-    [currentMonthKey]
-  )
+  const currentMonthLabel = useMemo(() => formatMonthKeyLabel(currentMonthKey), [currentMonthKey])
 
   const [userId, setUserId] = useState(null)
   const [transactions, setTransactions] = useState([])
@@ -125,9 +119,10 @@ function SpendingSummaryContent() {
   const [calendarMonth, setCalendarMonth] = useState('')
 
   const [tutorialActive, setTutorialActive] = useState(false)
-  const [tutorialStep, setTutorialStep] = useState(15)
+  const [tutorialStep, setTutorialStep] = useState(17)
 
-  const monthlySpendingBtnRef = useRef(null)
+  const spendingSummaryRef = useRef(null)
+  const historyCardRef = useRef(null)
   const viewHistoryBtnRef = useRef(null)
 
   const [currency, setCurrency] = useState(() => {
@@ -161,29 +156,30 @@ function SpendingSummaryContent() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
-    const savedStep = userId
-      ? Number(localStorage.getItem(getTutorialStepKey(userId)) || '0')
-      : 0
+    const savedStep = userId ? Number(localStorage.getItem(getTutorialStepKey(userId)) || '0') : 0
     const done = userId ? localStorage.getItem(`frog_tutorial_done_${userId}`) === 'true' : false
 
-    if (queryTutorial === '1' && [15, 16].includes(queryStep)) {
+    if (queryTutorial === '1' && [17, 18].includes(queryStep)) {
       setTutorialActive(true)
       setTutorialStep(queryStep)
-      if (queryStep === 16) setHistoryOpen(true)
-    } else if (!done && [15, 16].includes(savedStep)) {
+      if (queryStep === 18) setHistoryOpen(false)
+    } else if (!done && [17, 18].includes(savedStep)) {
       setTutorialActive(true)
       setTutorialStep(savedStep)
-      if (savedStep === 16) setHistoryOpen(true)
-    } else if (!done && [15, 16].includes(pendingStep)) {
+    } else if (!done && [17, 18].includes(pendingStep)) {
       setTutorialActive(true)
       setTutorialStep(pendingStep)
-      if (pendingStep === 16) setHistoryOpen(true)
+    } else if (!done && [15, 16].includes(queryStep)) {
+      setTutorialActive(true)
+      setTutorialStep(17)
     }
   }, [queryTutorial, queryStep, userId])
 
   useEffect(() => {
     async function loadSpendingData() {
-      const { data: { session } } = await supabase.auth.getSession()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
       if (!session) {
         router.push('/auth')
         return
@@ -268,7 +264,7 @@ function SpendingSummaryContent() {
         label: formatMonthKeyLabel(key),
         income: inc,
         expense: exp,
-        netSavings: inc - exp
+        netSavings: inc - exp,
       })
 
       m += 1
@@ -282,9 +278,7 @@ function SpendingSummaryContent() {
   }, [transactions, currentRate, currentMonthKey, now])
 
   const earliestMonthKey =
-    monthlyHistory.length > 0
-      ? monthlyHistory[monthlyHistory.length - 1].key
-      : currentMonthKey
+    monthlyHistory.length > 0 ? monthlyHistory[monthlyHistory.length - 1].key : currentMonthKey
 
   const visibleMonths = useMemo(() => {
     if (showAllMonths) return monthlyHistory
@@ -313,24 +307,26 @@ function SpendingSummaryContent() {
     }
   }
 
-  const isStep15Target = tutorialActive && tutorialStep === 15
-  const isStep16Target = tutorialActive && tutorialStep === 16
+  const isStep17Target = tutorialActive && tutorialStep === 17
+  const isStep18Target = tutorialActive && tutorialStep === 18
 
-  const handleStep15MonthlySpendingClick = () => {
-    handleResetToCurrentMonth()
-    if (!isStep15Target) return
-    setTutorialStep(16)
-    setHistoryOpen(true)
+  const advanceStep17To18 = () => {
+    setActiveMonthKey(currentMonthKey)
+    setCalendarMonth('')
+    setTutorialStep(18)
     if (typeof window !== 'undefined') {
-      localStorage.setItem('frog_tutorial_pending_step', '16')
+      localStorage.setItem('frog_tutorial_pending_step', '18')
       localStorage.removeItem('frog_tutorial_phase')
       if (userId) {
-        localStorage.setItem(getTutorialStepKey(userId), '16')
+        localStorage.setItem(getTutorialStepKey(userId), '18')
       }
     }
+    requestAnimationFrame(() => {
+      historyCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
   }
 
-  const handleStep16ViewHistoryClick = () => {
+  const handleViewHistoryClick = () => {
     setHistoryOpen((prev) => {
       const next = !prev
       if (!next) {
@@ -340,7 +336,7 @@ function SpendingSummaryContent() {
     })
   }
 
-  const handleStep16Continue = () => {
+  const handleEndTutorialAndReturn = () => {
     setTutorialActive(false)
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
@@ -350,7 +346,7 @@ function SpendingSummaryContent() {
         localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
       }
     }
-    router.push('/?tutorial_completed=1')
+    router.push('/?tutorial_ended=1')
   }
 
   const handleSkipTutorial = () => {
@@ -371,17 +367,29 @@ function SpendingSummaryContent() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {isStep15Target && (
+      {isStep17Target && (
+        <div
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            advanceStep17To18()
+          }}
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] cursor-pointer"
+        />
+      )}
+
+      {isStep18Target && (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px]"
+          className="fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px]"
         />
       )}
 
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         <header
           className={`flex items-center justify-between gap-2 transition-opacity ${
-            isStep15Target ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep17Target || isStep18Target ? 'pointer-events-none opacity-45 select-none' : ''
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -424,59 +432,45 @@ function SpendingSummaryContent() {
           </select>
         </header>
 
-        {tutorialActive && (
+        {/* Step 17 instruction card right above the Monthly spending summary */}
+        {tutorialActive && isStep17Target && (
           <div className="relative z-50">
             <FirstTimeTutorial
               userId={userId}
               active={true}
-              step={tutorialStep}
+              step={17}
               isDark={isDark}
               blockBackgroundTaps={false}
               refs={{
-                monthlySpendingBtnRef,
+                spendingSummaryRef,
+                historyCardRef,
                 viewHistoryBtnRef,
               }}
-              onInstructionClick={() => {
-                if (isStep15Target) {
-                  monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                } else if (isStep16Target) {
-                  viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                }
-              }}
-              onActionClick={isStep16Target ? handleStep16Continue : undefined}
+              onInstructionClick={advanceStep17To18}
+              onActionClick={advanceStep17To18}
               onComplete={handleSkipTutorial}
             />
           </div>
         )}
 
         <section
+          ref={spendingSummaryRef}
           className={`rounded-3xl p-6 border shadow-sm space-y-6 transition-all ${
-            isStep15Target
+            isStep17Target
               ? 'relative z-50 ring-4 ring-[#ccf244]'
+              : isStep18Target
+              ? 'pointer-events-none opacity-45 select-none'
               : isDark
               ? 'bg-[#1e2723] border-gray-800'
               : 'bg-white border-gray-100'
           }`}
         >
           <div className="flex items-start justify-between gap-2">
-            <button
-              ref={monthlySpendingBtnRef}
-              type="button"
-              onClick={handleStep15MonthlySpendingClick}
-              className={`min-w-0 text-left rounded-2xl px-2.5 py-1.5 -ml-2.5 transition-all cursor-pointer ${
-                isStep15Target
-                  ? 'bg-[#ccf244] text-[#1a2e05] ring-2 ring-[#1a2e05]'
-                  : 'hover:bg-black/5'
-              }`}
-            >
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2
                   className={`text-sm font-bold whitespace-nowrap ${
-                    isStep15Target
-                      ? 'text-[#1a2e05]'
-                      : isDark
-                      ? 'text-gray-100'
-                      : 'text-gray-900'
+                    isDark ? 'text-gray-100' : 'text-gray-900'
                   }`}
                 >
                   Monthly spending
@@ -484,23 +478,17 @@ function SpendingSummaryContent() {
                 {!isViewingCurrentMonth && (
                   <span
                     className={`text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap ${
-                      isDark
-                        ? 'bg-[#2c3a34] text-[#ccf244]'
-                        : 'bg-[#e3f2c1] text-[#3f5d06]'
+                      isDark ? 'bg-[#2c3a34] text-[#ccf244]' : 'bg-[#e3f2c1] text-[#3f5d06]'
                     }`}
                   >
                     Previous month
                   </span>
                 )}
               </div>
-              <p
-                className={`text-xs mt-0.5 whitespace-nowrap ${
-                  isStep15Target ? 'text-[#1a2e05]/80 font-semibold' : 'text-gray-400'
-                }`}
-              >
+              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
                 {displayedMonthSummary.breakdown.length} categories · {effectiveMonthLabel}
               </p>
-            </button>
+            </div>
 
             {!isViewingCurrentMonth && (
               <button
@@ -539,7 +527,7 @@ function SpendingSummaryContent() {
                       {currentSymbol}
                       {displayedMonthSummary.totalSpent.toLocaleString('en-US', {
                         minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
+                        maximumFractionDigits: 2,
                       })}
                     </span>
                     <span className="text-[11px] text-gray-400 font-medium mt-0.5">
@@ -556,10 +544,7 @@ function SpendingSummaryContent() {
               ) : (
                 <div className="space-y-4 pt-2">
                   {displayedMonthSummary.breakdown.map((item) => (
-                    <div
-                      key={item.name}
-                      className="flex justify-between items-center gap-3"
-                    >
+                    <div key={item.name} className="flex justify-between items-center gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
                           className="w-3 h-3 rounded-full shrink-0"
@@ -587,7 +572,7 @@ function SpendingSummaryContent() {
                         {currentSymbol}
                         {item.amount.toLocaleString('en-US', {
                           minimumFractionDigits: 2,
-                          maximumFractionDigits: 2
+                          maximumFractionDigits: 2,
                         })}
                       </span>
                     </div>
@@ -598,9 +583,36 @@ function SpendingSummaryContent() {
           )}
         </section>
 
+        {/* Step 18 instruction card right above the Monthly spending history card container */}
+        {tutorialActive && isStep18Target && (
+          <div className="relative z-50">
+            <FirstTimeTutorial
+              userId={userId}
+              active={true}
+              step={18}
+              isDark={isDark}
+              historyExpanded={historyOpen}
+              blockBackgroundTaps={false}
+              refs={{
+                spendingSummaryRef,
+                historyCardRef,
+                viewHistoryBtnRef,
+              }}
+              onInstructionClick={() => {
+                viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }}
+              onActionClick={handleEndTutorialAndReturn}
+              onComplete={handleSkipTutorial}
+            />
+          </div>
+        )}
+
         <section
+          ref={historyCardRef}
           className={`rounded-3xl p-5 border shadow-sm space-y-4 transition-all ${
-            isStep15Target
+            isStep18Target
+              ? 'relative z-50 ring-4 ring-[#ccf244]'
+              : isStep17Target
               ? 'pointer-events-none opacity-45 select-none'
               : isDark
               ? 'bg-[#1e2723] border-gray-800'
@@ -624,9 +636,11 @@ function SpendingSummaryContent() {
             <button
               ref={viewHistoryBtnRef}
               type="button"
-              onClick={handleStep16ViewHistoryClick}
+              onClick={handleViewHistoryClick}
               className={`px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
-                isDark
+                isStep18Target && !historyOpen
+                  ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 font-extrabold'
+                  : isDark
                   ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
                   : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
               }`}
@@ -639,9 +653,7 @@ function SpendingSummaryContent() {
             <div className="space-y-4 pt-1">
               <div
                 className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                  isDark
-                    ? 'bg-[#151c19] border-gray-800'
-                    : 'bg-[#f8f9f5] border-gray-200/70'
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-200/70'
                 }`}
               >
                 <div className="min-w-0">
@@ -708,8 +720,8 @@ function SpendingSummaryContent() {
                                 ? 'bg-[#24302b] border-[#ccf244]/50'
                                 : 'bg-[#eff5e6] border-[#9ec23b]'
                               : isDark
-                                ? 'bg-[#151c19] border-transparent hover:bg-[#1b2420]'
-                                : 'bg-[#f8f9f5] border-transparent hover:bg-[#f0f3ea]'
+                              ? 'bg-[#151c19] border-transparent hover:bg-[#1b2420]'
+                              : 'bg-[#f8f9f5] border-transparent hover:bg-[#f0f3ea]'
                           }`}
                         >
                           <div className="min-w-0">
@@ -738,7 +750,7 @@ function SpendingSummaryContent() {
                                 ? 'Showing in summary above'
                                 : `Spent ${currentSymbol}${m.expense.toLocaleString('en-US', {
                                     minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2
+                                    maximumFractionDigits: 2,
                                   })} · Click to view`}
                             </p>
                           </div>
@@ -751,7 +763,7 @@ function SpendingSummaryContent() {
                             {currentSymbol}
                             {m.expense.toLocaleString('en-US', {
                               minimumFractionDigits: 2,
-                              maximumFractionDigits: 2
+                              maximumFractionDigits: 2,
                             })}
                           </span>
                         </button>
@@ -797,4 +809,3 @@ export default function SpendingSummaryPage() {
     </Suspense>
   )
 }
-

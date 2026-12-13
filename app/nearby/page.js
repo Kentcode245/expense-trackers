@@ -430,6 +430,7 @@ function NearbyPlacesContent() {
   const fittedRouteKeyRef = useRef(null)
   const userMovedMapRef = useRef(false)
 
+  const backToBalanceLinkRef = useRef(null)
   const searchInputRef = useRef(null)
   const pinAddressBtnRef = useRef(null)
   const saveGpsBtnRef = useRef(null)
@@ -475,14 +476,14 @@ function NearbyPlacesContent() {
       ? localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
       : false
 
-    if (queryTutorial === '1' && queryStep >= 9 && queryStep <= 14) {
+    if (queryTutorial === '1' && queryStep >= 9 && queryStep <= 15) {
       setTutorialActive(true)
       setTutorialStep(queryStep)
       if (queryStep === 10) setStep10SubPhase('pin')
-    } else if (!done && savedStep >= 9 && savedStep <= 14) {
+    } else if (!done && savedStep >= 9 && savedStep <= 15) {
       setTutorialActive(true)
       setTutorialStep(savedStep)
-    } else if (!done && pendingStep >= 9 && pendingStep <= 14) {
+    } else if (!done && pendingStep >= 9 && pendingStep <= 15) {
       setTutorialActive(true)
       setTutorialStep(pendingStep)
     }
@@ -1137,7 +1138,7 @@ function NearbyPlacesContent() {
         })
 
         mapInstanceRef.current.on('click', (e) => {
-          if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 14) return
+          if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 15) return
           const { lat, lng } = e.latlng
           setPendingSearchPlace(null)
           setCustomPinCoords({ lat, lng })
@@ -1563,7 +1564,7 @@ function NearbyPlacesContent() {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault()
     }
-    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 14) {
+    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 15) {
       return
     }
     if (!gpsEnabled || !hasGpsFixRef.current) {
@@ -1759,7 +1760,7 @@ function NearbyPlacesContent() {
 
   const handleSaveCustomPin = async (e) => {
     e.preventDefault()
-    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 14) {
+    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 15) {
       return
     }
     const trimmedName = customPinName.trim()
@@ -1799,7 +1800,7 @@ function NearbyPlacesContent() {
     }
   }
 
-  // Step 14 unpin -> go back to main dashboard forcing "Back to Balance" first
+  // Step 14 unpin -> advance to Step 15 where user must click "← Back to Balance" at top left
   const handleUnpinPlace = async (savedId, placeName) => {
     if (!user) return
     const { error } = await supabase
@@ -1815,8 +1816,18 @@ function NearbyPlacesContent() {
       await fetchSavedPlaces(user.id)
       if (tutorialActive && tutorialStep === 14) {
         persistTutorialStep(15, 'back_to_balance')
-        router.push('/?tutorial=1&step=15&phase=back_to_balance')
+        requestAnimationFrame(() => {
+          backToBalanceLinkRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        })
       }
+    }
+  }
+
+  const handleBackToBalanceClick = (e) => {
+    if (tutorialActive && tutorialStep === 15) {
+      e.preventDefault()
+      persistTutorialStep(16, 'monthly_spending')
+      router.push('/?tutorial=1&step=16&phase=monthly_spending')
     }
   }
 
@@ -1884,6 +1895,9 @@ function NearbyPlacesContent() {
     } else if (tutorialStep === 14) {
       const target = unpinSpotBtnRef.current || pinnedSpotsSectionRef.current
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 15) {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      backToBalanceLinkRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   }
 
@@ -1903,8 +1917,9 @@ function NearbyPlacesContent() {
   const isStep12Lock = tutorialActive && tutorialStep === 12
   const isStep13Lock = tutorialActive && tutorialStep === 13
   const isStep14Lock = tutorialActive && tutorialStep === 14
+  const isStep15Lock = tutorialActive && tutorialStep === 15
   const isStep13Or14 = isStep13Lock || isStep14Lock
-  const isBackgroundBlocked = tutorialActive && tutorialStep >= 9 && tutorialStep <= 14
+  const isBackgroundBlocked = tutorialActive && tutorialStep >= 9 && tutorialStep <= 15
 
   return (
     <div
@@ -1915,18 +1930,32 @@ function NearbyPlacesContent() {
       <main className="max-w-md mx-auto px-3.5 pt-8 space-y-4">
         <div
           className={`flex items-center justify-between gap-2 ${
-            isBackgroundBlocked ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep15Lock
+              ? 'relative z-50'
+              : isBackgroundBlocked
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
           <Link
+            ref={backToBalanceLinkRef}
             href="/"
-            className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap ${
-              isDark ? 'text-gray-400 hover:text-white' : 'text-gray-500 hover:text-gray-900'
+            onClick={handleBackToBalanceClick}
+            className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap transition-all ${
+              isStep15Lock
+                ? 'relative z-50 px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] font-extrabold ring-4 ring-white scale-105 shadow-xl'
+                : isDark
+                ? 'text-gray-400 hover:text-white'
+                : 'text-gray-500 hover:text-gray-900'
             }`}
           >
             ← Back to Balance
           </Link>
-          <div className="flex items-center gap-2 shrink-0">
+          <div
+            className={`flex items-center gap-2 shrink-0 ${
+              isStep15Lock ? 'pointer-events-none opacity-45 select-none' : ''
+            }`}
+          >
             <img
               src={FROG_TOAST_LOGO}
               alt="Frog Expense Tracker"
@@ -1949,7 +1978,7 @@ function NearbyPlacesContent() {
           </p>
         </div>
 
-        {/* Steps 9–12 rendered here; Steps 13–14 rendered right above Your Pinned Spots */}
+        {/* Steps 9–12 & Step 15 rendered here; Steps 13–14 rendered right above Your Pinned Spots */}
         {tutorialActive && !isStep13Or14 && (
           <FirstTimeTutorial
             userId={user?.id}
@@ -1959,6 +1988,7 @@ function NearbyPlacesContent() {
             step10SubPhase={step10SubPhase}
             blockBackgroundTaps={true}
             refs={{
+              backToBalanceBtnRef: backToBalanceLinkRef,
               searchInputRef,
               pinAddressBtnRef,
               saveGpsBtnRef,
@@ -2834,6 +2864,7 @@ function NearbyPlacesContent() {
             step10SubPhase={step10SubPhase}
             blockBackgroundTaps={true}
             refs={{
+              backToBalanceBtnRef: backToBalanceLinkRef,
               searchInputRef,
               pinAddressBtnRef,
               saveGpsBtnRef,

@@ -1475,13 +1475,22 @@ export default function Home() {
                 You&apos;re back on the main dashboard with full access to balances, goals, and nearby pins.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setTutorialCompletedBanner(false)}
-              className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer shrink-0"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleStartTutorial}
+                className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0"
+              >
+                Replay
+              </button>
+              <button
+                type="button"
+                onClick={() => setTutorialCompletedBanner(false)}
+                className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
