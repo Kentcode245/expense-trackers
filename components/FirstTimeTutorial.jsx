@@ -269,7 +269,7 @@ export default function FirstTimeTutorial({
     },
     9: {
       badge: 'FroggyBank · Step 9 of 14 · Search Location',
-      title: 'Search ONLY "IOI Mall Puchong"',
+      title: 'Search for "IOI Mall Puchong"',
       body: 'Only search IOI Mall Puchong for this tutorial. Tap the Search button inside this card to search it and proceed.',
       status: 'Target search: IOI Mall Puchong',
       actionLabel: 'Search IOI Mall Puchong',
@@ -410,3 +410,4 @@ export default function FirstTimeTutorial({
     </>
   )
 }
+

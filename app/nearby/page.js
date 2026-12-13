@@ -1665,6 +1665,9 @@ function NearbyPlacesContent() {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault()
     }
+    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 14) {
+      return
+    }
     if (!gpsEnabled || !hasGpsFixRef.current) {
       setStatusMsg('Wait for a live My GPS fix first before saving your current spot.')
       return
@@ -1858,6 +1861,9 @@ function NearbyPlacesContent() {
 
   const handleSaveCustomPin = async (e) => {
     e.preventDefault()
+    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 14) {
+      return
+    }
     const trimmedName = customPinName.trim()
     if (!trimmedName) {
       setStatusMsg('Enter a spot name first.')
@@ -2535,10 +2541,19 @@ function NearbyPlacesContent() {
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="submit"
-                  disabled={savingCurrentGps}
-                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer whitespace-nowrap"
+                  disabled={savingCurrentGps || isBackgroundBlocked}
+                  aria-disabled={savingCurrentGps || isBackgroundBlocked}
+                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap ${
+                    isBackgroundBlocked
+                      ? 'opacity-45 cursor-not-allowed bg-gray-300 text-gray-600 pointer-events-none'
+                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
+                  }`}
                 >
-                  {savingCurrentGps ? 'Saving GPS...' : `Save as ${customPinCategory}`}
+                  {isBackgroundBlocked
+                    ? 'Locked in guide'
+                    : savingCurrentGps
+                    ? 'Saving GPS...'
+                    : `Save as ${customPinCategory}`}
                 </button>
               </div>
             </form>
@@ -2651,10 +2666,17 @@ function NearbyPlacesContent() {
 
                 <button
                   type="submit"
-                  disabled={resolvingAddress || pinningId === 'custom-spot'}
-                  className="px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 whitespace-nowrap"
+                  disabled={resolvingAddress || pinningId === 'custom-spot' || isBackgroundBlocked}
+                  aria-disabled={resolvingAddress || pinningId === 'custom-spot' || isBackgroundBlocked}
+                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap ${
+                    isBackgroundBlocked
+                      ? 'opacity-45 cursor-not-allowed bg-gray-300 text-gray-600 pointer-events-none'
+                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
+                  }`}
                 >
-                  {pinningId === 'custom-spot'
+                  {isBackgroundBlocked
+                    ? 'Locked in guide'
+                    : pinningId === 'custom-spot'
                     ? 'Saving...'
                     : previewDraftPlace
                     ? 'Confirm & pin'
@@ -3180,3 +3202,4 @@ export default function NearbyPlacesPage() {
     </Suspense>
   )
 }
+
