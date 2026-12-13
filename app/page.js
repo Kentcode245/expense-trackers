@@ -6,7 +6,6 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import FirstTimeTutorial from '@/components/FirstTimeTutorial'
 
-// Native Android WebView bridge helpers (window.AndroidApp @JavascriptInterface)
 function isAndroidBridgeAvailable() {
   return (
     typeof window !== 'undefined' &&
@@ -50,7 +49,6 @@ function requestNativeNotificationPermission() {
   return false
 }
 
-// Per-user storage keys so separate accounts don't overwrite each other's settings
 function getAndroidNotifKey(userId) {
   return userId ? `android_native_notifications_${userId}` : null
 }
@@ -80,7 +78,6 @@ function getTutorialStepKey(userId) {
 
 const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
 
-// Distance calculation utility (Haversine formula in meters)
 function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   const R = 6371e3
   const dLat = ((lat2 - lat1) * Math.PI) / 180
@@ -103,17 +100,16 @@ export default function Home() {
   const [profile, setProfile] = useState(null)
   const router = useRouter()
 
-  // Profile Review Modal State
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [isEditingName, setIsEditingName] = useState(false)
   const [nameInput, setNameInput] = useState('')
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (Steps 1 to 16; Step 8 on Home after goal deletion; tutorial_ended banner after Step 16)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
   const [step8Phase, setStep8Phase] = useState('nearby')
+  const [step15Phase, setStep15Phase] = useState('back_to_balance')
   const [tutorialCompletedBanner, setTutorialCompletedBanner] = useState(false)
   const [tutorialProgress, setTutorialProgress] = useState({
     hasIncome: false,
@@ -133,16 +129,21 @@ export default function Home() {
   const step4FooterRef = useRef(null)
   const savingsGoalsBannerRef = useRef(null)
   const backToBalanceBtnRef = useRef(null)
+  const monthlySpendingBtnRef = useRef(null)
   const nearbyBtnRef = useRef(null)
   const lastScrolledStepKeyRef = useRef('')
 
-  // Selected transaction for full details modal
   const [selectedTransaction, setSelectedTransaction] = useState(null)
 
   function isSectionLocked(section) {
     if (!tutorialActive) return false
     if (selectedTransaction && section === 'modal') return false
     if (tutorialStep === 8) return section !== 'nearby'
+    if (tutorialStep === 15) {
+      return step15Phase === 'back_to_balance'
+        ? section !== 'back_to_balance'
+        : section !== 'monthly_spending'
+    }
 
     const allowedByStep = {
       1: ['login'],
@@ -209,18 +210,21 @@ export default function Home() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
-    const completedParam = params.get('tutorial_ended') === '1'
+    const completedParam =
+      params.get('tutorial_completed') === '1' || params.get('tutorial_ended') === '1'
     const qTutorial = params.get('tutorial')
     const qStep = Number(params.get('step') || '0')
+    const qPhase = params.get('phase')
 
     if (completedParam) {
       setTutorialCompletedBanner(true)
       setTutorialActive(false)
+      localStorage.removeItem('frog_tutorial_pending_step')
+      localStorage.removeItem('frog_tutorial_phase')
       if (user?.id) {
         localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
         localStorage.removeItem(getTutorialStepKey(user.id))
       }
-      localStorage.removeItem('frog_tutorial_pending_step')
       return
     }
 
@@ -231,6 +235,12 @@ export default function Home() {
         setTutorialActive(true)
         setTutorialStep(8)
         setStep8Phase('nearby')
+      } else if (activeStep === 15) {
+        setTutorialActive(true)
+        setTutorialStep(15)
+        setStep15Phase(
+          qPhase || localStorage.getItem('frog_tutorial_phase') || 'back_to_balance'
+        )
       }
       return
     }
@@ -247,6 +257,8 @@ export default function Home() {
         '0'
     )
     const resolvedStep = qTutorial === '1' && qStep >= 1 && qStep <= 16 ? qStep : savedStep
+    const resolvedPhase =
+      qPhase || localStorage.getItem('frog_tutorial_phase') || 'back_to_balance'
 
     if (!done && [5, 6, 7].includes(resolvedStep)) {
       localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
@@ -254,9 +266,17 @@ export default function Home() {
     } else if (!done && resolvedStep >= 9 && resolvedStep <= 14) {
       localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
       router.replace(`/nearby?tutorial=1&step=${resolvedStep}`)
-    } else if (!done && [15, 16].includes(resolvedStep)) {
-      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
-      router.replace(`/spending?tutorial=1&step=${resolvedStep}`)
+    } else if (!done && resolvedStep === 15 && resolvedPhase === 'monthly_spending') {
+      setTutorialActive(true)
+      setTutorialStep(15)
+      setStep15Phase('monthly_spending')
+    } else if (!done && resolvedStep === 15) {
+      setTutorialActive(true)
+      setTutorialStep(15)
+      setStep15Phase('back_to_balance')
+    } else if (!done && resolvedStep === 16) {
+      localStorage.setItem(getTutorialStepKey(user.id), '16')
+      router.replace('/spending?tutorial=1&step=16')
     } else if (!done && resolvedStep === 8) {
       setTutorialActive(true)
       setTutorialStep(8)
@@ -279,14 +299,10 @@ export default function Home() {
     router.push('/auth')
   }
 
-  // All transactions (powers main balance & monthly spending chart)
   const [transactions, setTransactions] = useState([])
-
-  // Filtered transactions (powers search & filter history list)
   const [filteredTransactions, setFilteredTransactions] = useState([])
   const [showAllHistory, setShowAllHistory] = useState(false)
 
-  // Pinned locations for combined search dropdown
   const [savedPlaces, setSavedPlaces] = useState([])
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false)
   const searchBoxRef = useRef(null)
@@ -298,17 +314,14 @@ export default function Home() {
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0])
   const [loading, setLoading] = useState(false)
 
-  // Savings Goals Live State
   const [goals, setGoals] = useState([])
 
-  // Search & Streamlined Filter States
   const [searchQuery, setSearchQuery] = useState('')
   const [filterCategory, setFilterCategory] = useState('all')
   const [timePreset, setTimePreset] = useState('all')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
 
-  // In-App Toast Notification State
   const [toast, setToast] = useState(null)
 
   const showToast = (message, title = 'Success', iconSrc = FROG_TOAST_LOGO) => {
@@ -318,7 +331,6 @@ export default function Home() {
     }, 3000)
   }
 
-  // Settings, Theme & GPS Toggle State — Synced per user when logged in
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isGpsEnabled, setIsGpsEnabled] = useState(() => readGpsPreference(null))
   const [isGpsPromptOpen, setIsGpsPromptOpen] = useState(false)
@@ -353,8 +365,10 @@ export default function Home() {
     setTutorialCompletedBanner(false)
     setTutorialStep(1)
     setStep8Phase('nearby')
+    setStep15Phase('back_to_balance')
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
+      localStorage.removeItem('frog_tutorial_phase')
       if (user?.id) {
         localStorage.setItem(getTutorialStepKey(user.id), '1')
       }
@@ -384,17 +398,19 @@ export default function Home() {
     lastScrolledStepKeyRef.current = ''
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
+      localStorage.removeItem('frog_tutorial_phase')
       if (user?.id) {
         localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
         localStorage.removeItem(getTutorialStepKey(user.id))
       }
     }
-    showToast('Walkthrough completed!', 'FroggyBank Guide Finished')
+    showToast('Tutorial completed!', 'FroggyBank Guide Finished')
   }
 
   const prepareStep5Navigation = () => {
     if (typeof window !== 'undefined') {
       localStorage.setItem('frog_tutorial_pending_step', '5')
+      localStorage.removeItem('frog_tutorial_phase')
       if (user?.id) {
         localStorage.setItem(getTutorialStepKey(user.id), '5')
         localStorage.removeItem(`frog_tutorial_done_${user.id}`)
@@ -405,6 +421,7 @@ export default function Home() {
   const prepareStep9Navigation = () => {
     if (typeof window !== 'undefined') {
       localStorage.setItem('frog_tutorial_pending_step', '9')
+      localStorage.removeItem('frog_tutorial_phase')
       if (user?.id) {
         localStorage.setItem(getTutorialStepKey(user.id), '9')
         localStorage.removeItem(`frog_tutorial_done_${user.id}`)
@@ -425,7 +442,29 @@ export default function Home() {
     router.push('/nearby?tutorial=1&step=9')
   }
 
-  // Force 1 income first, then automatically switch to 1 expense in Step 1
+  const handleConfirmBackToBalanceStep15 = () => {
+    setStep15Phase('monthly_spending')
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('frog_tutorial_pending_step', '15')
+      localStorage.setItem('frog_tutorial_phase', 'monthly_spending')
+      if (user?.id) {
+        localStorage.setItem(getTutorialStepKey(user.id), '15')
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setTimeout(() => {
+      monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 120)
+  }
+
+  const handleStep15Action = () => {
+    if (step15Phase === 'back_to_balance') {
+      handleConfirmBackToBalanceStep15()
+      return
+    }
+    router.push(`/spending?currency=${currency}&tutorial=1&step=15`)
+  }
+
   useEffect(() => {
     if (!tutorialActive || tutorialStep !== 1) return
 
@@ -442,14 +481,13 @@ export default function Home() {
     }
   }, [tutorialActive, tutorialStep, tutorialProgress.hasIncome, tutorialProgress.hasExpense, type])
 
-  // Scroll to new instruction ONLY when tutorialActive or tutorialStep changes (never while typing)
   useEffect(() => {
     if (!tutorialActive) {
       lastScrolledStepKeyRef.current = ''
       return
     }
 
-    const stepKey = `${tutorialStep}-${step8Phase}`
+    const stepKey = `${tutorialStep}-${step8Phase}-${step15Phase}`
     if (lastScrolledStepKeyRef.current === stepKey) return
     lastScrolledStepKeyRef.current = stepKey
 
@@ -459,6 +497,12 @@ export default function Home() {
           backToBalanceBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
         } else if (nearbyBtnRef.current) {
           nearbyBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      } else if (tutorialStep === 15) {
+        if (step15Phase === 'back_to_balance' && backToBalanceBtnRef.current) {
+          backToBalanceBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        } else if (monthlySpendingBtnRef.current) {
+          monthlySpendingBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
         }
       } else if (tutorialStep === 5 && savingsGoalsBannerRef.current) {
         savingsGoalsBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -470,9 +514,8 @@ export default function Home() {
     }, 120)
 
     return () => clearTimeout(timer)
-  }, [tutorialActive, tutorialStep, step8Phase])
+  }, [tutorialActive, tutorialStep, step8Phase, step15Phase])
 
-  // When user clicks the instruction card, scroll to the current task
   const handleInstructionCardClick = () => {
     if (!tutorialActive) return
 
@@ -499,6 +542,12 @@ export default function Home() {
         backToBalanceBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else {
         nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    } else if (tutorialStep === 15) {
+      if (step15Phase === 'back_to_balance') {
+        backToBalanceBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else {
+        monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
     }
   }
@@ -1407,6 +1456,9 @@ export default function Home() {
 
   const isStep5GoalsTarget = tutorialActive && tutorialStep === 5
   const isStep8NearbyTarget = tutorialActive && tutorialStep === 8
+  const isStep15Target = tutorialActive && tutorialStep === 15
+  const isStep15BackToBalance = isStep15Target && step15Phase === 'back_to_balance'
+  const isStep15MonthlySpending = isStep15Target && step15Phase === 'monthly_spending'
 
   return (
     <div
@@ -1414,13 +1466,18 @@ export default function Home() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {/* Full-screen tap shield on Step 5 or Step 8 so only the allowed control can be tapped */}
-      {(isStep5GoalsTarget || isStep8NearbyTarget) && (
+      {(isStep5GoalsTarget || isStep8NearbyTarget || isStep15Target) && (
         <div
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            if (isStep8NearbyTarget) {
+            if (isStep15Target) {
+              if (isStep15BackToBalance) {
+                backToBalanceBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              } else {
+                monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }
+            } else if (isStep8NearbyTarget) {
               if (step8Phase === 'back_to_balance') {
                 backToBalanceBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
               } else {
@@ -1436,7 +1493,6 @@ export default function Home() {
       )}
 
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        {/* Tutorial Ends Card when returning from Step 16 */}
         {tutorialCompletedBanner && (
           <div
             className={`rounded-3xl p-4 border-2 shadow-lg flex items-start justify-between gap-3 ${
@@ -1447,9 +1503,9 @@ export default function Home() {
           >
             <div className="space-y-1 min-w-0">
               <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#ccf244] text-[#1a2e05]">
-                Tutorial ends ✓
+                Tutorial completed ✓
               </span>
-              <h2 className="text-sm font-bold">Tutorial ends</h2>
+              <h2 className="text-sm font-bold">Tutorial completed</h2>
               <p className={`text-xs ${isDark ? 'text-gray-300' : 'text-[#465a12]'}`}>
                 You&apos;re back on the main dashboard with full access to balances, goals, and nearby pins.
               </p>
@@ -1464,7 +1520,6 @@ export default function Home() {
           </div>
         )}
 
-        {/* Header Section */}
         <header className="flex justify-between items-start gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2 truncate">
@@ -1512,16 +1567,16 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Guided Walkthrough Card (Steps 1–3 and Step 8 on Home) */}
         <div
           ref={tutorialCardRef}
-          className={isStep8NearbyTarget ? 'relative z-40' : ''}
+          className={isStep8NearbyTarget || isStep15Target ? 'relative z-40' : ''}
         >
           <FirstTimeTutorial
             userId={user?.id}
-            active={tutorialActive && (tutorialStep < 4 || tutorialStep === 8)}
+            active={tutorialActive && (tutorialStep < 4 || tutorialStep === 8 || tutorialStep === 15)}
             step={tutorialStep}
             step8Phase={step8Phase}
+            step15Phase={step15Phase}
             isDark={isDark}
             progress={tutorialProgress}
             refs={{
@@ -1530,17 +1585,17 @@ export default function Home() {
               searchInputRef,
               footerInstructionRef: step4FooterRef,
               backToBalanceBtnRef,
+              monthlySpendingBtnRef,
               nearbyBtnRef,
             }}
             onInstructionClick={handleInstructionCardClick}
-            onActionClick={handleStep8Action}
+            onActionClick={tutorialStep === 15 ? handleStep15Action : handleStep8Action}
             onStart={handleStartTutorial}
             onComplete={handleCompleteTutorial}
             onReset={handleStartTutorial}
           />
         </div>
 
-        {/* Instant Search Bar with Integrated Nearby Button & Differentiated Dropdown */}
         <div
           ref={searchBoxRef}
           className={`relative transition-opacity ${
@@ -1690,13 +1745,22 @@ export default function Home() {
           )}
         </div>
 
-        {/* Top Badges */}
+        {/* Top Badges: Currency & Monthly Spending */}
         <div
           className={`grid grid-cols-2 gap-3.5 transition-opacity ${
-            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep15MonthlySpending
+              ? 'relative z-40'
+              : tutorialActive
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
-          <div className="relative min-w-0" ref={dropdownRef}>
+          <div
+            className={`relative min-w-0 ${
+              isStep15MonthlySpending ? 'pointer-events-none opacity-45 select-none' : ''
+            }`}
+            ref={dropdownRef}
+          >
             <button
               type="button"
               onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
@@ -1768,9 +1832,16 @@ export default function Home() {
           </div>
 
           <Link
-            href={`/spending?currency=${currency}`}
+            ref={monthlySpendingBtnRef}
+            href={
+              isStep15MonthlySpending
+                ? `/spending?currency=${currency}&tutorial=1&step=15`
+                : `/spending?currency=${currency}`
+            }
             className={`w-full min-w-0 backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center gap-2.5 text-left transition-all cursor-pointer group ${
-              isDark
+              isStep15MonthlySpending
+                ? 'relative z-50 ring-4 ring-[#ccf244] bg-[#ccf244] text-[#1a2e05] font-extrabold scale-105'
+                : isDark
                 ? 'bg-[#1e2723]/90 border-gray-800 hover:bg-[#28342f]'
                 : 'bg-white/85 border-gray-100 hover:bg-white'
             }`}
@@ -1786,14 +1857,22 @@ export default function Home() {
             <div className="min-w-0 leading-tight">
               <p
                 className={`text-xs font-semibold ${
-                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
+                  isStep15MonthlySpending
+                    ? 'text-[#1a2e05] font-extrabold'
+                    : isDark
+                    ? 'group-hover:text-emerald-400'
+                    : 'group-hover:text-emerald-800'
                 }`}
               >
                 Monthly
               </p>
               <p
                 className={`text-xs font-semibold ${
-                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
+                  isStep15MonthlySpending
+                    ? 'text-[#1a2e05] font-extrabold'
+                    : isDark
+                    ? 'group-hover:text-emerald-400'
+                    : 'group-hover:text-emerald-800'
                 }`}
               >
                 spending
@@ -1805,7 +1884,11 @@ export default function Home() {
         {/* Balance Card */}
         <div
           className={`bg-[#ccf244] rounded-3xl p-5 shadow-md shadow-lime-900/10 text-[#1a2e05] transition-all ${
-            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep15BackToBalance
+              ? 'relative z-40 ring-4 ring-white'
+              : tutorialActive
+              ? 'pointer-events-none opacity-45 select-none'
+              : ''
           }`}
         >
           <div className="flex justify-between items-center text-xs font-medium text-[#465a12] mb-2">
@@ -1813,12 +1896,20 @@ export default function Home() {
               ref={backToBalanceBtnRef}
               type="button"
               onClick={() => {
+                if (isStep15BackToBalance) {
+                  handleConfirmBackToBalanceStep15()
+                  return
+                }
                 setStep8Phase('nearby')
                 nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
               }}
-              className="text-left hover:underline cursor-pointer"
+              className={`text-left hover:underline cursor-pointer ${
+                isStep15BackToBalance
+                  ? 'relative z-50 px-2.5 py-1 rounded-xl bg-[#1c2a23] text-[#ccf244] font-extrabold shadow-sm'
+                  : ''
+              }`}
             >
-              Available balance
+              {isStep15BackToBalance ? '← Back to Balance' : 'Available balance'}
             </button>
             <div className="flex items-center gap-1 whitespace-nowrap">
               <span>{currentMonthLabel}</span>
@@ -1872,7 +1963,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Savings Goals Banner (Target for Step 5: forced click on Goals -> above tap shield) */}
+        {/* Savings Goals Banner */}
         <div
           ref={savingsGoalsBannerRef}
           className={`scroll-mt-6 space-y-2.5 transition-opacity ${
@@ -1991,7 +2082,6 @@ export default function Home() {
           </Link>
         </div>
 
-        {/* New Transaction Form Section */}
         <div
           ref={loginContainerRef}
           className={`space-y-3.5 pt-2 scroll-mt-6 transition-opacity ${
@@ -2068,188 +2158,245 @@ export default function Home() {
                 <span>{currency}</span>
               </div>
               <div
-                className={`rounded-2xl px-4 py-3 flex items-center gap-2.5 border ${
-                  isDark ? 'bg-[#151c19] border-transparent' : 'bg-[#f8f9f5] border-transparent'
+                className={`rounded-2xl px-4 py-3 flex items-center gap-2.5 border border-transparent focus-within:border-emerald-500/50 transition-all ${
+                  isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
                 }`}
               >
-                <span className="text-gray-400 font-medium text-lg shrink-0">{currentSymbol}</span>
+                <span className="text-sm font-semibold text-gray-400 shrink-0">{currentSymbol}</span>
                 <input
                   type="number"
                   step="0.01"
-                  min="0"
                   placeholder="0.00"
                   value={amount}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    if (val === '' || parseFloat(val) >= 0) setAmount(val)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === '-' || e.key === 'e') e.preventDefault()
-                  }}
-                  className={`w-full min-w-0 bg-transparent text-2xl font-bold tabular-nums focus:outline-none ${
+                  onChange={(e) => setAmount(e.target.value)}
+                  required
+                  className={`w-full min-w-0 text-sm font-semibold bg-transparent focus:outline-none tabular-nums ${
                     isDark ? 'text-white' : 'text-gray-900'
                   }`}
-                  required
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="min-w-0">
-                <label className="block text-xs text-gray-400 font-medium mb-1.5">Category</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  disabled={type === 'income'}
-                  className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs font-semibold focus:outline-none ${
-                    isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
-                  } ${type === 'income' ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  {type === 'income' ? (
-                    <option value="Income">Income</option>
-                  ) : (
-                    <>
-                      <option value="Groceries">Groceries</option>
-                      <option value="Food & drink">Food & drink</option>
-                      <option value="Transport">Transport</option>
-                      <option value="Utilities">Utilities</option>
-                      <option value="Housing">Housing</option>
-                      <option value="Entertainment">Entertainment</option>
-                      <option value="Savings Goals">Savings Goals</option>
-                    </>
-                  )}
-                </select>
+            {type === 'expense' && (
+              <div>
+                <span className="block text-xs text-gray-400 mb-1.5 font-medium">Category</span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {[
+                    { name: 'Groceries', icon: '🧺' },
+                    { name: 'Food & drink', icon: '☕' },
+                    { name: 'Transport', icon: '🚆' },
+                    { name: 'Utilities', icon: '⚡' },
+                    { name: 'Housing', icon: '🏠' },
+                    { name: 'Entertainment', icon: '🎟️' },
+                  ].map((item) => {
+                    const isSelected = category === item.name
+                    return (
+                      <button
+                        key={item.name}
+                        type="button"
+                        onClick={() => setCategory(item.name)}
+                        className={`px-3 py-2.5 rounded-2xl text-xs font-medium flex items-center gap-2 transition-all border cursor-pointer ${
+                          isSelected
+                            ? isDark
+                              ? 'bg-[#2a3832] border-emerald-500 text-white font-semibold'
+                              : 'bg-[#e8f0eb] border-emerald-700/40 text-gray-900 font-semibold'
+                            : isDark
+                            ? 'bg-[#151c19] border-transparent text-gray-400 hover:bg-[#1a221e]'
+                            : 'bg-[#f8f9f5] border-transparent text-gray-600 hover:bg-gray-100/70'
+                        }`}
+                      >
+                        <span className="text-sm shrink-0">{item.icon}</span>
+                        <span className="truncate">{item.name}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
+            )}
 
-              <div className="min-w-0">
-                <label className="block text-xs text-gray-400 font-medium mb-1.5">Date</label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs font-semibold tabular-nums focus:outline-none ${
-                    isDark ? 'bg-[#151c19] text-gray-200 scheme-dark' : 'bg-[#f8f9f5] text-gray-700'
-                  }`}
-                />
-              </div>
+            <div>
+              <span className="block text-xs text-gray-400 mb-1.5 font-medium">Note</span>
+              <input
+                type="text"
+                placeholder="What was this for? (e.g. Nasi Lemak)"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                required
+                className={`w-full px-4 py-3 rounded-2xl text-xs border border-transparent focus:border-emerald-500/50 focus:outline-none ${
+                  isDark
+                    ? 'bg-[#151c19] text-white placeholder-gray-500'
+                    : 'bg-[#f8f9f5] text-gray-900 placeholder-gray-400'
+                }`}
+              />
             </div>
 
             <div>
-              <label className="block text-xs text-gray-400 font-medium mb-1.5">Description</label>
+              <span className="block text-xs text-gray-400 mb-1.5 font-medium">Date</span>
               <input
-                type="text"
-                placeholder={type === 'income' ? 'eg. October salary' : 'eg. Weekly groceries'}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs placeholder-gray-400 focus:outline-none ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
-                }`}
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
                 required
+                className={`w-full px-4 py-3 rounded-2xl text-xs border border-transparent focus:border-emerald-500/50 focus:outline-none ${
+                  isDark ? 'bg-[#151c19] text-white' : 'bg-[#f8f9f5] text-gray-900'
+                }`}
               />
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className={`w-full py-3.5 rounded-2xl text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer ${
+              className={`w-full py-3.5 px-4 rounded-2xl font-semibold text-xs shadow-sm transition-all cursor-pointer ${
                 isDark
-                  ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d]'
-                  : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                  ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c] disabled:opacity-50'
+                  : 'bg-[#1c2a23] text-white hover:bg-[#293d33] disabled:opacity-50'
               }`}
             >
-              {loading ? 'Adding...' : `+ Add ${type}`}
+              {loading ? 'Saving...' : 'Save transaction'}
             </button>
           </form>
         </div>
 
-        {/* Transaction History Section */}
         <div
           ref={historySectionRef}
           className={`space-y-3.5 pt-2 scroll-mt-6 transition-opacity ${
             isSectionLocked('history') ? 'pointer-events-none opacity-45 select-none' : ''
           }`}
         >
-          <div className="flex justify-between items-center">
-            <h3 className="text-lg font-medium tracking-tight">Transaction history</h3>
-            <span className="text-xs text-gray-400 tabular-nums">
-              {filteredTransactions.length} found
-            </span>
+          <div className="flex justify-between items-center gap-2">
+            <h3 className="text-lg font-medium tracking-tight">Recent history</h3>
+            <div className="flex items-center gap-2 shrink-0">
+              {tutorialActive && tutorialStep === 4 && (
+                <span className="px-2.5 py-1 rounded-full bg-[#ccf244] text-[#1a2e05] text-[10px] font-bold">
+                  Step 4: Delete records
+                </span>
+              )}
+              <span className="text-xs text-gray-400">{filteredTransactions.length} entries</span>
+            </div>
           </div>
 
           <div
             className={`rounded-3xl p-4 border shadow-sm space-y-3 ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
+              tutorialActive && (tutorialStep === 2 || tutorialStep === 4)
+                ? 'ring-2 ring-[#ccf244]'
+                : ''
+            } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <select
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
+            <div className="grid grid-cols-2 gap-2.5">
+              <div
+                className={`rounded-2xl px-3 py-2 border ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-transparent'
                 }`}
               >
-                <option value="all">All Categories</option>
-                <option value="Income">Income</option>
-                <option value="Groceries">Groceries</option>
-                <option value="Food & drink">Food & drink</option>
-                <option value="Transport">Transport</option>
-                <option value="Utilities">Utilities</option>
-                <option value="Housing">Housing</option>
-                <option value="Entertainment">Entertainment</option>
-                <option value="Savings Goals">Savings Goals</option>
-              </select>
+                <span className="block text-[10px] text-gray-400 mb-0.5">Category</span>
+                <select
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  className={`w-full min-w-0 text-xs font-medium bg-transparent focus:outline-none cursor-pointer ${
+                    isDark ? 'text-gray-200' : 'text-gray-700'
+                  }`}
+                >
+                  <option value="all" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    All categories
+                  </option>
+                  <option value="Groceries" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Groceries
+                  </option>
+                  <option value="Food & drink" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Food &amp; drink
+                  </option>
+                  <option value="Transport" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Transport
+                  </option>
+                  <option value="Utilities" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Utilities
+                  </option>
+                  <option value="Housing" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Housing
+                  </option>
+                  <option value="Entertainment" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Entertainment
+                  </option>
+                  <option value="Savings Goals" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Savings Goals
+                  </option>
+                  <option value="Income" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Income
+                  </option>
+                </select>
+              </div>
 
-              <select
-                value={timePreset}
-                onChange={(e) => handleTimePresetChange(e.target.value)}
-                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
+              <div
+                className={`rounded-2xl px-3 py-2 border ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-transparent'
                 }`}
               >
-                <option value="all">All Time</option>
-                <option value="this_month">This Month</option>
-                <option value="last_month">Last Month</option>
-                <option value="last_30">Last 30 Days</option>
-                <option value="custom">Custom Range...</option>
-              </select>
+                <span className="block text-[10px] text-gray-400 mb-0.5">Period</span>
+                <select
+                  value={timePreset}
+                  onChange={(e) => handleTimePresetChange(e.target.value)}
+                  className={`w-full min-w-0 text-xs font-medium bg-transparent focus:outline-none cursor-pointer ${
+                    isDark ? 'text-gray-200' : 'text-gray-700'
+                  }`}
+                >
+                  <option value="all" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    All time
+                  </option>
+                  <option value="this_month" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    This month
+                  </option>
+                  <option value="last_month" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Last month
+                  </option>
+                  <option value="last_30" className={isDark ? 'bg-[#1e2723]' : 'bg-white'}>
+                    Last 30 days
+                  </option>
+                </select>
+              </div>
             </div>
 
-            {timePreset === 'custom' && (
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <div className="min-w-0">
-                  <label className="block text-[10px] text-gray-400 mb-1 font-medium">
-                    From Date
-                  </label>
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className={`w-full min-w-0 px-2.5 py-2 rounded-xl text-xs tabular-nums border border-transparent focus:outline-none ${
-                      isDark ? 'bg-[#151c19] text-gray-200 scheme-dark' : 'bg-[#f8f9f5] text-gray-700'
-                    }`}
-                  />
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[10px] text-gray-400 mb-1 font-medium">To Date</label>
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className={`w-full min-w-0 px-2.5 py-2 rounded-xl text-xs tabular-nums border border-transparent focus:outline-none ${
-                      isDark ? 'bg-[#151c19] text-gray-200 scheme-dark' : 'bg-[#f8f9f5] text-gray-700'
-                    }`}
-                  />
-                </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+              <div
+                className={`rounded-2xl px-3 py-2 border ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-transparent'
+                }`}
+              >
+                <span className="block text-[10px] text-gray-400 mb-0.5">From date</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setTimePreset('custom')
+                    setStartDate(e.target.value)
+                  }}
+                  className={`w-full min-w-0 text-xs font-medium bg-transparent focus:outline-none ${
+                    isDark ? 'text-gray-200' : 'text-gray-700'
+                  }`}
+                />
               </div>
-            )}
 
-            {(searchQuery ||
-              filterCategory !== 'all' ||
-              timePreset !== 'all' ||
-              startDate ||
-              endDate) && (
-              <div className="text-right pt-1">
+              <div
+                className={`rounded-2xl px-3 py-2 border ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-transparent'
+                }`}
+              >
+                <span className="block text-[10px] text-gray-400 mb-0.5">To date</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setTimePreset('custom')
+                    setEndDate(e.target.value)
+                  }}
+                  className={`w-full min-w-0 text-xs font-medium bg-transparent focus:outline-none ${
+                    isDark ? 'text-gray-200' : 'text-gray-700'
+                  }`}
+                />
+              </div>
+            </div>
+
+            {(searchQuery || filterCategory !== 'all' || startDate || endDate) && (
+              <div className="flex justify-end pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -2259,523 +2406,248 @@ export default function Home() {
                     setStartDate('')
                     setEndDate('')
                   }}
-                  className="text-[11px] font-semibold text-emerald-500 hover:underline cursor-pointer"
+                  className={`text-xs font-medium hover:underline cursor-pointer ${
+                    isDark ? 'text-emerald-400' : 'text-emerald-800'
+                  }`}
                 >
-                  Clear all filters ↺
+                  Clear filters
                 </button>
               </div>
             )}
-          </div>
 
-          <div
-            className={`rounded-3xl px-4 py-3 border shadow-sm ${
-              tutorialActive && (tutorialStep === 2 || tutorialStep === 4)
-                ? 'ring-2 ring-[#ccf244]'
-                : ''
-            } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
-          >
-            {filteredTransactions.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-6">
-                No matching transactions found.
-              </p>
-            ) : (
-              <>
-                <div className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'}`}>
-                  {visibleTransactions.map((t) => {
-                    const convertedAmount = Number(t.amount) * currentRate
-                    return (
-                      <div
-                        key={t.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => handleOpenTransactionDetail(t)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            handleOpenTransactionDetail(t)
-                          }
-                        }}
-                        className={`py-3.5 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-[#24302b]' : 'hover:bg-[#f8f9f5]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div
-                            className={`w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0 ${
-                              isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
-                            }`}
-                          >
-                            {getCategoryIcon(t.category, t.type)}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`text-xs font-semibold truncate ${
-                                isDark ? 'text-gray-200' : 'text-gray-800'
-                              }`}
-                            >
-                              {t.description}
-                            </p>
-                            <p className="text-[10px] text-gray-400 mt-0.5 truncate">
-                              {t.category || 'General'} ·{' '}
-                              {new Date(t.created_at).toLocaleDateString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                              })}
-                            </p>
-                          </div>
+            <div className="divide-y divide-gray-100/10 pt-1">
+              {filteredTransactions.length === 0 ? (
+                <p className="text-xs text-gray-400 text-center py-6">
+                  No transactions match your current filter.
+                </p>
+              ) : (
+                visibleTransactions.map((t) => {
+                  const isInc = t.type === 'income'
+                  const formattedDate = new Date(t.created_at).toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                  const convertedAmt = Math.abs(Number(t.amount) * currentRate)
+
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => handleOpenTransactionDetail(t)}
+                      className={`py-3.5 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-3 transition-colors cursor-pointer group ${
+                        isDark ? 'hover:bg-[#28342f]' : 'hover:bg-gray-50/80'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-10 h-10 rounded-full flex items-center justify-center text-base shrink-0 ${
+                            isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
+                          }`}
+                        >
+                          {getCategoryIcon(t.category, t.type)}
                         </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`text-xs font-bold tabular-nums whitespace-nowrap ${
-                              t.type === 'income'
-                                ? isDark
-                                  ? 'text-emerald-400'
-                                  : 'text-emerald-700'
-                                : isDark
-                                ? 'text-rose-400'
-                                : 'text-rose-600'
+                        <div className="min-w-0">
+                          <p
+                            className={`text-xs font-semibold truncate ${
+                              isDark ? 'text-gray-200' : 'text-gray-800'
                             }`}
                           >
-                            {t.type === 'income' ? '+' : '-'}
-                            {currentSymbol}
-                            {Math.abs(convertedAmount).toFixed(2)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleDelete(t.id)
-                            }}
-                            aria-label={`Delete ${t.description}`}
-                            title="Delete transaction"
-                            className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                              isDark
-                                ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
-                                : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
-                            }`}
-                          >
-                            ✕
-                          </button>
+                            {t.description}
+                          </p>
+                          <p className="text-[11px] text-gray-400 mt-0.5 truncate">
+                            {t.category || 'General'} · {formattedDate}
+                          </p>
                         </div>
                       </div>
-                    )
-                  })}
-                </div>
 
-                {filteredTransactions.length > INITIAL_HISTORY_LIMIT && (
-                  <div
-                    className={`pt-3 mt-1 border-t text-center ${
-                      isDark ? 'border-gray-800' : 'border-gray-100'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setShowAllHistory((prev) => !prev)}
-                      className={`w-full py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
-                        isDark
-                          ? 'bg-[#151c19] text-emerald-400 hover:bg-[#28342f]'
-                          : 'bg-[#f8f9f5] text-emerald-800 hover:bg-[#eef1ea]'
-                      }`}
-                    >
-                      {showAllHistory
-                        ? 'Show less'
-                        : `View more (${remainingTransactionsCount} more)`}
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span
+                          className={`text-xs font-bold tabular-nums whitespace-nowrap ${
+                            isInc
+                              ? isDark
+                                ? 'text-emerald-400'
+                                : 'text-emerald-700'
+                              : isDark
+                              ? 'text-gray-100'
+                              : 'text-gray-900'
+                          }`}
+                        >
+                          {isInc ? '+' : '−'}
+                          {currentSymbol}
+                          {convertedAmt.toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
 
-          <div className="text-center pt-1">
-            <p className="text-[11px] text-gray-400 flex items-center justify-center gap-1 font-medium">
-              <span>✓</span> You&apos;re all caught up.
-            </p>
-          </div>
-        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleDelete(t.id)
+                          }}
+                          className="text-gray-400 hover:text-rose-500 text-xs p-1 transition-colors cursor-pointer"
+                          title="Delete transaction"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
 
-        {/* Footer with Step 4 Instruction */}
-        <footer
-          ref={step4FooterRef}
-          className={`mt-6 pt-3 border-t text-[10px] transition-opacity ${
-            tutorialActive && tutorialStep !== 4
-              ? 'pointer-events-none opacity-45 select-none'
-              : ''
-          } ${
-            isDark
-              ? 'border-gray-800/70 text-gray-500/80'
-              : 'border-gray-200/80 text-gray-400'
-          }`}
-        >
-          {tutorialActive && tutorialStep === 4 && (
-            <div
-              onClick={handleInstructionCardClick}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => e.key === 'Enter' && handleInstructionCardClick()}
-              className={`mb-4 p-4 rounded-2xl border-2 text-left space-y-2 shadow-lg cursor-pointer ${
-                isDark
-                  ? 'bg-[#1e2723] border-[#ccf244] text-gray-100'
-                  : 'bg-white border-[#ccf244] text-gray-900'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ccf244] text-[#1a2e05]">
-                  FROGGYBANK · STEP 4 OF 16
-                </span>
+            {filteredTransactions.length > INITIAL_HISTORY_LIMIT && (
+              <div className="pt-2">
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleCompleteTutorial()
-                  }}
-                  className="text-[11px] text-gray-400 hover:text-gray-200 cursor-pointer"
+                  onClick={() => setShowAllHistory((prev) => !prev)}
+                  className={`w-full py-2.5 px-4 rounded-2xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    isDark
+                      ? 'bg-[#151c19] border-gray-800 text-gray-200 hover:bg-[#1e2723]'
+                      : 'bg-[#f8f9f5] border-gray-200 text-gray-700 hover:bg-gray-100'
+                  }`}
                 >
-                  Skip guide
+                  {showAllHistory
+                    ? `Show less (latest ${INITIAL_HISTORY_LIMIT})`
+                    : `Show more (${remainingTransactionsCount} more)`}
                 </button>
               </div>
-              <p className="text-xs font-bold">
-                1. Clear filter FIRST · 2. Delete all transaction records
-              </p>
-              <p className="text-[11px] text-gray-400 leading-relaxed">
-                Clear any active search/category/date filter first so no entries stay hidden, then delete all transaction records ({transactions.length} remaining) to unlock Step 5 on Savings Goals.
-              </p>
-            </div>
-          )}
+            )}
 
-          <div className="text-center">
-            <a
-              href="https://github.com/Kentcode245/expense-trackers/blob/main/LICENSE"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`inline-block py-1 underline decoration-dotted underline-offset-2 ${
-                isDark ? 'hover:text-gray-300' : 'hover:text-gray-600'
-              }`}
-            >
-              Open Source Licenses
-            </a>
-          </div>
-        </footer>
-      </main>
-
-      {/* Profile Review Modal */}
-      {isProfileOpen && (
-        <div
-          onClick={() => setIsProfileOpen(false)}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 transition-all ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base shrink-0 bg-[#ccf244] text-[#1a2e05]">
-                  {mounted ? userInitials : 'U'}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Profile Review
-                  </p>
-                  <p className="text-xs text-gray-400 mt-0.5 truncate">
-                    {mounted ? formattedMemberSince : 'Member'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setIsProfileOpen(false)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
-                  isDark
-                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close profile review"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-                    Display Name
-                  </label>
-                  {!isEditingName && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNameInput(displayName)
-                        setIsEditingName(true)
-                      }}
-                      className="text-[11px] font-semibold text-emerald-500 hover:underline cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                  )}
-                </div>
-
-                {isEditingName ? (
-                  <form onSubmit={handleSaveDisplayName} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={nameInput}
-                      onChange={(e) => setNameInput(e.target.value)}
-                      placeholder="Enter display name"
-                      className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl text-xs font-semibold border focus:outline-none ${
-                        isDark
-                          ? 'bg-[#151c19] border-emerald-700 text-white'
-                          : 'bg-[#f8f9f5] border-emerald-400 text-gray-900'
-                      }`}
-                      autoFocus
-                      required
-                    />
-                    <button
-                      type="submit"
-                      disabled={savingProfile}
-                      className="px-3.5 py-2.5 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-50 cursor-pointer shrink-0"
-                    >
-                      {savingProfile ? '...' : 'Save'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingName(false)}
-                      className={`px-2.5 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer shrink-0 ${
-                        isDark
-                          ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                ) : (
-                  <div
-                    className={`px-3.5 py-3 rounded-2xl border flex items-center justify-between ${
-                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                    }`}
-                  >
-                    <span className="text-xs font-semibold truncate">{displayName}</span>
-                    <span className="text-[11px] text-gray-400 shrink-0">✎</span>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-2">
-                  Status
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {ROLE_OPTIONS.map((roleOpt) => {
-                    const active = roleStatus === roleOpt
-                    return (
-                      <button
-                        key={roleOpt}
-                        type="button"
-                        onClick={() => handleSelectRoleStatus(roleOpt)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                          active
-                            ? 'bg-[#ccf244] text-[#1a2e05] shadow-2xs'
-                            : isDark
-                            ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
-                            : 'bg-[#f5f6f2] text-gray-600 hover:bg-gray-200/70'
-                        }`}
-                      >
-                        {roleOpt}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
+            {tutorialActive && tutorialStep === 4 && (
               <div
-                className={`rounded-2xl p-3.5 border space-y-2.5 ${
-                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                }`}
-              >
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Email Address
-                  </p>
-                  <p className="text-xs font-semibold mt-0.5 truncate">
-                    {mounted ? user?.email || '—' : '—'}
-                  </p>
-                </div>
-
-                <div className="pt-2 border-t border-gray-700/20">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Member Since
-                  </p>
-                  <p className="text-xs font-semibold mt-0.5">
-                    {mounted
-                      ? user?.created_at
-                        ? new Date(user.created_at).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })
-                        : '—'
-                      : '—'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-1 text-right">
-              <button
-                type="button"
-                onClick={() => setIsProfileOpen(false)}
-                className={`px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                ref={step4FooterRef}
+                className={`mt-3 p-3.5 rounded-2xl border-2 space-y-1.5 ${
                   isDark
-                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
-                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                    ? 'bg-[#151c19] border-[#ccf244] text-white'
+                    : 'bg-[#f7fce8] border-[#b2db2a] text-[#1a2e05]'
                 }`}
               >
-                Done
-              </button>
-            </div>
+                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#ccf244] text-[#1a2e05]">
+                  FroggyBank · Step 4 of 16 · Delete Entries
+                </span>
+                <p className="text-xs font-bold">
+                  Tap a transaction to view details, then click ✕ to delete entries until Recent history is empty ({filteredTransactions.length} left).
+                </p>
+              </div>
+            )}
           </div>
         </div>
-      )}
+      </main>
 
-      {/* Transaction Details Modal */}
+      {/* Transaction Detail Modal */}
       {selectedTransaction && (
         <div
           onClick={handleCloseTransactionDetail}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
+            className={`w-full max-w-sm rounded-3xl p-6 border shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-200 ${
+              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex justify-between items-start gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
-                    isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
+                    isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
                   }`}
                 >
                   {getCategoryIcon(selectedTransaction.category, selectedTransaction.type)}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                    Transaction Details
-                  </p>
-                  <p
-                    className={`text-lg font-bold tabular-nums mt-0.5 ${
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
                       selectedTransaction.type === 'income'
                         ? isDark
-                          ? 'text-emerald-400'
-                          : 'text-emerald-700'
+                          ? 'bg-emerald-950 text-emerald-300'
+                          : 'bg-emerald-100 text-emerald-800'
                         : isDark
-                        ? 'text-rose-400'
-                        : 'text-rose-600'
+                        ? 'bg-rose-950 text-rose-300'
+                        : 'bg-rose-100 text-rose-800'
                     }`}
                   >
-                    {selectedTransaction.type === 'income' ? '+' : '-'}
-                    {currentSymbol}
-                    {Math.abs(Number(selectedTransaction.amount) * currentRate).toFixed(2)}
-                  </p>
+                    {selectedTransaction.type}
+                  </span>
+                  <h3 className="text-base font-bold mt-1 truncate">
+                    {selectedTransaction.description}
+                  </h3>
                 </div>
               </div>
-
               <button
                 type="button"
                 onClick={handleCloseTransactionDetail}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
-                  isDark
-                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close transaction details"
+                className="text-gray-400 hover:text-gray-200 text-sm p-1 cursor-pointer shrink-0"
+                aria-label="Close transaction detail"
               >
                 ✕
               </button>
             </div>
 
-            <div
-              className={`rounded-2xl p-4 space-y-3 border ${
-                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-              }`}
-            >
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                  Name
-                </p>
-                <p
-                  className={`text-sm font-semibold mt-0.5 wrap-break-word ${
-                    isDark ? 'text-gray-100' : 'text-gray-900'
-                  }`}
-                >
-                  {selectedTransaction.description}
-                </p>
+            <div className={`p-4 rounded-2xl ${isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'}`}>
+              <p className="text-xs text-gray-400 mb-1">Amount ({currency})</p>
+              <p
+                className={`text-2xl font-bold tabular-nums ${
+                  selectedTransaction.type === 'income'
+                    ? isDark
+                      ? 'text-emerald-400'
+                      : 'text-emerald-700'
+                    : isDark
+                    ? 'text-gray-100'
+                    : 'text-gray-900'
+                }`}
+              >
+                {selectedTransaction.type === 'income' ? '+' : '−'}
+                {currentSymbol}
+                {(Math.abs(Number(selectedTransaction.amount)) * currentRate).toLocaleString(
+                  'en-US',
+                  {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  }
+                )}
+              </p>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="flex justify-between items-center py-1.5 border-b border-gray-500/10">
+                <span className="text-gray-400">Category</span>
+                <span className="font-semibold">{selectedTransaction.category || 'General'}</span>
               </div>
-
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-gray-700/20">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Category
-                  </p>
-                  <p
-                    className={`text-xs font-semibold mt-0.5 ${
-                      isDark ? 'text-gray-200' : 'text-gray-800'
-                    }`}
-                  >
-                    {selectedTransaction.category || 'General'}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Date
-                  </p>
-                  <p
-                    className={`text-xs font-semibold mt-0.5 tabular-nums ${
-                      isDark ? 'text-gray-200' : 'text-gray-800'
-                    }`}
-                  >
-                    {new Date(selectedTransaction.created_at).toLocaleDateString('en-US', {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </p>
-                </div>
+              <div className="flex justify-between items-center py-1.5 border-b border-gray-500/10">
+                <span className="text-gray-400">Date &amp; Time</span>
+                <span className="font-semibold">
+                  {new Date(selectedTransaction.created_at).toLocaleString('en-US', {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}
+                </span>
+              </div>
+              <div className="flex justify-between items-center py-1.5">
+                <span className="text-gray-400">Base Amount (MYR)</span>
+                <span className="font-semibold tabular-nums">
+                  RM{Number(selectedTransaction.amount).toFixed(2)}
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => handleDelete(selectedTransaction.id)}
-                className={`px-4 py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
-                  isDark
-                    ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900/80'
-                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
-                }`}
+                className="flex-1 py-2.5 px-3 rounded-2xl text-xs font-semibold bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 transition-colors cursor-pointer"
               >
-                Delete
+                Delete entry
               </button>
               <button
                 type="button"
                 onClick={handleCloseTransactionDetail}
-                className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
+                className={`flex-1 py-2.5 px-3 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
                   isDark
-                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
-                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                    ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
+                    : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
                 }`}
               >
                 Close
@@ -2785,36 +2657,32 @@ export default function Home() {
         </div>
       )}
 
-      {/* GPS Off Prompt Modal When Clicking Nearby */}
+      {/* GPS Disabled Prompt Modal */}
       {isGpsPromptOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          onClick={() => setIsGpsPromptOpen(false)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-4 ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-6 border shadow-2xl space-y-4 ${
+              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="w-10 h-10 rounded-2xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center text-lg shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center text-xl shrink-0">
                   📍
-                </span>
+                </div>
                 <div>
-                  <h2 className="text-base font-bold">GPS is turned off</h2>
-                  <p className="text-[11px] text-gray-400">
-                    Turn on location for live map &amp; nearby spots
-                  </p>
+                  <h3 className="text-base font-bold">GPS Location is Off</h3>
+                  <p className="text-xs text-gray-400 mt-0.5">Nearby places &amp; geofencing</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsGpsPromptOpen(false)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
+                className="text-gray-400 hover:text-gray-200 text-sm p-1 cursor-pointer"
                 aria-label="Close GPS prompt"
               >
                 ✕
@@ -2822,69 +2690,196 @@ export default function Home() {
             </div>
 
             <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-              Your GPS toggle is currently off. Turn it on now to view the active map and nearby places, or open Nearby anyway with the map inactive.
+              Turn on GPS location tracking to view nearby places and receive automatic expense
+              reminders when entering or leaving pinned spots.
             </p>
 
-            <div className="flex flex-col gap-2 pt-1">
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsGpsPromptOpen(false)}
+                className={`flex-1 py-2.5 px-3 rounded-2xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-[#151c19] border-gray-800 text-gray-300 hover:bg-[#24302b]'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                }`}
+              >
+                Keep Off
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   setUserGpsEnabled(true)
                   setIsGpsPromptOpen(false)
+                  showToast('GPS location tracking turned on.', 'GPS Enabled')
                   router.push('/nearby')
                 }}
-                className="w-full py-3 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
+                className="flex-1 py-2.5 px-3 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#d8fa5c] transition-colors cursor-pointer"
               >
-                Turn on GPS &amp; open Nearby
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsGpsPromptOpen(false)
-                  router.push('/nearby')
-                }}
-                className={`w-full py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                Continue with map inactive
+                Turn On GPS
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Floating In-App Toast Notification */}
-      {toast && (
-        <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
+      {/* Profile Modal */}
+      {isProfileOpen && (
+        <div
+          onClick={() => {
+            setIsProfileOpen(false)
+            setIsEditingName(false)
+          }}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div
-            className={`px-4 py-3 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md transition-all ${
-              isDark
-                ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white'
-                : 'bg-white/95 border-emerald-200 text-gray-900'
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-6 border shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-200 ${
+              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={toast.iconSrc || FROG_TOAST_LOGO}
-                alt="FroggyBank logo"
-                className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
-              />
-              <div className="min-w-0">
-                <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
-                <p className="text-[10px] text-gray-400 mt-0.5 truncate">{toast.message}</p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-sm shrink-0 ${
+                    isDark ? 'bg-[#28342f] text-[#ccf244]' : 'bg-[#e8ece5] text-[#1c2a23]'
+                  }`}
+                >
+                  {userInitials}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-base font-bold truncate">{displayName}</h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNameInput(displayName)
+                        setIsEditingName((prev) => !prev)
+                      }}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                        isDark
+                          ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      {isEditingName ? 'Cancel' : 'Edit name'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-400 truncate mt-0.5">
+                    {user?.email || 'Signed in account'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsProfileOpen(false)
+                  setIsEditingName(false)
+                }}
+                className="text-gray-400 hover:text-gray-200 text-sm p-1 cursor-pointer shrink-0"
+                aria-label="Close profile modal"
+              >
+                ✕
+              </button>
+            </div>
+
+            {isEditingName && (
+              <form
+                onSubmit={handleSaveDisplayName}
+                className={`p-3 rounded-2xl border space-y-2.5 ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-200/80'
+                }`}
+              >
+                <label className="block text-[11px] font-medium text-gray-400">
+                  Display name
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    placeholder="Enter your name"
+                    maxLength={40}
+                    required
+                    className={`flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-semibold border focus:outline-none ${
+                      isDark
+                        ? 'bg-[#1e2723] border-gray-700 text-white'
+                        : 'bg-white border-gray-200 text-gray-900'
+                    }`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingProfile || !nameInput.trim()}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-50 ${
+                      isDark
+                        ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
+                        : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
+                    }`}
+                  >
+                    {savingProfile ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className={`p-3.5 rounded-2xl space-y-2.5 ${isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'}`}>
+              <div className="flex justify-between items-center text-xs">
+                <span className="text-gray-400">Status</span>
+                <span className="font-semibold">{roleStatus}</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {ROLE_OPTIONS.map((roleOpt) => {
+                  const selected = roleStatus === roleOpt
+                  return (
+                    <button
+                      key={roleOpt}
+                      type="button"
+                      onClick={() => handleSelectRoleStatus(roleOpt)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? isDark
+                            ? 'bg-[#ccf244] text-[#121815] font-bold'
+                            : 'bg-[#1c2a23] text-white font-semibold'
+                          : isDark
+                          ? 'bg-[#1e2723] text-gray-300 hover:bg-[#28342f]'
+                          : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200/70'
+                      }`}
+                    >
+                      {roleOpt}
+                    </button>
+                  )
+                })}
               </div>
             </div>
+
+            <div className={`p-4 rounded-2xl space-y-3 text-xs ${isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'}`}>
+              <div className="flex justify-between items-center py-1 border-b border-gray-500/10">
+                <span className="text-gray-400">Member Since</span>
+                <span className="font-semibold">{formattedMemberSince}</span>
+              </div>
+              <div className="flex justify-between items-center py-1 border-b border-gray-500/10">
+                <span className="text-gray-400">Transactions Logged</span>
+                <span className="font-semibold tabular-nums">{transactions.length}</span>
+              </div>
+              <div className="flex justify-between items-center py-1">
+                <span className="text-gray-400">Active Savings Goals</span>
+                <span className="font-semibold tabular-nums">{goals.length}</span>
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={() => setToast(null)}
-              className="text-gray-400 hover:text-gray-200 text-xs ml-2 cursor-pointer shrink-0"
-              aria-label="Dismiss notification"
+              onClick={() => {
+                setIsProfileOpen(false)
+                setIsEditingName(false)
+              }}
+              className={`w-full py-2.5 px-4 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
+                isDark
+                  ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
+                  : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
+              }`}
             >
-              ✕
+              Done
             </button>
           </div>
         </div>
@@ -2892,176 +2887,159 @@ export default function Home() {
 
       {/* Settings Modal */}
       {isSettingsOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          onClick={() => setIsSettingsOpen(false)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border transition-all ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-6 border shadow-2xl space-y-6 animate-in fade-in zoom-in-95 duration-200 ${
+              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-lg font-bold">FroggyBank Settings</h2>
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold">Settings</h3>
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#28342f] text-[#e2e8f0] hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close settings"
+                className="text-gray-400 hover:text-gray-200 text-sm p-1 cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="space-y-4">
-              <div>
-                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-2">
-                  Theme Preference
-                </label>
-                <div
-                  className={`grid grid-cols-2 p-1 rounded-2xl text-xs font-medium ${
-                    isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
+            <div className="space-y-2">
+              <span className="block text-xs text-gray-400 font-medium">Appearance</span>
+              <div className={`grid grid-cols-2 p-1 rounded-2xl gap-1 ${isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'}`}>
+                <button
+                  type="button"
+                  onClick={() => handleThemeChange('light')}
+                  className={`py-2 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    !isDark
+                      ? 'bg-white text-gray-900 shadow-xs font-semibold'
+                      : 'text-gray-400 hover:text-gray-200'
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => handleThemeChange('light')}
-                    className={`py-3 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                      theme === 'light'
-                        ? 'bg-white text-gray-900 shadow-sm font-semibold'
-                        : 'text-gray-400 hover:text-gray-200'
-                    }`}
-                  >
-                    <span>☀️</span> Light
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleThemeChange('dark')}
-                    className={`py-3 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                      theme === 'dark'
-                        ? 'bg-[#28342f] text-emerald-400 shadow-sm font-semibold'
-                        : 'text-gray-400 hover:text-gray-200'
-                    }`}
-                  >
-                    <span>🌙</span> Dark
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-3">
-                  Location &amp; Alerts
-                </label>
-
-                <div className="space-y-2.5">
-                  <div
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-base">📍</span>
-                      <div>
-                        <p
-                          className={`text-xs font-semibold ${
-                            isDark ? 'text-gray-200' : 'text-gray-800'
-                          }`}
-                        >
-                          GPS Location
-                        </p>
-                        <p className="text-[10px] text-gray-400">
-                          {isGpsEnabled ? 'Enabled for map & nearby' : 'Turned off (map inactive)'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleToggleGps}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        isGpsEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
-                      }`}
-                      role="switch"
-                      aria-checked={isGpsEnabled}
-                      aria-label="Toggle GPS Location"
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                          isGpsEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-base">🔔</span>
-                      <div>
-                        <p
-                          className={`text-xs font-semibold ${
-                            isDark ? 'text-gray-200' : 'text-gray-800'
-                          }`}
-                        >
-                          Push Notifications
-                        </p>
-                        <p className="text-[10px] text-gray-400">
-                          {isPushEnabled ? 'Active on this device' : 'Currently turned off'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleTogglePush}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        isPushEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
-                      }`}
-                      role="switch"
-                      aria-checked={isPushEnabled}
-                      aria-label="Toggle Push Notifications"
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                          isPushEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
+                  <span>☀️</span> Light
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleThemeChange('dark')}
+                  className={`py-2 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    isDark
+                      ? 'bg-[#28342f] text-white shadow-xs font-semibold'
+                      : 'text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  <span>🌙</span> Dark
+                </button>
               </div>
             </div>
 
-            <div className="mt-8 flex items-center justify-between gap-2.5">
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                  isDark
-                    ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900/80'
-                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+            <div className="space-y-2">
+              <span className="block text-xs text-gray-400 font-medium">GPS Location Tracking</span>
+              <div
+                className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${
+                  isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
                 }`}
               >
-                Sign Out
-              </button>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold">Location &amp; Geofence Alerts</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">
+                    {isGpsEnabled ? 'Active for nearby reminders' : 'Paused — nearby map locked'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleGps}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                    isGpsEnabled
+                      ? isDark
+                        ? 'bg-[#28342f] text-emerald-400 hover:bg-[#32423c]'
+                        : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#d8fa5c]'
+                  }`}
+                >
+                  {isGpsEnabled ? 'Turn Off' : 'Turn On'}
+                </button>
+              </div>
+            </div>
 
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(false)}
-                className={`px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
-                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+            <div className="space-y-2">
+              <span className="block text-xs text-gray-400 font-medium">Push Notifications</span>
+              <div
+                className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${
+                  isDark ? 'bg-[#151c19]' : 'bg-[#f8f9f5]'
                 }`}
               >
-                Done
-              </button>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold">Expense &amp; Goal Reminders</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">
+                    {isPushEnabled ? 'Active on this device' : 'Not enabled'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleTogglePush}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                    isPushEnabled
+                      ? isDark
+                        ? 'bg-[#28342f] text-rose-400 hover:bg-[#32423c]'
+                        : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                      : isDark
+                      ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
+                      : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
+                  }`}
+                >
+                  {isPushEnabled ? 'Disable' : 'Enable'}
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-gray-500/10 space-y-2.5">
+              {user ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full py-2.5 px-4 rounded-2xl text-xs font-semibold text-rose-500 hover:bg-rose-500/10 transition-colors text-center cursor-pointer"
+                >
+                  Sign out
+                </button>
+              ) : (
+                <Link
+                  href="/auth"
+                  className={`block w-full text-center py-2.5 px-4 rounded-2xl text-xs font-semibold transition-colors ${
+                    isDark
+                      ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
+                      : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
+                  }`}
+                >
+                  Sign In / Sign Up
+                </Link>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Frog Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div
+            className={`rounded-2xl p-3.5 border shadow-xl flex items-center gap-3 ${
+              isDark
+                ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white backdrop-blur-md'
+                : 'bg-white/95 border-gray-200/80 text-gray-900 backdrop-blur-md'
+            }`}
+          >
+            <img
+              src={toast.iconSrc || FROG_TOAST_LOGO}
+              alt="FroggyBank"
+              className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-xs bg-[#ccf244]"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold leading-tight">{toast.title}</p>
+              <p className="text-[11px] text-gray-400 truncate mt-0.5">{toast.message}</p>
             </div>
           </div>
         </div>

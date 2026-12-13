@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 const STORAGE_PREFIX = 'frog_tutorial_done_'
 const STEP_KEY_PREFIX = 'frog_tutorial_step_'
 const PENDING_STEP_KEY = 'frog_tutorial_pending_step'
+const PHASE_KEY = 'frog_tutorial_phase'
 
 function readPendingStepFromUrlOrStorage() {
   if (typeof window === 'undefined') return 0
@@ -26,6 +27,7 @@ export default function FirstTimeTutorial({
   progress,
   step8Phase = 'back_to_balance',
   step10SubPhase = 'pin',
+  step15Phase = 'back_to_balance',
   blockBackgroundTaps = false,
   refs,
   onInstructionClick,
@@ -52,14 +54,13 @@ export default function FirstTimeTutorial({
   const effectiveActive = Boolean(active || (!userId && fallbackStep > 0))
   const effectiveStep = active ? step : fallbackStep
 
-  // Scroll to the new instruction ONLY when active, step, or sub-phase changes
   useEffect(() => {
     if (!effectiveActive) {
       lastScrolledStepKeyRef.current = ''
       return
     }
 
-    const stepKey = `${effectiveStep}-${step8Phase}-${step10SubPhase}`
+    const stepKey = `${effectiveStep}-${step8Phase}-${step10SubPhase}-${step15Phase}`
     if (lastScrolledStepKeyRef.current === stepKey) return
     lastScrolledStepKeyRef.current = stepKey
 
@@ -70,15 +71,18 @@ export default function FirstTimeTutorial({
           footerEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
         }
       } else if (effectiveStep === 13 || effectiveStep === 14) {
-        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
-        cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+        const target =
+          effectiveStep === 13
+            ? refs?.pauseSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current || cardRef.current
+            : refs?.unpinSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current || cardRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (cardRef.current) {
         cardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
     }, 100)
 
     return () => clearTimeout(timer)
-  }, [effectiveActive, effectiveStep, step8Phase, step10SubPhase, refs])
+  }, [effectiveActive, effectiveStep, step8Phase, step10SubPhase, step15Phase, refs])
 
   const handleCardClick = () => {
     if (!effectiveActive) return
@@ -104,9 +108,12 @@ export default function FirstTimeTutorial({
       10: refs?.searchInputRef?.current,
       11: refs?.pinAddressBtnRef?.current,
       12: refs?.saveGpsBtnRef?.current,
-      13: refs?.pauseSpotBtnRef?.current,
-      14: refs?.unpinSpotBtnRef?.current,
-      15: refs?.monthlySpendingBtnRef?.current,
+      13: refs?.pauseSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
+      14: refs?.unpinSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
+      15:
+        step15Phase === 'back_to_balance'
+          ? refs?.backToBalanceBtnRef?.current
+          : refs?.monthlySpendingBtnRef?.current,
       16: refs?.viewHistoryBtnRef?.current,
     }
 
@@ -122,6 +129,7 @@ export default function FirstTimeTutorial({
   const clearPersistedTutorialKeys = () => {
     if (typeof window === 'undefined') return
     localStorage.removeItem(PENDING_STEP_KEY)
+    localStorage.removeItem(PHASE_KEY)
     if (userId) {
       localStorage.removeItem(`${STEP_KEY_PREFIX}${userId}`)
     }
@@ -168,7 +176,7 @@ export default function FirstTimeTutorial({
       >
         <span className="font-semibold">
           {completed
-            ? 'FroggyBank walkthrough completed ✓'
+            ? 'Tutorial completed ✓'
             : 'New to FroggyBank? Quick guided walkthrough'}
         </span>
 
@@ -204,7 +212,6 @@ export default function FirstTimeTutorial({
     )
   }
 
-  // Step 4 instruction is rendered in the footer of app/page.js
   if (effectiveStep === 4) return null
 
   const stepConfig = {
@@ -310,26 +317,36 @@ export default function FirstTimeTutorial({
     13: {
       badge: 'FroggyBank · Step 13 of 16 · Pause Pinned Spot',
       title: 'Pause Your Pinned Location',
-      body: 'Tap this instruction card to scroll to your pinned location, then tap "Active · Tap to pause" to pause it.',
-      status: 'Tap instruction card to scroll to pinned location',
+      body: 'Tap this instruction card to focus your pinned location below, then tap "Active · Tap to pause" to pause it.',
+      status: 'Placed above pinned location · Tap card to scroll',
     },
     14: {
       badge: 'FroggyBank · Step 14 of 16 · Unpin & Continue',
       title: 'Unpin Location to Continue',
-      body: 'Tap this instruction card to scroll to your pinned location, then tap "Unpin" to remove it and continue.',
-      status: 'Tap instruction card to scroll to pinned location',
+      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" to remove it and return to balance.',
+      status: 'Placed above pinned location · Tap "Unpin" below',
     },
     15: {
       badge: 'FroggyBank · Step 15 of 16 · Monthly Spending',
-      title: 'Click Monthly Spending Button',
-      body: 'You can view your monthly spending for the current month',
-      status: 'Highlighted: Monthly spending button',
+      title:
+        step15Phase === 'back_to_balance'
+          ? 'Click "Back to Balance" First'
+          : 'Click "Monthly spending" on Dashboard',
+      body:
+        step15Phase === 'back_to_balance'
+          ? 'Tap "Back to Balance" on the dashboard first, then tap "Monthly spending".'
+          : 'Tap "Monthly spending" on the main dashboard to view your monthly spending breakdown.',
+      status:
+        step15Phase === 'back_to_balance'
+          ? '1. Click "Back to Balance" → 2. Click "Monthly spending"'
+          : 'Highlighted: Monthly spending button',
+      actionLabel: step15Phase === 'back_to_balance' ? 'Back to Balance' : null,
     },
     16: {
-      badge: 'FroggyBank · Step 16 of 16 · Last Step',
-      title: 'View Previous Monthly Spending History',
-      body: 'You can view your previous monthly spending by clicking this',
-      status: 'Highlighted: View history button',
+      badge: 'FroggyBank · Step 16 of 16 · Final Step',
+      title: 'View Current & Previous Monthly Spending',
+      body: 'View current or previous monthly spending (via history or month picker) as usual, then tap Continue to return to the main dashboard.',
+      status: 'Browse current/previous months, then tap Continue',
       actionLabel: 'Continue',
     },
   }[effectiveStep]
@@ -337,7 +354,6 @@ export default function FirstTimeTutorial({
   if (!stepConfig) return null
 
   const showTapBlocker = Boolean(blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 14)
-  const isFooterInstruction = effectiveStep === 13 || effectiveStep === 14
 
   return (
     <>
@@ -348,77 +364,67 @@ export default function FirstTimeTutorial({
             e.stopPropagation()
             handleCardClick()
           }}
-          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] cursor-not-allowed"
+          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] cursor-not-allowed"
           aria-hidden="true"
         />
       )}
 
       <div
-        className={
-          isFooterInstruction
-            ? 'fixed inset-x-0 bottom-0 z-50 max-w-md mx-auto px-3.5 pb-3 pointer-events-none'
-            : ''
-        }
+        ref={cardRef}
+        role="button"
+        tabIndex={0}
+        onClick={handleCardClick}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            handleCardClick()
+          }
+        }}
+        className={`relative z-50 rounded-3xl p-4 border shadow-xl space-y-2.5 cursor-pointer transition-all hover:border-[#ccf244] ring-2 ring-[#ccf244] ${
+          isDark
+            ? 'bg-[#1e2723] border-[#ccf244]/50 text-white'
+            : 'bg-[#f7f8f4] border-[#1c2a23]/20 text-[#1c2a23]'
+        }`}
       >
-        <div
-          ref={cardRef}
-          role="button"
-          tabIndex={0}
-          onClick={handleCardClick}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              handleCardClick()
-            }
-          }}
-          className={`rounded-3xl p-4 border shadow-xl space-y-2.5 cursor-pointer transition-all hover:border-[#ccf244] ${
-            isFooterInstruction ? 'pointer-events-auto ring-2 ring-[#ccf244]' : ''
-          } ${showTapBlocker && !isFooterInstruction ? 'relative z-50 ring-2 ring-[#ccf244]' : ''} ${
-            isDark
-              ? 'bg-[#1e2723] border-[#ccf244]/50 text-white'
-              : 'bg-[#f7f8f4] border-[#1c2a23]/20 text-[#1c2a23]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#ccf244] text-[#1a2e05]">
-              {stepConfig.badge}
-            </span>
-            <button
-              type="button"
-              onClick={markCompleted}
-              className="text-[11px] font-semibold text-gray-400 hover:underline cursor-pointer"
-            >
-              Skip guide
-            </button>
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#ccf244] text-[#1a2e05]">
+            {stepConfig.badge}
+          </span>
+          <button
+            type="button"
+            onClick={markCompleted}
+            className="text-[11px] font-semibold text-gray-400 hover:underline cursor-pointer"
+          >
+            Skip guide
+          </button>
+        </div>
 
-          <h3 className="text-sm font-bold">{stepConfig.title}</h3>
-          <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-            {stepConfig.body}
+        <h3 className="text-sm font-bold">{stepConfig.title}</h3>
+        <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
+          {stepConfig.body}
+        </p>
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <p className="text-[11px] font-bold text-emerald-600 dark:text-[#ccf244]">
+            {stepConfig.status}
           </p>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <p className="text-[11px] font-bold text-emerald-600 dark:text-[#ccf244]">
-              {stepConfig.status}
-            </p>
-
-            {stepConfig.actionLabel ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onActionClick?.(effectiveStep)
-                }}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 shadow-xs"
-              >
-                {stepConfig.actionLabel}
-              </button>
-            ) : (
-              <span className="text-[10px] font-semibold text-gray-400 shrink-0">
-                Tap instruction card to scroll →
-              </span>
-            )}
-          </div>
+          {stepConfig.actionLabel ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onActionClick?.(effectiveStep)
+              }}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 shadow-xs"
+            >
+              {stepConfig.actionLabel}
+            </button>
+          ) : (
+            <span className="text-[10px] font-semibold text-gray-400 shrink-0">
+              Tap instruction card to scroll →
+            </span>
+          )}
         </div>
       </div>
     </>

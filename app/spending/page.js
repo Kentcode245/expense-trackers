@@ -169,12 +169,15 @@ function SpendingSummaryContent() {
     if (queryTutorial === '1' && [15, 16].includes(queryStep)) {
       setTutorialActive(true)
       setTutorialStep(queryStep)
+      if (queryStep === 16) setHistoryOpen(true)
     } else if (!done && [15, 16].includes(savedStep)) {
       setTutorialActive(true)
       setTutorialStep(savedStep)
+      if (savedStep === 16) setHistoryOpen(true)
     } else if (!done && [15, 16].includes(pendingStep)) {
       setTutorialActive(true)
       setTutorialStep(pendingStep)
+      if (pendingStep === 16) setHistoryOpen(true)
     }
   }, [queryTutorial, queryStep, userId])
 
@@ -317,15 +320,14 @@ function SpendingSummaryContent() {
     handleResetToCurrentMonth()
     if (!isStep15Target) return
     setTutorialStep(16)
+    setHistoryOpen(true)
     if (typeof window !== 'undefined') {
       localStorage.setItem('frog_tutorial_pending_step', '16')
+      localStorage.removeItem('frog_tutorial_phase')
       if (userId) {
         localStorage.setItem(getTutorialStepKey(userId), '16')
       }
     }
-    setTimeout(() => {
-      viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }, 100)
   }
 
   const handleStep16ViewHistoryClick = () => {
@@ -342,18 +344,20 @@ function SpendingSummaryContent() {
     setTutorialActive(false)
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
+      localStorage.removeItem('frog_tutorial_phase')
       if (userId) {
         localStorage.removeItem(getTutorialStepKey(userId))
         localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
       }
     }
-    router.push('/?tutorial_ended=1')
+    router.push('/?tutorial_completed=1')
   }
 
   const handleSkipTutorial = () => {
     setTutorialActive(false)
     if (typeof window !== 'undefined') {
       localStorage.removeItem('frog_tutorial_pending_step')
+      localStorage.removeItem('frog_tutorial_phase')
       if (userId) {
         localStorage.removeItem(getTutorialStepKey(userId))
         localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
@@ -367,7 +371,7 @@ function SpendingSummaryContent() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {(isStep15Target || isStep16Target) && (
+      {isStep15Target && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px]"
@@ -375,10 +379,9 @@ function SpendingSummaryContent() {
       )}
 
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        {/* Top Bar */}
         <header
           className={`flex items-center justify-between gap-2 transition-opacity ${
-            tutorialActive ? 'pointer-events-none opacity-45 select-none' : ''
+            isStep15Target ? 'pointer-events-none opacity-45 select-none' : ''
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -421,7 +424,6 @@ function SpendingSummaryContent() {
           </select>
         </header>
 
-        {/* Step 15 & 16 Instruction Container */}
         {tutorialActive && (
           <div className="relative z-50">
             <FirstTimeTutorial
@@ -447,15 +449,14 @@ function SpendingSummaryContent() {
           </div>
         )}
 
-        {/* Main Spending Summary Card (Step 15 Target) */}
         <section
           className={`rounded-3xl p-6 border shadow-sm space-y-6 transition-all ${
             isStep15Target
               ? 'relative z-50 ring-4 ring-[#ccf244]'
-              : tutorialActive
-              ? 'pointer-events-none opacity-45 select-none'
-              : ''
-          } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
+              : isDark
+              ? 'bg-[#1e2723] border-gray-800'
+              : 'bg-white border-gray-100'
+          }`}
         >
           <div className="flex items-start justify-between gap-2">
             <button
@@ -488,7 +489,7 @@ function SpendingSummaryContent() {
                         : 'bg-[#e3f2c1] text-[#3f5d06]'
                     }`}
                   >
-                    Past month
+                    Previous month
                   </span>
                 )}
               </div>
@@ -597,15 +598,14 @@ function SpendingSummaryContent() {
           )}
         </section>
 
-        {/* Monthly Spending History Button, Calendar Search & Scrollable List (Step 16 Target) */}
         <section
           className={`rounded-3xl p-5 border shadow-sm space-y-4 transition-all ${
-            isStep16Target
-              ? 'relative z-50 ring-4 ring-[#ccf244]'
-              : tutorialActive
+            isStep15Target
               ? 'pointer-events-none opacity-45 select-none'
-              : ''
-          } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'}`}
+              : isDark
+              ? 'bg-[#1e2723] border-gray-800'
+              : 'bg-white border-gray-100'
+          }`}
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -617,7 +617,7 @@ function SpendingSummaryContent() {
                 Monthly spending history
               </h2>
               <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
-                Showing up to {MAX_VISIBLE_MONTHS} latest months
+                Current &amp; previous months · up to {MAX_VISIBLE_MONTHS} latest
               </p>
             </div>
 
@@ -626,9 +626,7 @@ function SpendingSummaryContent() {
               type="button"
               onClick={handleStep16ViewHistoryClick}
               className={`px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
-                isStep16Target
-                  ? 'relative z-50 ring-4 ring-[#ccf244] scale-105 bg-[#ccf244] text-[#1a2e05] font-bold'
-                  : isDark
+                isDark
                   ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
                   : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
               }`}
@@ -656,7 +654,7 @@ function SpendingSummaryContent() {
                     Search specific month
                   </label>
                   <p className="text-[11px] text-gray-400">
-                    Pick a month from the calendar to load it above
+                    Pick current or previous month to load above
                   </p>
                 </div>
 
@@ -680,7 +678,7 @@ function SpendingSummaryContent() {
                       onClick={handleResetToCurrentMonth}
                       className="text-[11px] font-semibold text-gray-400 hover:text-gray-200 cursor-pointer"
                     >
-                      Reset
+                      Current
                     </button>
                   )}
                 </div>
@@ -799,3 +797,4 @@ export default function SpendingSummaryPage() {
     </Suspense>
   )
 }
+

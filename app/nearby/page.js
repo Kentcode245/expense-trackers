@@ -13,6 +13,7 @@ const FROG_TOAST_LOGO = '/frog_logo_512.png'
 const INTERSECTION_STORAGE_PREFIX = 'frog_gps_intersecting_'
 const LAST_REAL_GPS_KEY = 'frog_last_real_gps'
 const TUTORIAL_TARGET_QUERY = 'IOI Mall Puchong'
+const TUTORIAL_PHASE_KEY = 'frog_tutorial_phase'
 
 const PIN_CATEGORIES = [
   'Food & drink',
@@ -377,12 +378,10 @@ function NearbyPlacesContent() {
   const [theme, setTheme] = useState(getInitialTheme)
   const [gpsEnabled, setGpsEnabled] = useState(() => readGpsPreference(null))
 
-  // Tutorial state for Steps 9–14
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(9)
-  const [step10SubPhase, setStep10SubPhase] = useState('pin') // 'pin' | 'preview' | 'confirm'
+  const [step10SubPhase, setStep10SubPhase] = useState('pin')
 
-  // Search state for malls/stores (English & Chinese)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
   const [showAllSearchSlots, setShowAllSearchSlots] = useState(false)
@@ -390,7 +389,6 @@ function NearbyPlacesContent() {
   const [isSearchListOpen, setIsSearchListOpen] = useState(false)
   const [selectedSearchPlace, setSelectedSearchPlace] = useState(null)
 
-  // Exclusive pin mode: 'address' | 'current_gps' | 'search_result' | null
   const [pinMode, setPinMode] = useState(null)
   const [pendingSearchPlace, setPendingSearchPlace] = useState(null)
   const [customPinName, setCustomPinName] = useState('')
@@ -402,7 +400,6 @@ function NearbyPlacesContent() {
   const [savingCurrentGps, setSavingCurrentGps] = useState(false)
   const [previewDraftPlace, setPreviewDraftPlace] = useState(null)
 
-  // Route state on Leaflet map
   const [routeData, setRouteData] = useState(null)
   const [loadingRoute, setLoadingRoute] = useState(false)
 
@@ -415,7 +412,6 @@ function NearbyPlacesContent() {
   const [statusMsg, setStatusMsg] = useState('')
   const [activePrompt, setActivePrompt] = useState(null)
 
-  // Inline quick expense logger on /nearby
   const [quickExpenseOpen, setQuickExpenseOpen] = useState(false)
   const [quickLogSpotName, setQuickLogSpotName] = useState('')
   const [quickLogDesc, setQuickLogDesc] = useState('')
@@ -451,11 +447,16 @@ function NearbyPlacesContent() {
   const isCustomPinOpen = pinMode !== null
 
   const persistTutorialStep = useCallback(
-    (nextStep) => {
+    (nextStep, phase = null) => {
       setTutorialActive(true)
       setTutorialStep(nextStep)
       if (typeof window === 'undefined') return
       localStorage.setItem('frog_tutorial_pending_step', String(nextStep))
+      if (phase) {
+        localStorage.setItem(TUTORIAL_PHASE_KEY, phase)
+      } else {
+        localStorage.removeItem(TUTORIAL_PHASE_KEY)
+      }
       if (user?.id) {
         localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
         localStorage.removeItem(`frog_tutorial_done_${user.id}`)
@@ -593,7 +594,6 @@ function NearbyPlacesContent() {
     }
   }, [savedPlaces, user?.id, user?.email, placesLoadedFor])
 
-  // Sync live GPS coords + radius to AndroidApp so native geofence circle intersection stays current
   useEffect(() => {
     if (typeof window === 'undefined') return
     const bridge = window.AndroidApp
@@ -1799,6 +1799,7 @@ function NearbyPlacesContent() {
     }
   }
 
+  // Step 14 unpin -> go back to main dashboard forcing "Back to Balance" first
   const handleUnpinPlace = async (savedId, placeName) => {
     if (!user) return
     const { error } = await supabase
@@ -1813,7 +1814,8 @@ function NearbyPlacesContent() {
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       await fetchSavedPlaces(user.id)
       if (tutorialActive && tutorialStep === 14) {
-        persistTutorialStep(15)
+        persistTutorialStep(15, 'back_to_balance')
+        router.push('/?tutorial=1&step=15&phase=back_to_balance')
       }
     }
   }
@@ -1901,11 +1903,12 @@ function NearbyPlacesContent() {
   const isStep12Lock = tutorialActive && tutorialStep === 12
   const isStep13Lock = tutorialActive && tutorialStep === 13
   const isStep14Lock = tutorialActive && tutorialStep === 14
+  const isStep13Or14 = isStep13Lock || isStep14Lock
   const isBackgroundBlocked = tutorialActive && tutorialStep >= 9 && tutorialStep <= 14
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased pb-44 ${
+      className={`min-h-screen font-sans antialiased pb-24 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-white text-[#1c2a23]'
       }`}
     >
@@ -1946,7 +1949,8 @@ function NearbyPlacesContent() {
           </p>
         </div>
 
-        {tutorialActive && (
+        {/* Steps 9–12 rendered here; Steps 13–14 rendered right above Your Pinned Spots */}
+        {tutorialActive && !isStep13Or14 && (
           <FirstTimeTutorial
             userId={user?.id}
             active={true}
@@ -1960,6 +1964,7 @@ function NearbyPlacesContent() {
               saveGpsBtnRef,
               pauseSpotBtnRef,
               unpinSpotBtnRef,
+              pinnedSpotsSectionRef,
             }}
             onInstructionClick={handleTutorialInstructionClick}
             onActionClick={handleTutorialAction}
@@ -1967,7 +1972,6 @@ function NearbyPlacesContent() {
           />
         )}
 
-        {/* Per-Pinned-Spot Enter / Exit Prompt */}
         {gpsEnabled && activePrompt && !isBackgroundBlocked && (
           <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
             <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider">
@@ -2010,7 +2014,6 @@ function NearbyPlacesContent() {
           </div>
         )}
 
-        {/* Quick Expense Logger */}
         {gpsEnabled && quickExpenseOpen && quickLogSpotName && !isBackgroundBlocked && (
           <form
             ref={quickExpenseFormRef}
@@ -2098,7 +2101,6 @@ function NearbyPlacesContent() {
           </div>
         )}
 
-        {/* Global Search Box + Mutually Exclusive Pin Modes */}
         <div
           className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-3 ${
             isStep9Lock || isStep10PinLock || isStep10ConfirmLock || isStep11Lock || isStep12Lock
@@ -2285,7 +2287,6 @@ function NearbyPlacesContent() {
             </div>
           )}
 
-          {/* Path S: Dropdown Category + Route Preview When Pinning a Search Place */}
           {pinMode === 'search_result' && pendingSearchPlace && (
             <form
               ref={categoryDrawerRef}
@@ -2376,7 +2377,6 @@ function NearbyPlacesContent() {
             </form>
           )}
 
-          {/* Path A: Choose Category & Save Current My GPS Location */}
           {pinMode === 'current_gps' && (
             <form
               onSubmit={handleConfirmSaveCurrentGps}
@@ -2457,7 +2457,6 @@ function NearbyPlacesContent() {
             </form>
           )}
 
-          {/* Path B: Pin via Full Address / Coords */}
           {pinMode === 'address' && (
             <form
               onSubmit={handleSaveCustomPin}
@@ -2584,7 +2583,6 @@ function NearbyPlacesContent() {
             </form>
           )}
 
-          {/* Mobile-friendly Controls Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -2686,7 +2684,6 @@ function NearbyPlacesContent() {
           </div>
         </div>
 
-        {/* Map Container or Inactive GPS State */}
         <div
           ref={mapSectionRef}
           className={`rounded-3xl p-3.5 border space-y-2.5 ${
@@ -2751,7 +2748,6 @@ function NearbyPlacesContent() {
             />
           )}
 
-          {/* Selected Place Route & Google Maps Preview Bar */}
           {selectedSearchPlace && (
             <div
               className={`p-3 rounded-2xl border space-y-2.5 ${
@@ -2828,11 +2824,33 @@ function NearbyPlacesContent() {
           )}
         </div>
 
-        {/* Your Pinned Malls & Stores — always below the map */}
+        {/* Instruction card placed right on top of Your Pinned Spots for Steps 13–14 */}
+        {tutorialActive && isStep13Or14 && (
+          <FirstTimeTutorial
+            userId={user?.id}
+            active={true}
+            step={tutorialStep}
+            isDark={isDark}
+            step10SubPhase={step10SubPhase}
+            blockBackgroundTaps={true}
+            refs={{
+              searchInputRef,
+              pinAddressBtnRef,
+              saveGpsBtnRef,
+              pauseSpotBtnRef,
+              unpinSpotBtnRef,
+              pinnedSpotsSectionRef,
+            }}
+            onInstructionClick={handleTutorialInstructionClick}
+            onActionClick={handleTutorialAction}
+            onNext={() => persistTutorialStep(tutorialStep + 1)}
+          />
+        )}
+
         <div
           ref={pinnedSpotsSectionRef}
           className={`space-y-2.5 ${
-            isStep13Lock || isStep14Lock
+            isStep13Or14
               ? 'relative z-50'
               : isBackgroundBlocked
               ? 'pointer-events-none opacity-45 select-none'
