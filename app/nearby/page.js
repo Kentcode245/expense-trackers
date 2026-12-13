@@ -29,6 +29,20 @@ function getTutorialStepKey(userId) {
   return userId ? `frog_tutorial_step_${userId}` : null
 }
 
+function persistTutorialStepKeys(userId, nextStep, phase = null) {
+  if (typeof window === 'undefined') return
+  localStorage.setItem('frog_tutorial_pending_step', String(nextStep))
+  if (phase) {
+    localStorage.setItem(TUTORIAL_PHASE_KEY, phase)
+  } else {
+    localStorage.removeItem(TUTORIAL_PHASE_KEY)
+  }
+  if (userId) {
+    localStorage.setItem(getTutorialStepKey(userId), String(nextStep))
+    localStorage.removeItem(`frog_tutorial_done_${userId}`)
+  }
+}
+
 function clearTutorialStorage(userId) {
   if (typeof window === 'undefined') return
   localStorage.removeItem('frog_tutorial_pending_step')
@@ -461,17 +475,7 @@ function NearbyPlacesContent() {
     (nextStep, phase = null) => {
       setTutorialActive(true)
       setTutorialStep(nextStep)
-      if (typeof window === 'undefined') return
-      localStorage.setItem('frog_tutorial_pending_step', String(nextStep))
-      if (phase) {
-        localStorage.setItem(TUTORIAL_PHASE_KEY, phase)
-      } else {
-        localStorage.removeItem(TUTORIAL_PHASE_KEY)
-      }
-      if (user?.id) {
-        localStorage.setItem(getTutorialStepKey(user.id), String(nextStep))
-        localStorage.removeItem(`frog_tutorial_done_${user.id}`)
-      }
+      persistTutorialStepKeys(user?.id, nextStep, phase)
     },
     [user?.id]
   )
@@ -1832,17 +1836,20 @@ function NearbyPlacesContent() {
           backToBalanceLinkRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         })
       } else if (tutorialActive && tutorialStep === 16) {
-        persistTutorialStep(17)
+        persistTutorialStep(16)
       }
     }
   }
 
   const handleBackToBalanceClick = (e) => {
     e.preventDefault()
+    if (tutorialActive && tutorialStep === 15) {
+      persistTutorialStepKeys(user?.id, 16, null)
+      router.push('/?tutorial=1&step=16')
+      return
+    }
     if (tutorialActive && tutorialStep >= 16 && tutorialStep <= 19) {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('frog_tutorial_pending_step', String(tutorialStep))
-      }
+      persistTutorialStepKeys(user?.id, tutorialStep, null)
       router.push(`/?tutorial=1&step=${tutorialStep}`)
       return
     }
@@ -1899,6 +1906,9 @@ function NearbyPlacesContent() {
       persistTutorialStep(12)
     } else if (tutorialStep === 12) {
       persistTutorialStep(13)
+    } else if (tutorialStep === 15) {
+      persistTutorialStepKeys(user?.id, 16, null)
+      router.push('/?tutorial=1&step=16')
     } else if (tutorialStep >= 16 && tutorialStep < 19) {
       const nextStep = tutorialStep + 1
       persistTutorialStep(nextStep)
@@ -1973,7 +1983,6 @@ function NearbyPlacesContent() {
       }`}
     >
       <main className="max-w-md mx-auto px-3.5 pt-8 space-y-4">
-        {/* Top bar stays clickable on all steps so ← Back to Balance is never blocked */}
         <div className="relative z-40 flex items-center justify-between gap-2 pointer-events-auto opacity-100">
           <Link
             ref={backToBalanceLinkRef}
@@ -2770,7 +2779,6 @@ function NearbyPlacesContent() {
           </div>
         </div>
 
-        {/* Live map section: visible and contrasted above backdrop on step 10 preview */}
         <div
           ref={mapSectionRef}
           className={`rounded-3xl p-3.5 border space-y-2.5 transition-all ${

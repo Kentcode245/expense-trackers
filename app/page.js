@@ -136,7 +136,7 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (19-step walkthrough: Steps 1–4, 8, and 17 on Home; 5–7 on /goals; 9–16 on /nearby; 18–19 on /spending)
+  // Tutorial state (19-step walkthrough: Steps 1–4, 8, 16, and 17 on Home; 5–7 on /goals; 9–15 on /nearby; 18–19 on /spending)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
   const [step8Phase, setStep8Phase] = useState('nearby')
@@ -168,12 +168,14 @@ export default function Home() {
 
   const isStep5GoalsTarget = tutorialActive && tutorialStep === 5
   const isStep8NearbyTarget = tutorialActive && tutorialStep === 8
+  const isStep16Target = tutorialActive && tutorialStep === 16
   const isStep17MonthlySpendingTarget = tutorialActive && tutorialStep === 17
 
   function isSectionLocked(section) {
     if (!tutorialActive) return false
     if (selectedTransaction && section === 'modal') return false
     if (tutorialStep === 8) return section !== 'nearby'
+    if (tutorialStep === 16) return true
     if (tutorialStep === 17) return section !== 'monthly_spending'
 
     const allowedByStep = {
@@ -244,22 +246,29 @@ export default function Home() {
     const completedParam = params.get('tutorial_ended') === '1'
     const qTutorial = params.get('tutorial')
     const qStep = Number(params.get('step') || '0')
+    const hasExplicitStepParam = qTutorial === '1' && qStep >= 1 && qStep <= 19
 
-    if (completedParam) {
+    if (completedParam && !hasExplicitStepParam) {
       setTutorialCompletedBanner(true)
       setTutorialActive(false)
       clearTutorialSession(user?.id, Boolean(user?.id))
+      if (user?.id) {
+        window.history.replaceState({}, '', window.location.pathname)
+      }
       return
     }
 
     if (!user?.id) {
       const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
       const savedPhase = localStorage.getItem('frog_tutorial_phase')
-      const activeStep = qTutorial === '1' && qStep >= 1 && qStep <= 19 ? qStep : pendingStep
+      const activeStep = hasExplicitStepParam ? qStep : pendingStep
       if (activeStep === 8) {
         setTutorialActive(true)
         setTutorialStep(8)
         setStep8Phase(savedPhase === 'back_to_balance' ? 'back_to_balance' : 'nearby')
+      } else if (activeStep === 16) {
+        setTutorialActive(true)
+        setTutorialStep(16)
       } else if (activeStep === 17) {
         setTutorialActive(true)
         setTutorialStep(17)
@@ -272,24 +281,39 @@ export default function Home() {
       setRoleStatus(savedRole)
     }
 
-    const done = localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
+    if (hasExplicitStepParam) {
+      localStorage.removeItem(`frog_tutorial_done_${user.id}`)
+    }
+
+    const done =
+      !hasExplicitStepParam &&
+      localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
+
     const savedStep = Number(
       localStorage.getItem(getTutorialStepKey(user.id)) ||
         localStorage.getItem('frog_tutorial_pending_step') ||
         '0'
     )
     const savedPhase = localStorage.getItem('frog_tutorial_phase')
-    const resolvedStep = qTutorial === '1' && qStep >= 1 && qStep <= 19 ? qStep : savedStep
+    const resolvedStep = hasExplicitStepParam ? qStep : savedStep
+
+    if (hasExplicitStepParam) {
+      window.history.replaceState({}, '', window.location.pathname)
+    }
 
     if (!done && [5, 6, 7].includes(resolvedStep)) {
       persistTutorialSessionStep(user.id, resolvedStep)
       router.replace(`/goals?tutorial=1&step=${resolvedStep}`)
-    } else if (!done && resolvedStep >= 9 && resolvedStep <= 16) {
+    } else if (!done && resolvedStep >= 9 && resolvedStep <= 15) {
       persistTutorialSessionStep(user.id, resolvedStep)
       router.replace(`/nearby?tutorial=1&step=${resolvedStep}`)
     } else if (!done && [18, 19].includes(resolvedStep)) {
       persistTutorialSessionStep(user.id, resolvedStep)
       router.replace(`/spending?tutorial=1&step=${resolvedStep}`)
+    } else if (!done && resolvedStep === 16) {
+      setTutorialActive(true)
+      setTutorialStep(16)
+      persistTutorialSessionStep(user.id, 16)
     } else if (!done && resolvedStep === 17) {
       setTutorialActive(true)
       setTutorialStep(17)
@@ -442,6 +466,14 @@ export default function Home() {
     persistTutorialSessionStep(user?.id, 9)
   }
 
+  const advanceStep16To17 = () => {
+    setTutorialStep(17)
+    persistTutorialSessionStep(user?.id, 17)
+    setTimeout(() => {
+      monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 120)
+  }
+
   const prepareStep18Navigation = () => {
     setTutorialStep(18)
     persistTutorialSessionStep(user?.id, 18)
@@ -510,7 +542,7 @@ export default function Home() {
     return () => clearTimeout(timer)
   }, [tutorialActive, tutorialStep, step8Phase])
 
-  // When user clicks the instruction card, scroll to the current task
+  // When user clicks the instruction card, scroll to the current task or advance Step 16
   const handleInstructionCardClick = () => {
     if (!tutorialActive) return
 
@@ -538,6 +570,8 @@ export default function Home() {
       } else {
         nearbyBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
+    } else if (tutorialStep === 16) {
+      advanceStep16To17()
     } else if (tutorialStep === 17) {
       monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
@@ -1454,13 +1488,18 @@ export default function Home() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {/* Full-screen tap shield on Step 5, Step 8, or Step 17 so only the allowed control can be tapped */}
-      {(isStep5GoalsTarget || isStep8NearbyTarget || isStep17MonthlySpendingTarget) && (
+      {/* Full-screen tap shield on Step 5, Step 8, Step 16, or Step 17 so only the allowed control can be tapped */}
+      {(isStep5GoalsTarget ||
+        isStep8NearbyTarget ||
+        isStep16Target ||
+        isStep17MonthlySpendingTarget) && (
         <div
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            if (isStep17MonthlySpendingTarget) {
+            if (isStep16Target) {
+              advanceStep16To17()
+            } else if (isStep17MonthlySpendingTarget) {
               monthlySpendingBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
             } else if (isStep8NearbyTarget) {
               if (step8Phase === 'back_to_balance') {
@@ -1472,7 +1511,7 @@ export default function Home() {
               savingsGoalsBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
             }
           }}
-          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] cursor-not-allowed"
+          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] cursor-pointer"
           aria-hidden="true"
         />
       )}
@@ -1563,14 +1602,24 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Guided Walkthrough Card (Steps 1–3, Step 8, and Step 17 on Home) */}
+        {/* Guided Walkthrough Card (Steps 1–3, Step 8, Step 16, and Step 17 on Home) */}
         <div
           ref={tutorialCardRef}
-          className={isStep8NearbyTarget || isStep17MonthlySpendingTarget ? 'relative z-40' : ''}
+          className={
+            isStep8NearbyTarget || isStep16Target || isStep17MonthlySpendingTarget
+              ? 'relative z-40'
+              : ''
+          }
         >
           <FirstTimeTutorial
             userId={user?.id}
-            active={tutorialActive && (tutorialStep < 4 || tutorialStep === 8 || tutorialStep === 17)}
+            active={
+              tutorialActive &&
+              (tutorialStep < 4 ||
+                tutorialStep === 8 ||
+                tutorialStep === 16 ||
+                tutorialStep === 17)
+            }
             step={tutorialStep}
             step8Phase={step8Phase}
             isDark={isDark}
@@ -1586,7 +1635,9 @@ export default function Home() {
             }}
             onInstructionClick={handleInstructionCardClick}
             onActionClick={
-              tutorialStep === 17
+              tutorialStep === 16
+                ? advanceStep16To17
+                : tutorialStep === 17
                 ? () => {
                     prepareStep18Navigation()
                     router.push(`/spending?currency=${currency}&tutorial=1&step=18`)

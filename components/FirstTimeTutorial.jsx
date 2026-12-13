@@ -84,7 +84,11 @@ export default function FirstTimeTutorial({
       } else if (effectiveStep === 15) {
         refs?.backToBalanceBtnRef?.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 16) {
-        refs?.unpinSpotBtnRef?.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        const target =
+          refs?.unpinSpotBtnRef?.current ||
+          refs?.pinnedSpotsSectionRef?.current ||
+          cardRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 17) {
         refs?.monthlySpendingBtnRef?.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 19) {
@@ -135,7 +139,7 @@ export default function FirstTimeTutorial({
       13: refs?.pauseSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
       14: refs?.unpinSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
       15: refs?.backToBalanceBtnRef?.current,
-      16: refs?.unpinSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
+      16: refs?.unpinSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current || cardRef.current,
       17: refs?.monthlySpendingBtnRef?.current,
       18: refs?.spendingSummaryRef?.current || cardRef.current,
       19: refs?.viewHistoryBtnRef?.current || refs?.historyCardRef?.current,
@@ -358,8 +362,8 @@ export default function FirstTimeTutorial({
     16: {
       badge: 'FroggyBank · Step 16 of 19 · Unpin Location',
       title: 'Unpin Location to Continue',
-      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" to continue to Step 17.',
-      status: 'Step 16 → 17 · Waiting for "Unpin" action...',
+      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" or tap "Continue" to proceed to Step 17.',
+      status: 'Step 16 → 17 · Unpin a spot or tap Continue',
       actionLabel: 'Continue',
     },
     17: {
@@ -476,3 +480,4 @@ export default function FirstTimeTutorial({
     </>
   )
 }
+
