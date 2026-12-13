@@ -71,6 +71,10 @@ export default function FirstTimeTutorial({
         if (footerEl) {
           footerEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
         }
+      } else if (effectiveStep === 10 && step10SubPhase === 'preview') {
+        const target =
+          refs?.previewRouteBtnRef?.current || refs?.mapSectionRef?.current || cardRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 13 || effectiveStep === 14) {
         const target =
           effectiveStep === 13
@@ -122,7 +126,10 @@ export default function FirstTimeTutorial({
           ? refs?.backToBalanceBtnRef?.current
           : refs?.nearbyBtnRef?.current,
       9: refs?.searchInputRef?.current,
-      10: refs?.searchInputRef?.current,
+      10:
+        step10SubPhase === 'preview'
+          ? refs?.previewRouteBtnRef?.current || refs?.mapSectionRef?.current
+          : refs?.searchInputRef?.current,
       11: refs?.pinAddressBtnRef?.current,
       12: refs?.saveGpsBtnRef?.current,
       13: refs?.pauseSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
@@ -192,9 +199,7 @@ export default function FirstTimeTutorial({
         }`}
       >
         <span className="font-semibold">
-          {completed
-            ? 'Tutorial completed ✓'
-            : 'New to FroggyBank? Quick guided walkthrough'}
+          {completed ? 'Tutorial completed ✓' : 'New to FroggyBank? Quick guided walkthrough'}
         </span>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -386,7 +391,7 @@ export default function FirstTimeTutorial({
 
   const isPreviewRouteStep = effectiveStep === 10 && step10SubPhase === 'preview'
   const showTapBlocker = Boolean(
-    blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 19 && !isPreviewRouteStep
+    blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 19
   )
 
   return (
@@ -394,11 +399,14 @@ export default function FirstTimeTutorial({
       {showTapBlocker && (
         <div
           onClick={(e) => {
+            if (isPreviewRouteStep) return
             e.preventDefault()
             e.stopPropagation()
             handleCardClick()
           }}
-          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] cursor-not-allowed"
+          className={`fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] ${
+            isPreviewRouteStep ? 'pointer-events-none' : 'cursor-not-allowed'
+          }`}
           aria-hidden="true"
         />
       )}

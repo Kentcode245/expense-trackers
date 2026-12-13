@@ -1585,7 +1585,14 @@ export default function Home() {
               monthlySpendingBtnRef,
             }}
             onInstructionClick={handleInstructionCardClick}
-            onActionClick={tutorialStep === 17 ? prepareStep18Navigation : handleStep8Action}
+            onActionClick={
+              tutorialStep === 17
+                ? () => {
+                    prepareStep18Navigation()
+                    router.push(`/spending?currency=${currency}&tutorial=1&step=18`)
+                  }
+                : handleStep8Action
+            }
             onStart={handleStartTutorial}
             onComplete={handleCompleteTutorial}
             onReset={handleStartTutorial}
