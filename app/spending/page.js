@@ -425,6 +425,7 @@ function SpendingSummaryContent() {
         {tutorialActive && (
           <div className="relative z-50">
             <FirstTimeTutorial
+              userId={userId}
               active={true}
               step={tutorialStep}
               isDark={isDark}

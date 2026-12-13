@@ -110,7 +110,7 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  // Tutorial state (Steps 1 to 14; Step 8 on Home after goal deletion)
+  // Tutorial state (Steps 1 to 16; Step 8 on Home after goal deletion; tutorial_ended banner after Step 16)
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
   const [step8Phase, setStep8Phase] = useState('nearby')
@@ -209,7 +209,8 @@ export default function Home() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
-    const completedParam = params.get('tutorialCompleted') === '1'
+    const completedParam =
+      params.get('tutorialCompleted') === '1' || params.get('tutorial_ended') === '1'
     const qTutorial = params.get('tutorial')
     const qStep = Number(params.get('step') || '0')
 
@@ -226,7 +227,7 @@ export default function Home() {
 
     if (!user?.id) {
       const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
-      const activeStep = qTutorial === '1' && qStep >= 8 && qStep <= 14 ? qStep : pendingStep
+      const activeStep = qTutorial === '1' && qStep >= 8 && qStep <= 16 ? qStep : pendingStep
       if (activeStep === 8) {
         setTutorialActive(true)
         setTutorialStep(8)
@@ -246,7 +247,7 @@ export default function Home() {
         localStorage.getItem('frog_tutorial_pending_step') ||
         '0'
     )
-    const resolvedStep = qTutorial === '1' && qStep >= 1 && qStep <= 14 ? qStep : savedStep
+    const resolvedStep = qTutorial === '1' && qStep >= 1 && qStep <= 16 ? qStep : savedStep
 
     if (!done && [5, 6, 7].includes(resolvedStep)) {
       localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
@@ -254,6 +255,9 @@ export default function Home() {
     } else if (!done && resolvedStep >= 9 && resolvedStep <= 14) {
       localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
       router.replace(`/nearby?tutorial=1&step=${resolvedStep}`)
+    } else if (!done && [15, 16].includes(resolvedStep)) {
+      localStorage.setItem(getTutorialStepKey(user.id), String(resolvedStep))
+      router.replace(`/spending?tutorial=1&step=${resolvedStep}`)
     } else if (!done && resolvedStep === 8) {
       setTutorialActive(true)
       setTutorialStep(8)
@@ -1433,7 +1437,7 @@ export default function Home() {
       )}
 
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        {/* Tutorial Completed Banner when returning from Step 14 */}
+        {/* Tutorial Ends Card when returning from Step 16 */}
         {tutorialCompletedBanner && (
           <div
             className={`rounded-3xl p-4 border-2 shadow-lg flex items-start justify-between gap-3 ${
@@ -1444,11 +1448,9 @@ export default function Home() {
           >
             <div className="space-y-1 min-w-0">
               <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#ccf244] text-[#1a2e05]">
-                Tutorial Completed ✓
+                Tutorial ends ✓
               </span>
-              <h2 className="text-sm font-bold">
-                You&apos;ve completed the FroggyBank walkthrough!
-              </h2>
+              <h2 className="text-sm font-bold">Tutorial ends</h2>
               <p className={`text-xs ${isDark ? 'text-gray-300' : 'text-[#465a12]'}`}>
                 You&apos;re back on the main dashboard with full access to balances, goals, and nearby pins.
               </p>
@@ -1458,7 +1460,7 @@ export default function Home() {
               onClick={() => setTutorialCompletedBanner(false)}
               className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer shrink-0"
             >
-              Done
+              Dismiss
             </button>
           </div>
         )}
@@ -1892,7 +1894,7 @@ export default function Home() {
             >
               <div className="min-w-0">
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#ccf244] text-[#1a2e05]">
-                  FROGGYBANK · STEP 5 OF 14
+                  FROGGYBANK · STEP 5 OF 16
                 </span>
                 <p className="text-xs font-bold mt-1">
                   Tap &ldquo;Goals →&rdquo; to set up your Savings Goal
@@ -2422,7 +2424,7 @@ export default function Home() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#ccf244] text-[#1a2e05]">
-                  FROGGYBANK · STEP 4 OF 14
+                  FROGGYBANK · STEP 4 OF 16
                 </span>
                 <button
                   type="button"

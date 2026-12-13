@@ -13,8 +13,8 @@ function readPendingStepFromUrlOrStorage() {
   const qStep = Number(params.get('step') || '0')
   const pendingStep = Number(localStorage.getItem(PENDING_STEP_KEY) || '0')
 
-  if (qTutorial === '1' && qStep >= 5 && qStep <= 14) return qStep
-  if (pendingStep >= 5 && pendingStep <= 14) return pendingStep
+  if (qTutorial === '1' && qStep >= 5 && qStep <= 16) return qStep
+  if (pendingStep >= 5 && pendingStep <= 16) return pendingStep
   return 0
 }
 
@@ -70,7 +70,6 @@ export default function FirstTimeTutorial({
           footerEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
         }
       } else if (effectiveStep === 13 || effectiveStep === 14) {
-        // Put/show instruction card at the footer first and scroll smoothly to it
         window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
         cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
       } else if (cardRef.current) {
@@ -107,6 +106,8 @@ export default function FirstTimeTutorial({
       12: refs?.saveGpsBtnRef?.current,
       13: refs?.pauseSpotBtnRef?.current,
       14: refs?.unpinSpotBtnRef?.current,
+      15: refs?.monthlySpendingBtnRef?.current,
+      16: refs?.viewHistoryBtnRef?.current,
     }
 
     const targetEl = targetMap[effectiveStep]
@@ -208,7 +209,7 @@ export default function FirstTimeTutorial({
 
   const stepConfig = {
     1: {
-      badge: 'FroggyBank · Step 1 of 14 · Log Entries',
+      badge: 'FroggyBank · Step 1 of 16 · Log Entries',
       title: !progress?.hasIncome
         ? 'Step 1a: Log 1 Income First'
         : 'Step 1b: Now Log 1 Expense',
@@ -220,13 +221,13 @@ export default function FirstTimeTutorial({
       }`,
     },
     2: {
-      badge: 'FroggyBank · Step 2 of 14 · Transaction History',
+      badge: 'FroggyBank · Step 2 of 16 · Transaction History',
       title: 'Open a Transaction to View Details',
       body: 'Tap this card to jump to Transaction History, then tap any transaction to open its details.',
       status: progress?.viewedDetail ? 'Detail opened ✓' : 'Waiting for transaction click...',
     },
     3: {
-      badge: 'FroggyBank · Step 3 of 14 · Search Record',
+      badge: 'FroggyBank · Step 3 of 16 · Search Record',
       title: 'Search Your Expense Record',
       body: `Tap this card to focus the search bar ("${
         progress?.expenseName || 'expense'
@@ -234,25 +235,25 @@ export default function FirstTimeTutorial({
       status: progress?.searchedRecord ? 'Search completed ✓' : 'Waiting for Search click...',
     },
     5: {
-      badge: 'FroggyBank · Step 5 of 14 · Set Goal',
+      badge: 'FroggyBank · Step 5 of 16 · Set Goal',
       title: 'Click + Add Goal & Create a Goal',
       body: 'Tap + Add Goal to set a goal name and target amount, then create the goal card.',
       status: progress?.goalAdded ? 'Goal added ✓' : 'Waiting for + Add Goal & Create Goal Card...',
     },
     6: {
-      badge: 'FroggyBank · Step 6 of 14 · Allocate Savings',
+      badge: 'FroggyBank · Step 6 of 16 · Allocate Savings',
       title: 'Allocate Savings Within Goal Target',
       body: 'Tap Allocate / Add Funds and enter an amount up to the goal target (capped so it never exceeds the goal or triggers the target-reached modal).',
       status: progress?.savingsAllocated ? 'Allocation saved ✓' : 'Waiting for savings allocation...',
     },
     7: {
-      badge: 'FroggyBank · Step 7 of 14 · Delete Goal',
+      badge: 'FroggyBank · Step 7 of 16 · Delete Goal',
       title: 'Delete the Tutorial Goal',
       body: 'Click ✕ on the goal card and confirm deletion to continue to Step 8.',
       status: progress?.goalDeleted ? 'Goal deleted ✓' : 'Waiting for goal deletion...',
     },
     8: {
-      badge: 'FroggyBank · Step 8 of 14 · Open Nearby',
+      badge: 'FroggyBank · Step 8 of 16 · Open Nearby',
       title:
         step8Phase === 'back_to_balance'
           ? 'Return to Main Dashboard'
@@ -268,14 +269,14 @@ export default function FirstTimeTutorial({
       actionLabel: step8Phase === 'back_to_balance' ? 'Back to Balance' : null,
     },
     9: {
-      badge: 'FroggyBank · Step 9 of 14 · Search Location',
+      badge: 'FroggyBank · Step 9 of 16 · Search Location',
       title: 'Search for "IOI Mall Puchong"',
       body: 'Only search IOI Mall Puchong for this tutorial. Tap the Search button inside this card to search it and proceed.',
       status: 'Target search: IOI Mall Puchong',
       actionLabel: 'Search IOI Mall Puchong',
     },
     10: {
-      badge: 'FroggyBank · Step 10 of 14 · Pin & Preview Route',
+      badge: 'FroggyBank · Step 10 of 16 · Pin & Preview Route',
       title:
         step10SubPhase === 'pin'
           ? '1. Click "Pin" on IOI Mall Puchong'
@@ -293,30 +294,43 @@ export default function FirstTimeTutorial({
       } · Confirm: Pending`,
     },
     11: {
-      badge: 'FroggyBank · Step 11 of 14 · Custom Address Pin',
+      badge: 'FroggyBank · Step 11 of 16 · Custom Address Pin',
       title: 'Pin via Google Maps Address',
       body: "Can't find location? Search it on Google Maps and Paste full address inside to confirm location",
       status: 'Highlighted: + Pin / Address button',
       actionLabel: 'Continue',
     },
     12: {
-      badge: 'FroggyBank · Step 12 of 14 · Save Current GPS',
+      badge: 'FroggyBank · Step 12 of 16 · Save Current GPS',
       title: 'Save Current GPS Location',
       body: 'You could also save current location as a pinned location to be reminded',
       status: 'Highlighted: Save current GPS button',
       actionLabel: 'Continue',
     },
     13: {
-      badge: 'FroggyBank · Step 13 of 14 · Pause Pinned Spot',
+      badge: 'FroggyBank · Step 13 of 16 · Pause Pinned Spot',
       title: 'Pause Your Pinned Location',
       body: 'Tap this instruction card to scroll to your pinned location, then tap "Active · Tap to pause" to pause it.',
       status: 'Tap instruction card to scroll to pinned location',
     },
     14: {
-      badge: 'FroggyBank · Step 14 of 14 · Unpin & Finish',
-      title: 'Unpin Location & End Session',
-      body: 'Tap this instruction card to scroll to your pinned location, then tap "Unpin" to remove it and end the tutorial session.',
+      badge: 'FroggyBank · Step 14 of 16 · Unpin & Continue',
+      title: 'Unpin Location to Continue',
+      body: 'Tap this instruction card to scroll to your pinned location, then tap "Unpin" to remove it and continue.',
       status: 'Tap instruction card to scroll to pinned location',
+    },
+    15: {
+      badge: 'FroggyBank · Step 15 of 16 · Monthly Spending',
+      title: 'Click Monthly Spending Button',
+      body: 'You can view your monthly spending for the current month',
+      status: 'Highlighted: Monthly spending button',
+    },
+    16: {
+      badge: 'FroggyBank · Step 16 of 16 · Last Step',
+      title: 'View Previous Monthly Spending History',
+      body: 'You can view your previous monthly spending by clicking this',
+      status: 'Highlighted: View history button',
+      actionLabel: 'Continue',
     },
   }[effectiveStep]
 
@@ -410,4 +424,3 @@ export default function FirstTimeTutorial({
     </>
   )
 }
-
