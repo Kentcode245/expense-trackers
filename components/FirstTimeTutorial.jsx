@@ -311,11 +311,12 @@ export default function FirstTimeTutorial({
         step10SubPhase === 'pin'
           ? 'Tap the yellow "Pin" button next to IOI Mall Puchong in the search results.'
           : step10SubPhase === 'preview'
-          ? 'Tap "Preview route" to view the live route on the map and inspect the location before confirming.'
+          ? 'Tap "Preview route" to view the live map & route, then tap "Continue" here to proceed to "Click Confirm pin".'
           : 'Route loaded! Now tap "Confirm pin" to save IOI Mall Puchong to your pinned spots.',
       status: `Pin: ${step10SubPhase !== 'pin' ? 'Done ✓' : 'Pending'} · Route: ${
         step10SubPhase === 'confirm' ? 'Done ✓' : 'Pending'
-      } · Confirm: Pending`,
+      } · Confirm: ${step10SubPhase === 'confirm' ? 'Click Confirm pin' : 'Pending'}`,
+      actionLabel: step10SubPhase === 'preview' ? 'Continue' : null,
     },
     11: {
       badge: 'FroggyBank · Step 11 of 19 · Custom Address Pin',
@@ -352,29 +353,31 @@ export default function FirstTimeTutorial({
     16: {
       badge: 'FroggyBank · Step 16 of 19 · Unpin Location',
       title: 'Unpin Location to Continue',
-      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" to remove it and head to the main dashboard.',
-      status: 'Waiting for "Unpin" action...',
+      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" to continue to Step 17.',
+      status: 'Step 16 → 17 · Waiting for "Unpin" action...',
+      actionLabel: 'Continue',
     },
     17: {
       badge: 'FroggyBank · Step 17 of 19 · Monthly Spending',
       title: 'Click "Monthly spending" on Main Dashboard',
-      body: 'All other controls are locked—tap the highlighted "Monthly spending" button on the main dashboard to proceed to View Current Monthly Spending.',
-      status: 'Waiting for "Monthly spending" button click...',
+      body: 'Tap the highlighted "Monthly spending" button to proceed to Step 18 (View Current Monthly Spending).',
+      status: 'Step 17 → 18 · Waiting for "Monthly spending"...',
+      actionLabel: 'Continue',
     },
     18: {
       badge: 'FroggyBank · Step 18 of 19 · View Current Monthly Spending',
       title: 'View Current Monthly Spending',
-      body: 'Review your current monthly spending breakdown below, then tap this instruction card (or Continue) to go to Step 19 (Previous monthly spending).',
-      status: 'Tap instruction card to continue to Step 19',
+      body: 'Review your current monthly spending breakdown below, then tap "Continue" to proceed to Step 19 (Previous Monthly Spending).',
+      status: 'Step 18 → 19 · Ready for Previous Monthly Spending',
       actionLabel: 'Continue',
     },
     19: {
       badge: 'FroggyBank · Step 19 of 19 · Previous Monthly Spending',
       title: 'Previous Monthly Spending & End Tutorial',
-      body: 'Tap "View history" below to inspect previous months, then tap "End tutorial" to finish and return to the main dashboard.',
+      body: 'Tap "View history" to inspect previous months, then tap "End tutorial" to finish.',
       status: historyExpanded
         ? 'History expanded ✓ · Ready to end tutorial'
-        : 'View previous months via "View history", then end tutorial',
+        : 'Step 19 of 19 · View previous months via "View history", then end tutorial',
       actionLabel: 'End tutorial',
     },
   }[effectiveStep]
@@ -383,7 +386,7 @@ export default function FirstTimeTutorial({
 
   const isPreviewRouteStep = effectiveStep === 10 && step10SubPhase === 'preview'
   const showTapBlocker = Boolean(
-    blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 15 && !isPreviewRouteStep
+    blockBackgroundTaps && effectiveStep >= 8 && effectiveStep <= 19 && !isPreviewRouteStep
   )
 
   return (
@@ -445,6 +448,10 @@ export default function FirstTimeTutorial({
               type="button"
               onClick={(e) => {
                 e.stopPropagation()
+                if (effectiveStep === 19 && typeof onActionClick !== 'function') {
+                  markCompleted(e)
+                  return
+                }
                 onActionClick?.(effectiveStep)
               }}
               className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 shadow-xs"

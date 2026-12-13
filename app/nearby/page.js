@@ -486,14 +486,14 @@ function NearbyPlacesContent() {
       ? localStorage.getItem(`frog_tutorial_done_${user.id}`) === 'true'
       : false
 
-    if (queryTutorial === '1' && queryStep >= 9 && queryStep <= 15) {
+    if (queryTutorial === '1' && queryStep >= 9 && queryStep <= 19) {
       setTutorialActive(true)
       setTutorialStep(queryStep)
       if (queryStep === 10) setStep10SubPhase('pin')
-    } else if (!done && savedStep >= 9 && savedStep <= 15) {
+    } else if (!done && savedStep >= 9 && savedStep <= 19) {
       setTutorialActive(true)
       setTutorialStep(savedStep)
-    } else if (!done && pendingStep >= 9 && pendingStep <= 15) {
+    } else if (!done && pendingStep >= 9 && pendingStep <= 19) {
       setTutorialActive(true)
       setTutorialStep(pendingStep)
     }
@@ -1148,7 +1148,7 @@ function NearbyPlacesContent() {
         })
 
         mapInstanceRef.current.on('click', (e) => {
-          if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 15) return
+          if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 19) return
           const { lat, lng } = e.latlng
           setPendingSearchPlace(null)
           setCustomPinCoords({ lat, lng })
@@ -1333,6 +1333,9 @@ function NearbyPlacesContent() {
     if (typeof window === 'undefined') return
     requestAnimationFrame(() => {
       mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTimeout(() => {
+        mapInstanceRef.current?.invalidateSize()
+      }, 250)
     })
   }, [])
 
@@ -1574,7 +1577,7 @@ function NearbyPlacesContent() {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault()
     }
-    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 15) {
+    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 19) {
       return
     }
     if (!gpsEnabled || !hasGpsFixRef.current) {
@@ -1770,7 +1773,7 @@ function NearbyPlacesContent() {
 
   const handleSaveCustomPin = async (e) => {
     e.preventDefault()
-    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 15) {
+    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 19) {
       return
     }
     const trimmedName = customPinName.trim()
@@ -1828,18 +1831,27 @@ function NearbyPlacesContent() {
         requestAnimationFrame(() => {
           backToBalanceLinkRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         })
+      } else if (tutorialActive && tutorialStep === 16) {
+        persistTutorialStep(17)
       }
     }
   }
 
   const handleBackToBalanceClick = (e) => {
     e.preventDefault()
+    if (tutorialActive && tutorialStep >= 16 && tutorialStep <= 19) {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('frog_tutorial_pending_step', String(tutorialStep))
+      }
+      router.push(`/?tutorial=1&step=${tutorialStep}`)
+      return
+    }
     setTutorialActive(false)
     clearTutorialStorage(user?.id)
     router.replace('/')
   }
 
-  const handlePreviewOnMap = (place, { shouldScroll = false } = {}) => {
+  const handlePreviewOnMap = (place, { shouldScroll = false, advanceToConfirm = false } = {}) => {
     fittedRouteKeyRef.current = null
     hasCenteredOnceRef.current = true
     userMovedMapRef.current = false
@@ -1848,12 +1860,19 @@ function NearbyPlacesContent() {
       category: place.category || inferCategoryFromText(place.name || ''),
     })
     setIsSearchListOpen(false)
-    if (tutorialActive && tutorialStep === 10 && step10SubPhase === 'preview') {
+    if (tutorialActive && tutorialStep === 10 && advanceToConfirm) {
       setStep10SubPhase('confirm')
     }
     if (shouldScroll) {
       scrollToLiveMap()
     }
+  }
+
+  const handleContinueFromMapPreview = () => {
+    setStep10SubPhase('confirm')
+    requestAnimationFrame(() => {
+      categoryDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
   }
 
   const handleClearSelection = () => {
@@ -1874,10 +1893,22 @@ function NearbyPlacesContent() {
       setStep10SubPhase('pin')
       persistTutorialStep(10)
       searchInputRef.current?.focus()
+    } else if (tutorialStep === 10 && step10SubPhase === 'preview') {
+      handleContinueFromMapPreview()
     } else if (tutorialStep === 11) {
       persistTutorialStep(12)
     } else if (tutorialStep === 12) {
       persistTutorialStep(13)
+    } else if (tutorialStep >= 16 && tutorialStep < 19) {
+      const nextStep = tutorialStep + 1
+      persistTutorialStep(nextStep)
+      if (nextStep >= 17) {
+        router.push(`/?tutorial=1&step=${nextStep}`)
+      }
+    } else if (tutorialStep === 19) {
+      setTutorialActive(false)
+      clearTutorialStorage(user?.id)
+      router.replace('/')
     }
   }
 
@@ -1886,8 +1917,8 @@ function NearbyPlacesContent() {
       searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       searchInputRef.current?.focus()
     } else if (tutorialStep === 10) {
-      if (step10SubPhase === 'preview' && pendingSearchPlace) {
-        handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })
+      if (step10SubPhase === 'preview') {
+        handleContinueFromMapPreview()
       } else if (step10SubPhase === 'confirm') {
         categoryDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else {
@@ -1906,6 +1937,11 @@ function NearbyPlacesContent() {
     } else if (tutorialStep === 15) {
       window.scrollTo({ top: 0, behavior: 'smooth' })
       backToBalanceLinkRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep === 16) {
+      const target = unpinSpotBtnRef.current || pinnedSpotsSectionRef.current
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else if (tutorialStep >= 17 && tutorialStep <= 19) {
+      router.push(`/?tutorial=1&step=${tutorialStep}`)
     }
   }
 
@@ -1926,8 +1962,9 @@ function NearbyPlacesContent() {
   const isStep13Lock = tutorialActive && tutorialStep === 13
   const isStep14Lock = tutorialActive && tutorialStep === 14
   const isStep15Lock = tutorialActive && tutorialStep === 15
+  const isStep16Lock = tutorialActive && tutorialStep === 16
   const isStep13Or14 = isStep13Lock || isStep14Lock
-  const isBackgroundBlocked = tutorialActive && tutorialStep >= 9 && tutorialStep <= 15
+  const isBackgroundBlocked = tutorialActive && tutorialStep >= 9 && tutorialStep <= 19
 
   return (
     <div
@@ -2150,6 +2187,7 @@ function NearbyPlacesContent() {
             {(searchQuery || selectedSearchPlace || isSearchListOpen) && (
               <button
                 type="button"
+                disabled={isStep10PreviewLock}
                 onClick={() => {
                   setSearchQuery('')
                   setSearchResults([])
@@ -2157,7 +2195,9 @@ function NearbyPlacesContent() {
                   setIsSearchListOpen(false)
                   handleClearSelection()
                 }}
-                className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                className={`text-[11px] text-gray-400 hover:underline shrink-0 ${
+                  isStep10PreviewLock ? 'opacity-30 pointer-events-none' : 'cursor-pointer'
+                }`}
               >
                 Clear
               </button>
@@ -2167,21 +2207,25 @@ function NearbyPlacesContent() {
           <input
             ref={searchInputRef}
             type="text"
-            readOnly={isStep9Lock || isStep10PinLock}
+            readOnly={isStep9Lock || isStep10PinLock || isStep10PreviewLock}
             placeholder="Search any mall, store or cafe"
             value={searchQuery}
-            onFocus={() => setIsSearchListOpen(true)}
+            onFocus={() => {
+              if (!isStep10PreviewLock) setIsSearchListOpen(true)
+            }}
             onChange={(e) => {
-              if (isStep9Lock || isStep10PinLock) return
+              if (isStep9Lock || isStep10PinLock || isStep10PreviewLock) return
               setSearchQuery(e.target.value)
               setIsSearchListOpen(true)
             }}
             className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
-              isStep9Lock || isStep10PinLock ? 'ring-2 ring-[#ccf244]' : ''
-            } ${isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'}`}
+              isStep10PreviewLock ? 'opacity-45 pointer-events-none' : ''
+            } ${isStep9Lock || isStep10PinLock ? 'ring-2 ring-[#ccf244]' : ''} ${
+              isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'
+            }`}
           />
 
-          {isSearchListOpen && (
+          {isSearchListOpen && !isStep10PreviewLock && (
             <div className="space-y-2 pt-1">
               {searchingGlobal && searchResults.length === 0 ? (
                 <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
@@ -2347,7 +2391,7 @@ function NearbyPlacesContent() {
                 )}
               </div>
 
-              <div className="space-y-1">
+              <div className={`space-y-1 ${isStep10PreviewLock ? 'opacity-45 pointer-events-none' : ''}`}>
                 <label
                   htmlFor="pin-category-select"
                   className="block text-[10px] font-bold uppercase tracking-wider text-gray-400"
@@ -2356,6 +2400,7 @@ function NearbyPlacesContent() {
                 </label>
                 <select
                   id="pin-category-select"
+                  disabled={isStep10PreviewLock}
                   value={customPinCategory}
                   onChange={(e) => setCustomPinCategory(e.target.value)}
                   className={`w-full p-2.5 rounded-xl text-xs font-bold cursor-pointer focus:outline-none ${
@@ -2377,9 +2422,9 @@ function NearbyPlacesContent() {
                   <button
                     type="button"
                     onClick={() => handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })}
-                    className={`relative z-50 px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-all ${
+                    className={`relative z-50 px-3.5 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-all ${
                       isStep10PreviewLock
-                        ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 shadow-lg'
+                        ? 'bg-[#ccf244] text-[#1a2e05] border-[#1c2a23] ring-4 ring-white scale-105 shadow-xl opacity-100'
                         : isDark
                         ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
                         : 'bg-gray-50 border-gray-200 text-gray-800'
@@ -2397,9 +2442,13 @@ function NearbyPlacesContent() {
 
                 <button
                   type="submit"
-                  disabled={pinningId === pendingSearchPlace.id}
-                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-40 cursor-pointer whitespace-nowrap transition-all ${
-                    isStep10ConfirmLock ? 'ring-4 ring-white scale-105 shadow-lg' : ''
+                  disabled={pinningId === pendingSearchPlace.id || isStep10PreviewLock}
+                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] whitespace-nowrap transition-all ${
+                    isStep10PreviewLock
+                      ? 'opacity-35 pointer-events-none cursor-not-allowed'
+                      : isStep10ConfirmLock
+                      ? 'relative z-50 ring-4 ring-white scale-105 shadow-lg opacity-100 cursor-pointer'
+                      : 'cursor-pointer disabled:opacity-40'
                   }`}
                 >
                   {pinningId === pendingSearchPlace.id
@@ -2616,7 +2665,11 @@ function NearbyPlacesContent() {
             </form>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10 ${
+              isStep10PreviewLock ? 'opacity-40 pointer-events-none' : ''
+            }`}
+          >
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 ref={pinAddressBtnRef}
@@ -2717,12 +2770,12 @@ function NearbyPlacesContent() {
           </div>
         </div>
 
-        {/* Map section stays interactive on step 10 preview so the user can view the route */}
+        {/* Live map section: visible and contrasted above backdrop on step 10 preview */}
         <div
           ref={mapSectionRef}
-          className={`rounded-3xl p-3.5 border space-y-2.5 ${
+          className={`rounded-3xl p-3.5 border space-y-2.5 transition-all ${
             isStep10PreviewLock
-              ? 'relative z-50 ring-2 ring-[#ccf244] pointer-events-auto opacity-100'
+              ? 'relative z-50 ring-4 ring-[#ccf244] shadow-2xl pointer-events-auto opacity-100'
               : isBackgroundBlocked
               ? 'pointer-events-none opacity-45 select-none'
               : ''
@@ -2778,7 +2831,9 @@ function NearbyPlacesContent() {
             <div
               ref={mapContainerRef}
               style={{ touchAction: 'none' }}
-              className="h-64 w-full rounded-2xl overflow-hidden border border-black/10 z-0"
+              className={`h-64 w-full rounded-2xl overflow-hidden z-0 ${
+                isStep10PreviewLock ? 'border-2 border-[#ccf244]' : 'border border-black/10'
+              }`}
             />
           )}
 
@@ -2884,7 +2939,7 @@ function NearbyPlacesContent() {
         <div
           ref={pinnedSpotsSectionRef}
           className={`space-y-2.5 ${
-            isStep13Or14
+            isStep13Or14 || isStep16Lock
               ? 'relative z-50'
               : isBackgroundBlocked
               ? 'pointer-events-none opacity-45 select-none'
@@ -2995,7 +3050,7 @@ function NearbyPlacesContent() {
                       <button
                         ref={idx === 0 ? pauseSpotBtnRef : null}
                         type="button"
-                        disabled={togglingId === sp.id || isStep14Lock}
+                        disabled={togglingId === sp.id || isStep14Lock || isStep16Lock}
                         onClick={() => handleTogglePinActive(sp)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap transition-all ${
                           isStep13Lock && idx === 0
@@ -3045,7 +3100,7 @@ function NearbyPlacesContent() {
                       disabled={isStep13Lock}
                       onClick={() => handleUnpinPlace(sp.id, sp.place_name)}
                       className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap transition-all ${
-                        isStep14Lock && idx === 0
+                        (isStep14Lock || isStep16Lock) && idx === 0
                           ? 'relative z-50 bg-rose-500 text-white ring-4 ring-[#ccf244] scale-110 shadow-lg'
                           : 'text-red-400 hover:bg-red-500/10'
                       }`}
