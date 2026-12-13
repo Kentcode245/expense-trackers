@@ -2839,7 +2839,7 @@ function NearbyPlacesContent() {
           )}
         </div>
 
-        {/* Your Pinned Malls & Stores */}
+        {/* Your Pinned Malls & Stores — only rendered when savedPlaces has items */}
         {savedPlaces.length > 0 && (
           <div
             ref={pinnedSpotsSectionRef}
