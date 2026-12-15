@@ -1,10 +1,9 @@
 'use client'
 
-import { Suspense, useState, useEffect, useMemo, useRef } from 'react'
+import { Suspense, useState, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
-import FirstTimeTutorial from '@/components/FirstTimeTutorial'
 
 const exchangeRates = {
   MYR: 1.0,
@@ -37,10 +36,6 @@ const categoryColors = {
 }
 
 const MAX_VISIBLE_MONTHS = 5
-
-function getTutorialStepKey(userId) {
-  return userId ? `frog_tutorial_step_${userId}` : null
-}
 
 function getMonthKey(dateInput) {
   const d = new Date(dateInput || Date.now())
@@ -103,28 +98,17 @@ function SpendingSummaryContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const queryCurrency = searchParams.get('currency')?.toUpperCase()
-  const queryTutorial = searchParams.get('tutorial')
-  const queryStep = Number(searchParams.get('step') || '0')
 
   const now = useMemo(() => new Date(), [])
   const currentMonthKey = useMemo(() => getMonthKey(now), [now])
   const currentMonthLabel = useMemo(() => formatMonthKeyLabel(currentMonthKey), [currentMonthKey])
 
-  const [userId, setUserId] = useState(null)
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [showAllMonths, setShowAllMonths] = useState(false)
   const [activeMonthKey, setActiveMonthKey] = useState(currentMonthKey)
   const [calendarMonth, setCalendarMonth] = useState('')
-
-  // Step 18 = View Current Monthly Spending; Step 19 = Previous monthly spending & end tutorial
-  const [tutorialActive, setTutorialActive] = useState(false)
-  const [tutorialStep, setTutorialStep] = useState(18)
-
-  const spendingSummaryRef = useRef(null)
-  const historyCardRef = useRef(null)
-  const viewHistoryBtnRef = useRef(null)
 
   const [currency, setCurrency] = useState(() => {
     if (queryCurrency && exchangeRates[queryCurrency]) {
@@ -155,33 +139,6 @@ function SpendingSummaryContent() {
   }, [])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
-    const savedStep = userId ? Number(localStorage.getItem(getTutorialStepKey(userId)) || '0') : 0
-    const done = userId ? localStorage.getItem(`frog_tutorial_done_${userId}`) === 'true' : false
-
-    const resolvedStep =
-      queryTutorial === '1' && [17, 18, 19].includes(queryStep)
-        ? queryStep
-        : !done && [17, 18, 19].includes(savedStep)
-        ? savedStep
-        : !done && [17, 18, 19].includes(pendingStep)
-        ? pendingStep
-        : 0
-
-    if (resolvedStep === 17) {
-      setTutorialActive(true)
-      setTutorialStep(18)
-      localStorage.setItem('frog_tutorial_pending_step', '18')
-      if (userId) localStorage.setItem(getTutorialStepKey(userId), '18')
-    } else if ([18, 19].includes(resolvedStep)) {
-      setTutorialActive(true)
-      setTutorialStep(resolvedStep)
-      if (resolvedStep === 19) setHistoryOpen(false)
-    }
-  }, [queryTutorial, queryStep, userId])
-
-  useEffect(() => {
     async function loadSpendingData() {
       const {
         data: { session },
@@ -190,8 +147,6 @@ function SpendingSummaryContent() {
         router.push('/auth')
         return
       }
-
-      setUserId(session.user.id)
 
       const { data, error } = await supabase
         .from('transactions')
@@ -313,25 +268,6 @@ function SpendingSummaryContent() {
     }
   }
 
-  const isStep18Target = tutorialActive && tutorialStep === 18
-  const isStep19Target = tutorialActive && tutorialStep === 19
-
-  const advanceStep18To19 = () => {
-    setActiveMonthKey(currentMonthKey)
-    setCalendarMonth('')
-    setTutorialStep(19)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('frog_tutorial_pending_step', '19')
-      localStorage.removeItem('frog_tutorial_phase')
-      if (userId) {
-        localStorage.setItem(getTutorialStepKey(userId), '19')
-      }
-    }
-    requestAnimationFrame(() => {
-      historyCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    })
-  }
-
   const handleViewHistoryClick = () => {
     setHistoryOpen((prev) => {
       const next = !prev
@@ -342,62 +278,14 @@ function SpendingSummaryContent() {
     })
   }
 
-  const handleEndTutorialAndReturn = () => {
-    setTutorialActive(false)
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('frog_tutorial_pending_step')
-      localStorage.removeItem('frog_tutorial_phase')
-      if (userId) {
-        localStorage.removeItem(getTutorialStepKey(userId))
-        localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
-      }
-    }
-    router.push('/?tutorial_ended=1')
-  }
-
-  const handleSkipTutorial = () => {
-    setTutorialActive(false)
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('frog_tutorial_pending_step')
-      localStorage.removeItem('frog_tutorial_phase')
-      if (userId) {
-        localStorage.removeItem(getTutorialStepKey(userId))
-        localStorage.setItem(`frog_tutorial_done_${userId}`, 'true')
-      }
-    }
-  }
-
   return (
     <div
       className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      {isStep18Target && (
-        <div
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            advanceStep18To19()
-          }}
-          aria-hidden="true"
-          className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] cursor-pointer"
-        />
-      )}
-
-      {isStep19Target && (
-        <div
-          aria-hidden="true"
-          className="fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px]"
-        />
-      )}
-
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        <header
-          className={`flex items-center justify-between gap-2 transition-opacity ${
-            isStep18Target || isStep19Target ? 'pointer-events-none opacity-45 select-none' : ''
-          }`}
-        >
+        <header className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href="/"
@@ -438,35 +326,9 @@ function SpendingSummaryContent() {
           </select>
         </header>
 
-        {/* Step 18 instruction card right above the Monthly spending summary */}
-        {tutorialActive && isStep18Target && (
-          <div className="relative z-50">
-            <FirstTimeTutorial
-              userId={userId}
-              active={true}
-              step={18}
-              isDark={isDark}
-              blockBackgroundTaps={false}
-              refs={{
-                spendingSummaryRef,
-                historyCardRef,
-                viewHistoryBtnRef,
-              }}
-              onInstructionClick={advanceStep18To19}
-              onActionClick={advanceStep18To19}
-              onComplete={handleSkipTutorial}
-            />
-          </div>
-        )}
-
         <section
-          ref={spendingSummaryRef}
           className={`rounded-3xl p-6 border shadow-sm space-y-6 transition-all ${
-            isStep18Target
-              ? 'relative z-50 ring-4 ring-[#ccf244]'
-              : isStep19Target
-              ? 'pointer-events-none opacity-45 select-none'
-              : isDark
+            isDark
               ? 'bg-[#1e2723] border-gray-800'
               : 'bg-white border-gray-100'
           }`}
@@ -589,38 +451,9 @@ function SpendingSummaryContent() {
           )}
         </section>
 
-        {/* Step 19 instruction card right above the Monthly spending history card container */}
-        {tutorialActive && isStep19Target && (
-          <div className="relative z-50">
-            <FirstTimeTutorial
-              userId={userId}
-              active={true}
-              step={19}
-              isDark={isDark}
-              historyExpanded={historyOpen}
-              blockBackgroundTaps={false}
-              refs={{
-                spendingSummaryRef,
-                historyCardRef,
-                viewHistoryBtnRef,
-              }}
-              onInstructionClick={() => {
-                viewHistoryBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-              }}
-              onActionClick={handleEndTutorialAndReturn}
-              onComplete={handleSkipTutorial}
-            />
-          </div>
-        )}
-
         <section
-          ref={historyCardRef}
           className={`rounded-3xl p-4 sm:p-5 border shadow-sm space-y-4 overflow-hidden transition-all ${
-            isStep19Target
-              ? 'relative z-50 ring-4 ring-[#ccf244]'
-              : isStep18Target
-              ? 'pointer-events-none opacity-45 select-none'
-              : isDark
+            isDark
               ? 'bg-[#1e2723] border-gray-800'
               : 'bg-white border-gray-100'
           }`}
@@ -640,13 +473,10 @@ function SpendingSummaryContent() {
             </div>
 
             <button
-              ref={viewHistoryBtnRef}
               type="button"
               onClick={handleViewHistoryClick}
               className={`px-3 py-2 rounded-2xl text-[11px] sm:text-xs font-semibold leading-none transition-all shrink-0 whitespace-nowrap cursor-pointer ${
-                isStep19Target && !historyOpen
-                  ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 font-extrabold'
-                  : isDark
+                isDark
                   ? 'bg-[#ccf244] text-[#121815] hover:bg-[#d8fa5c]'
                   : 'bg-[#1c2a23] text-white hover:bg-[#293d33]'
               }`}
