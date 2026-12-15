@@ -615,7 +615,7 @@ function SpendingSummaryContent() {
 
         <section
           ref={historyCardRef}
-          className={`rounded-3xl p-5 border shadow-sm space-y-4 transition-all ${
+          className={`rounded-3xl p-4 sm:p-5 border shadow-sm space-y-4 overflow-hidden transition-all ${
             isStep19Target
               ? 'relative z-50 ring-4 ring-[#ccf244]'
               : isStep18Target
@@ -625,16 +625,16 @@ function SpendingSummaryContent() {
               : 'bg-white border-gray-100'
           }`}
         >
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
               <h2
-                className={`text-sm font-bold whitespace-nowrap ${
+                className={`text-sm font-bold leading-snug wrap-break-words ${
                   isDark ? 'text-gray-100' : 'text-gray-900'
                 }`}
               >
                 Monthly spending history
               </h2>
-              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
+              <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5 leading-snug wrap-break-words">
                 Current &amp; previous months · up to {MAX_VISIBLE_MONTHS} latest
               </p>
             </div>
@@ -643,7 +643,7 @@ function SpendingSummaryContent() {
               ref={viewHistoryBtnRef}
               type="button"
               onClick={handleViewHistoryClick}
-              className={`px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
+              className={`px-3 py-2 rounded-2xl text-[11px] sm:text-xs font-semibold leading-none transition-all shrink-0 whitespace-nowrap cursor-pointer ${
                 isStep19Target && !historyOpen
                   ? 'bg-[#ccf244] text-[#1a2e05] ring-4 ring-white scale-105 font-extrabold'
                   : isDark

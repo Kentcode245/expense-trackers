@@ -421,7 +421,6 @@ function NearbyPlacesContent() {
   const [addressOrCoordsInput, setAddressOrCoordsInput] = useState('')
   const [resolvingAddress, setResolvingAddress] = useState(false)
   const [fetchingCurrentAddress, setFetchingCurrentAddress] = useState(false)
-  const [savingCurrentGps, setSavingCurrentGps] = useState(false)
   const [previewDraftPlace, setPreviewDraftPlace] = useState(null)
 
   const [routeData, setRouteData] = useState(null)
@@ -457,7 +456,6 @@ function NearbyPlacesContent() {
   const backToBalanceLinkRef = useRef(null)
   const searchInputRef = useRef(null)
   const pinAddressBtnRef = useRef(null)
-  const saveGpsBtnRef = useRef(null)
   const pinnedSpotsSectionRef = useRef(null)
   const pauseSpotBtnRef = useRef(null)
   const unpinSpotBtnRef = useRef(null)
@@ -706,21 +704,6 @@ function NearbyPlacesContent() {
     if (tutorialActive && tutorialStep === 10) {
       setStep10SubPhase('preview')
     }
-  }
-
-  const openCurrentGpsCategoryDrawer = () => {
-    if (!gpsEnabled || !hasGpsFixRef.current) {
-      setStatusMsg('Wait for a live My GPS fix first before saving your current spot.')
-      return
-    }
-    setPendingSearchPlace(null)
-    setPreviewDraftPlace(null)
-    setCustomPinCoords({
-      lat: latestCoordsRef.current.lat,
-      lng: latestCoordsRef.current.lng,
-    })
-    setPinMode('current_gps')
-    setIsSearchListOpen(false)
   }
 
   const handleEnableGpsNow = () => {
@@ -1577,74 +1560,6 @@ function NearbyPlacesContent() {
     }
   }
 
-  const handleConfirmSaveCurrentGps = async (e) => {
-    if (e && typeof e.preventDefault === 'function') {
-      e.preventDefault()
-    }
-    if (tutorialActive && tutorialStep >= 9 && tutorialStep <= 19) {
-      return
-    }
-    if (!gpsEnabled || !hasGpsFixRef.current) {
-      setStatusMsg('Wait for a live My GPS fix first before saving your current spot.')
-      return
-    }
-    if (!user) {
-      setStatusMsg('Please sign in first to pin places.')
-      return
-    }
-
-    setSavingCurrentGps(true)
-    setStatusMsg('')
-
-    const curLat = latestCoordsRef.current.lat
-    const curLng = latestCoordsRef.current.lng
-    let spotName = customPinName.trim()
-
-    if (!spotName) {
-      const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
-      if (apiKey) {
-        try {
-          const url = `https://api.geoapify.com/v1/geocode/reverse?lat=${curLat}&lon=${curLng}&lang=en&limit=1&apiKey=${apiKey}`
-          const res = await fetch(url)
-          const data = await res.json()
-          const props = data?.features?.[0]?.properties || {}
-          spotName =
-            props.name ||
-            props.address_line1 ||
-            props.street ||
-            `Current GPS (${curLat.toFixed(4)}, ${curLng.toFixed(4)})`
-        } catch {
-          spotName = `Current GPS (${curLat.toFixed(4)}, ${curLng.toFixed(4)})`
-        }
-      } else {
-        spotName = `Current GPS (${curLat.toFixed(4)}, ${curLng.toFixed(4)})`
-      }
-    }
-
-    const chosenCategory = customPinCategory || 'Food & drink'
-
-    const ok = await handlePinPlace({
-      id: `current-gps-${Date.now()}`,
-      name: spotName,
-      category: chosenCategory,
-      lat: curLat,
-      lng: curLng,
-    })
-
-    setSavingCurrentGps(false)
-
-    if (ok) {
-      setCustomPinName('')
-      setCustomPinCoords(null)
-      setAddressOrCoordsInput('')
-      setPreviewDraftPlace(null)
-      setPinMode(null)
-      if (tutorialActive && tutorialStep === 12) {
-        persistTutorialStep(13)
-      }
-    }
-  }
-
   const handleQuickLogExpense = async (e) => {
     e.preventDefault()
     if (!user?.id) {
@@ -1937,7 +1852,7 @@ function NearbyPlacesContent() {
     } else if (tutorialStep === 11) {
       pinAddressBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 12) {
-      saveGpsBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      pinnedSpotsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else if (tutorialStep === 13) {
       const target = pauseSpotBtnRef.current || pinnedSpotsSectionRef.current
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -1956,7 +1871,6 @@ function NearbyPlacesContent() {
   }
 
   const isDark = theme === 'dark'
-  const selectedPinned = selectedSearchPlace ? isAlreadyPinned(selectedSearchPlace) : false
   const cappedSearchResults = searchResults.slice(0, MAX_SEARCH_RESULTS)
   const visibleSearchResults = showAllSearchSlots
     ? cappedSearchResults
@@ -2037,7 +1951,6 @@ function NearbyPlacesContent() {
               backToBalanceBtnRef: backToBalanceLinkRef,
               searchInputRef,
               pinAddressBtnRef,
-              saveGpsBtnRef,
               pauseSpotBtnRef,
               unpinSpotBtnRef,
               pinnedSpotsSectionRef,
@@ -2468,86 +2381,6 @@ function NearbyPlacesContent() {
             </form>
           )}
 
-          {pinMode === 'current_gps' && (
-            <form
-              onSubmit={handleConfirmSaveCurrentGps}
-              className={`p-3 rounded-2xl border space-y-2.5 ${
-                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold">Pin current My GPS spot</span>
-                <button
-                  type="button"
-                  onClick={closePinDrawer}
-                  className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
-                >
-                  Cancel
-                </button>
-              </div>
-
-              <p className="text-[11px] text-gray-400">
-                GPS: {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)} — choose a category below
-              </p>
-
-              <input
-                type="text"
-                placeholder="Spot Name (optional — auto-fills from location)"
-                value={customPinName}
-                onChange={(e) => setCustomPinName(e.target.value)}
-                className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
-                  isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'
-                }`}
-              />
-
-              <div className="space-y-1.5">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Location category
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {PIN_CATEGORIES.map((cat) => {
-                    const active = customPinCategory === cat
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setCustomPinCategory(cat)}
-                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors border ${
-                          active
-                            ? 'bg-[#ccf244] text-[#1a2e05] border-[#ccf244]'
-                            : isDark
-                            ? 'bg-[#1e2723] text-gray-300 border-gray-700 hover:bg-[#25302b]'
-                            : 'bg-gray-100 text-gray-700 border-gray-200 hover:bg-gray-200/70'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={savingCurrentGps || isBackgroundBlocked}
-                  aria-disabled={savingCurrentGps || isBackgroundBlocked}
-                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap ${
-                    isBackgroundBlocked
-                      ? 'opacity-45 cursor-not-allowed bg-gray-300 text-gray-600 pointer-events-none'
-                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
-                  }`}
-                >
-                  {isBackgroundBlocked
-                    ? 'Locked in guide'
-                    : savingCurrentGps
-                    ? 'Saving GPS...'
-                    : `Save as ${customPinCategory}`}
-                </button>
-              </div>
-            </form>
-          )}
-
           {pinMode === 'address' && (
             <form
               onSubmit={handleSaveCustomPin}
@@ -2705,34 +2538,6 @@ function NearbyPlacesContent() {
                   ? '+ Pin / Address'
                   : '+ Pin Address'}
               </button>
-
-              {gpsEnabled && hasGpsFix && (
-                <button
-                  ref={saveGpsBtnRef}
-                  type="button"
-                  disabled={savingCurrentGps || (isBackgroundBlocked && !isStep12Lock)}
-                  onClick={() => {
-                    if (pinMode === 'current_gps') {
-                      closePinDrawer()
-                    } else {
-                      openCurrentGpsCategoryDrawer()
-                    }
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 border cursor-pointer transition-all ${
-                    isStep12Lock
-                      ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] border-[#ccf244] ring-4 ring-white scale-105 shadow-xl opacity-100'
-                      : isBackgroundBlocked
-                      ? 'opacity-40 pointer-events-none'
-                      : pinMode === 'current_gps'
-                      ? 'bg-[#1c2a23] text-[#ccf244] border-[#1c2a23]'
-                      : isDark
-                      ? 'bg-[#151c19] text-emerald-300 border-emerald-700/40'
-                      : 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                  }`}
-                >
-                  {savingCurrentGps ? 'Saving GPS...' : 'Save current GPS'}
-                </button>
-              )}
             </div>
 
             <div
@@ -2895,27 +2700,6 @@ function NearbyPlacesContent() {
                 >
                   Photos &amp; Google Maps ↗
                 </a>
-
-                <button
-                  type="button"
-                  disabled={selectedPinned || pinningId === selectedSearchPlace.id}
-                  onClick={() =>
-                    pinMode === 'search_result' && pendingSearchPlace?.id === selectedSearchPlace.id
-                      ? closePinDrawer()
-                      : openSearchResultCategoryDrawer(selectedSearchPlace)
-                  }
-                  className={`py-2 px-3.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
-                    selectedPinned
-                      ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
-                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
-                  }`}
-                >
-                  {selectedPinned
-                    ? 'Pinned ✓'
-                    : pinningId === selectedSearchPlace.id
-                    ? 'Pinning...'
-                    : 'Pin place'}
-                </button>
               </div>
             </div>
           )}
@@ -2933,7 +2717,6 @@ function NearbyPlacesContent() {
               backToBalanceBtnRef: backToBalanceLinkRef,
               searchInputRef,
               pinAddressBtnRef,
-              saveGpsBtnRef,
               pauseSpotBtnRef,
               unpinSpotBtnRef,
               pinnedSpotsSectionRef,
