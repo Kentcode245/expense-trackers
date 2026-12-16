@@ -333,42 +333,45 @@ function SpendingSummaryContent() {
               : 'bg-white border-gray-100'
           }`}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2
-                  className={`text-sm font-bold whitespace-nowrap ${
-                    isDark ? 'text-gray-100' : 'text-gray-900'
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <h2
+                className={`text-sm font-bold whitespace-nowrap ${
+                  isDark ? 'text-gray-100' : 'text-gray-900'
+                }`}
+              >
+                Monthly spending
+              </h2>
+              {!isViewingCurrentMonth && (
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap ${
+                    isDark ? 'bg-[#2c3a34] text-[#ccf244]' : 'bg-[#e3f2c1] text-[#3f5d06]'
                   }`}
                 >
-                  Monthly spending
-                </h2>
-                {!isViewingCurrentMonth && (
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap ${
-                      isDark ? 'bg-[#2c3a34] text-[#ccf244]' : 'bg-[#e3f2c1] text-[#3f5d06]'
-                    }`}
-                  >
-                    Previous month
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-gray-400 mt-0.5 whitespace-nowrap">
-                {displayedMonthSummary.breakdown.length} categories · {effectiveMonthLabel}
-              </p>
+                  Previous month
+                </span>
+              )}
             </div>
 
             {!isViewingCurrentMonth && (
-              <button
-                type="button"
-                onClick={handleResetToCurrentMonth}
-                className={`text-xs font-semibold underline shrink-0 cursor-pointer ${
-                  isDark ? 'text-[#ccf244]' : 'text-[#3f5d06]'
-                }`}
-              >
-                Current ({currentMonthLabel})
-              </button>
+              <div>
+                <button
+                  type="button"
+                  onClick={handleResetToCurrentMonth}
+                  className={`inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-colors cursor-pointer ${
+                    isDark
+                      ? 'bg-[#28342f] text-[#ccf244] hover:bg-[#314039]'
+                      : 'bg-[#eff5e6] text-[#3f5d06] hover:bg-[#e3f2c1]'
+                  }`}
+                >
+                  Return to current month ({currentMonthLabel})
+                </button>
+              </div>
             )}
+
+            <p className="text-xs text-gray-400 whitespace-nowrap">
+              {displayedMonthSummary.breakdown.length} categories · {effectiveMonthLabel}
+            </p>
           </div>
 
           {loading ? (
