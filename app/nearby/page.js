@@ -414,6 +414,7 @@ function NearbyPlacesContent() {
   const [tutorialStep, setTutorialStep] = useState(1)
   const [step2SubPhase, setStep2SubPhase] = useState('pin')
   const [unpinDone, setUnpinDone] = useState(false)
+  const [mapResetKey, setMapResetKey] = useState(0)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
@@ -461,6 +462,7 @@ function NearbyPlacesContent() {
   const hasCenteredOnceRef = useRef(false)
   const fittedRouteKeyRef = useRef(null)
   const userMovedMapRef = useRef(false)
+  const tutorialActiveRef = useRef(tutorialActive)
 
   const backToBalanceLinkRef = useRef(null)
   const searchInputRef = useRef(null)
@@ -483,6 +485,10 @@ function NearbyPlacesContent() {
   const step5FrameRef = useRef(null)
 
   const isCustomPinOpen = pinMode !== null
+
+  useEffect(() => {
+    tutorialActiveRef.current = tutorialActive
+  }, [tutorialActive])
 
   const persistTutorialStep = useCallback(
     (nextStep, phase = null) => {
@@ -518,36 +524,14 @@ function NearbyPlacesContent() {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
     }
 
-    if (typeof window !== 'undefined' && gpsEnabled && 'geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const { latitude, longitude } = pos.coords
-          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return
-          writeLastRealGps(latitude, longitude)
-          setCoords({ lat: latitude, lng: longitude })
-          setHasGpsFix(true)
-          hasCenteredOnceRef.current = true
-          userMovedMapRef.current = false
-          if (mapInstanceRef.current) {
-            mapInstanceRef.current.setView([latitude, longitude], 16)
-            setTimeout(() => mapInstanceRef.current?.invalidateSize(), 150)
-          }
-        },
-        () => {
-          const fallback = readLastRealGps() || latestCoordsRef.current
-          if (mapInstanceRef.current && fallback) {
-            mapInstanceRef.current.setView([fallback.lat, fallback.lng], 16)
-            setTimeout(() => mapInstanceRef.current?.invalidateSize(), 150)
-          }
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
-      )
-    } else if (mapInstanceRef.current) {
-      const { lat, lng } = latestCoordsRef.current
-      mapInstanceRef.current.setView([lat, lng], 16)
-      setTimeout(() => mapInstanceRef.current?.invalidateSize(), 150)
+    // Destroy Leaflet instance so it remounts cleanly like returning to /nearby
+    if (mapInstanceRef.current) {
+      mapInstanceRef.current.remove()
+      mapInstanceRef.current = null
+      layersGroupRef.current = null
     }
-  }, [user?.id, gpsEnabled])
+    setMapResetKey((k) => k + 1)
+  }, [user?.id])
 
   const startTutorialFromStepOne = useCallback(() => {
     setShowHowToUseModal(false)
@@ -1221,7 +1205,7 @@ function NearbyPlacesContent() {
         })
 
         mapInstanceRef.current.on('click', (e) => {
-          if (tutorialActive) return
+          if (tutorialActiveRef.current) return
           const { lat, lng } = e.latlng
           setPendingSearchPlace(null)
           setCustomPinCoords({ lat, lng })
@@ -1234,6 +1218,9 @@ function NearbyPlacesContent() {
         if (hasGpsFix) {
           hasCenteredOnceRef.current = true
         }
+        setTimeout(() => {
+          mapInstanceRef.current?.invalidateSize()
+        }, 100)
       } else if (
         hasGpsFix &&
         !hasCenteredOnceRef.current &&
@@ -1389,8 +1376,7 @@ function NearbyPlacesContent() {
     isCustomPinOpen,
     customPinCoords,
     previewDraftPlace,
-    tutorialActive,
-    tutorialStep,
+    mapResetKey,
   ])
 
   useEffect(() => {
