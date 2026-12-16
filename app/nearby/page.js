@@ -496,7 +496,6 @@ function NearbyPlacesContent() {
     [user?.id]
   )
 
-  // Pic 10: Reset back to original live GPS map and clear tutorial route/state
   const endTutorialSession = useCallback(() => {
     setTutorialActive(false)
     setShowHowToUseModal(false)
@@ -518,17 +517,37 @@ function NearbyPlacesContent() {
     if (typeof window !== 'undefined' && user?.id) {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
     }
-    if (mapInstanceRef.current) {
-      const liveLat = latestCoordsRef.current?.lat
-      const liveLng = latestCoordsRef.current?.lng
-      if (Number.isFinite(liveLat) && Number.isFinite(liveLng)) {
-        mapInstanceRef.current.setView([liveLat, liveLng], 16)
-      }
-      setTimeout(() => {
-        mapInstanceRef.current?.invalidateSize()
-      }, 150)
+
+    if (typeof window !== 'undefined' && gpsEnabled && 'geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return
+          writeLastRealGps(latitude, longitude)
+          setCoords({ lat: latitude, lng: longitude })
+          setHasGpsFix(true)
+          hasCenteredOnceRef.current = true
+          userMovedMapRef.current = false
+          if (mapInstanceRef.current) {
+            mapInstanceRef.current.setView([latitude, longitude], 16)
+            setTimeout(() => mapInstanceRef.current?.invalidateSize(), 150)
+          }
+        },
+        () => {
+          const fallback = readLastRealGps() || latestCoordsRef.current
+          if (mapInstanceRef.current && fallback) {
+            mapInstanceRef.current.setView([fallback.lat, fallback.lng], 16)
+            setTimeout(() => mapInstanceRef.current?.invalidateSize(), 150)
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
+      )
+    } else if (mapInstanceRef.current) {
+      const { lat, lng } = latestCoordsRef.current
+      mapInstanceRef.current.setView([lat, lng], 16)
+      setTimeout(() => mapInstanceRef.current?.invalidateSize(), 150)
     }
-  }, [user?.id])
+  }, [user?.id, gpsEnabled])
 
   const startTutorialFromStepOne = useCallback(() => {
     setShowHowToUseModal(false)
@@ -1512,7 +1531,6 @@ function NearbyPlacesContent() {
     return true
   }
 
-  // Pic 4: Clear "IOI Mall Puchong" when moving into Step 3
   const handleConfirmSearchResultPin = async (e) => {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault()
@@ -1802,7 +1820,6 @@ function NearbyPlacesContent() {
     }
   }
 
-  // Pic 6: Mark unpin done in Step 7 so "End tutorial" becomes enabled
   const handleUnpinPlace = async (savedId, placeName) => {
     if (!user) return
     const { error } = await supabase
@@ -2042,7 +2059,6 @@ function NearbyPlacesContent() {
           </p>
         </div>
 
-        {/* Pic 8 & Pic 9: Combined scroll frame for Step 4 and Step 5 */}
         <div
           ref={isStep4Lock ? step4FrameRef : isStep5Lock ? step5FrameRef : null}
           className={isStep4Lock || isStep5Lock ? 'relative z-50 space-y-3 scroll-mt-6' : ''}
@@ -2368,7 +2384,6 @@ function NearbyPlacesContent() {
                       </div>
                     )}
 
-                    {/* Pic 1 & Pic 2: Disabled during Step 1 and Step 2 Pin */}
                     <a
                       ref={googleMapsLinkRef}
                       href={isGoogleMapsDisabled ? undefined : buildGoogleMapsSearchUrl(searchQuery)}
@@ -2383,7 +2398,9 @@ function NearbyPlacesContent() {
                         }
                       }}
                       className={`w-full p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs font-bold transition-all ${
-                        isGoogleMapsDisabled
+                        isStep3Lock
+                          ? 'relative z-50 border-2 border-[#84cc16] ring-2 ring-[#ccf244] opacity-100 pointer-events-none cursor-not-allowed'
+                          : isGoogleMapsDisabled
                           ? 'opacity-40 pointer-events-none cursor-not-allowed'
                           : ''
                       } ${
@@ -2572,7 +2589,6 @@ function NearbyPlacesContent() {
                   } ${isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'}`}
                 />
 
-                {/* Pic 5: Highlight "Paste full address" input during Step 4 */}
                 <div
                   className={`w-full rounded-xl flex items-stretch ${
                     isStep4Lock ? 'relative z-50' : 'overflow-hidden'
@@ -2974,7 +2990,11 @@ function NearbyPlacesContent() {
                 <div
                   key={sp.id}
                   className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-2.5 transition-opacity ${
-                    activePin ? '' : 'opacity-75'
+                    isStep6Or7 && idx === 0
+                      ? 'relative z-50 opacity-100'
+                      : activePin
+                      ? ''
+                      : 'opacity-75'
                   } ${
                     isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
                   }`}
