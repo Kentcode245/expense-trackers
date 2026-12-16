@@ -413,6 +413,7 @@ function NearbyPlacesContent() {
   const [tutorialActive, setTutorialActive] = useState(false)
   const [tutorialStep, setTutorialStep] = useState(1)
   const [step2SubPhase, setStep2SubPhase] = useState('pin')
+  const [unpinDone, setUnpinDone] = useState(false)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
@@ -478,6 +479,8 @@ function NearbyPlacesContent() {
   const mapInstanceRef = useRef(null)
   const layersGroupRef = useRef(null)
   const leafletRef = useRef(null)
+  const step4FrameRef = useRef(null)
+  const step5FrameRef = useRef(null)
 
   const isCustomPinOpen = pinMode !== null
 
@@ -485,29 +488,59 @@ function NearbyPlacesContent() {
     (nextStep, phase = null) => {
       setTutorialActive(true)
       setTutorialStep(nextStep)
+      if (nextStep === 7) {
+        setUnpinDone(false)
+      }
       persistTutorialStepKeys(user?.id, nextStep, phase)
     },
     [user?.id]
   )
 
+  // Pic 10: Reset back to original live GPS map and clear tutorial route/state
   const endTutorialSession = useCallback(() => {
     setTutorialActive(false)
     setShowHowToUseModal(false)
     setStep2SubPhase('pin')
+    setUnpinDone(false)
+    setSelectedSearchPlace(null)
+    setPreviewDraftPlace(null)
+    setPendingSearchPlace(null)
+    setCustomPinCoords(null)
+    setPinMode(null)
+    setRouteData(null)
+    setSearchQuery('')
+    setSearchResults([])
+    setIsSearchListOpen(false)
+    fittedRouteKeyRef.current = null
+    userMovedMapRef.current = false
+    hasCenteredOnceRef.current = false
     clearTutorialStorage(user?.id)
     if (typeof window !== 'undefined' && user?.id) {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
+    }
+    if (mapInstanceRef.current) {
+      const liveLat = latestCoordsRef.current?.lat
+      const liveLng = latestCoordsRef.current?.lng
+      if (Number.isFinite(liveLat) && Number.isFinite(liveLng)) {
+        mapInstanceRef.current.setView([liveLat, liveLng], 16)
+      }
+      setTimeout(() => {
+        mapInstanceRef.current?.invalidateSize()
+      }, 150)
     }
   }, [user?.id])
 
   const startTutorialFromStepOne = useCallback(() => {
     setShowHowToUseModal(false)
+    setUnpinDone(false)
     setSearchQuery('')
     setSearchResults([])
     setIsSearchListOpen(false)
     setPinMode(null)
     setPendingSearchPlace(null)
     setPreviewDraftPlace(null)
+    setSelectedSearchPlace(null)
+    setRouteData(null)
     setStep2SubPhase('pin')
     persistTutorialStep(1, 'pin')
     smoothScrollToElement(searchInputRef.current, 'center')
@@ -1479,6 +1512,7 @@ function NearbyPlacesContent() {
     return true
   }
 
+  // Pic 4: Clear "IOI Mall Puchong" when moving into Step 3
   const handleConfirmSearchResultPin = async (e) => {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault()
@@ -1493,6 +1527,11 @@ function NearbyPlacesContent() {
       closePinDrawer()
       if (tutorialActive && tutorialStep === 2) {
         setStep2SubPhase('pin')
+        setSearchQuery('')
+        setSearchResults([])
+        setSelectedSearchPlace(null)
+        setRouteData(null)
+        setIsSearchListOpen(false)
         persistTutorialStep(3)
         smoothScrollToElement(searchInputRef.current, 'center')
       }
@@ -1763,6 +1802,7 @@ function NearbyPlacesContent() {
     }
   }
 
+  // Pic 6: Mark unpin done in Step 7 so "End tutorial" becomes enabled
   const handleUnpinPlace = async (savedId, placeName) => {
     if (!user) return
     const { error } = await supabase
@@ -1777,7 +1817,7 @@ function NearbyPlacesContent() {
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       await fetchSavedPlaces(user.id)
       if (tutorialActive && tutorialStep === 7) {
-        endTutorialSession()
+        setUnpinDone(true)
       }
     }
   }
@@ -1833,22 +1873,27 @@ function NearbyPlacesContent() {
     } else if (tutorialStep === 2 && step2SubPhase === 'preview') {
       handleContinueFromMapPreview()
     } else if (tutorialStep === 3) {
-      persistTutorialStep(4)
-      setPinMode('address')
+      setSearchQuery('')
+      setSearchResults([])
+      setSelectedSearchPlace(null)
+      setRouteData(null)
       setIsSearchListOpen(false)
-      smoothScrollToElement(addressInputRef.current || pinAddressBtnRef.current, 'center')
-      setTimeout(() => addressInputRef.current?.focus(), 200)
-    } else if (tutorialStep === 4) {
-      persistTutorialStep(5)
       setPinMode('address')
+      persistTutorialStep(4)
+      smoothScrollToElement(step4FrameRef.current || addressInputRef.current, 'center')
+      setTimeout(() => addressInputRef.current?.focus(), 220)
+    } else if (tutorialStep === 4) {
+      setPinMode('address')
+      persistTutorialStep(5)
       smoothScrollToElement(
-        useCurrentAddressBtnRef.current || addressInputRef.current || pinAddressBtnRef.current,
+        step5FrameRef.current || useCurrentAddressBtnRef.current || addressInputRef.current,
         'center'
       )
     } else if (tutorialStep === 5) {
       persistTutorialStep(6)
       smoothScrollToElement(pauseSpotBtnRef.current || pinnedSpotsSectionRef.current, 'center')
     } else if (tutorialStep === 7) {
+      if (!unpinDone) return
       endTutorialSession()
     }
   }
@@ -1871,16 +1916,15 @@ function NearbyPlacesContent() {
       setTimeout(() => searchInputRef.current?.focus(), 200)
     } else if (tutorialStep === 4) {
       if (pinMode !== 'address') {
-        smoothScrollToElement(pinAddressBtnRef.current, 'center')
-      } else {
-        smoothScrollToElement(addressInputRef.current, 'center')
-        setTimeout(() => addressInputRef.current?.focus(), 200)
+        setPinMode('address')
       }
+      smoothScrollToElement(step4FrameRef.current || addressInputRef.current, 'center')
+      setTimeout(() => addressInputRef.current?.focus(), 200)
     } else if (tutorialStep === 5) {
       if (pinMode !== 'address') {
         setPinMode('address')
       }
-      smoothScrollToElement(useCurrentAddressBtnRef.current || pinAddressBtnRef.current, 'center')
+      smoothScrollToElement(step5FrameRef.current || useCurrentAddressBtnRef.current, 'center')
     } else if (tutorialStep === 6) {
       smoothScrollToElement(pauseSpotBtnRef.current || pinnedSpotsSectionRef.current, 'center')
     } else if (tutorialStep === 7) {
@@ -1905,6 +1949,7 @@ function NearbyPlacesContent() {
   const isStep6Lock = tutorialActive && tutorialStep === 6
   const isStep7Lock = tutorialActive && tutorialStep === 7
   const isStep6Or7 = isStep6Lock || isStep7Lock
+  const isGoogleMapsDisabled = isStep1Lock || isStep2PinLock || isStep3Lock
   const isBackgroundBlocked = tutorialActive && tutorialStep >= 1 && tutorialStep <= MAX_TUTORIAL_STEPS
 
   return (
@@ -1997,706 +2042,730 @@ function NearbyPlacesContent() {
           </p>
         </div>
 
-        {tutorialActive && !isStep6Or7 && (
-          <FirstTimeTutorial
-            userId={user?.id}
-            active={true}
-            step={tutorialStep}
-            isDark={isDark}
-            step2SubPhase={step2SubPhase}
-            blockBackgroundTaps={true}
-            refs={{
-              backToBalanceBtnRef: backToBalanceLinkRef,
-              searchInputRef,
-              pinAddressBtnRef,
-              addressInputRef,
-              useCurrentAddressBtnRef,
-              previewRouteBtnRef,
-              pauseSpotBtnRef,
-              unpinSpotBtnRef,
-              pinnedSpotsSectionRef,
-              mapSectionRef,
-            }}
-            onInstructionClick={handleTutorialInstructionClick}
-            onActionClick={handleTutorialAction}
-            onComplete={endTutorialSession}
-          />
-        )}
+        {/* Pic 8 & Pic 9: Combined scroll frame for Step 4 and Step 5 */}
+        <div
+          ref={isStep4Lock ? step4FrameRef : isStep5Lock ? step5FrameRef : null}
+          className={isStep4Lock || isStep5Lock ? 'relative z-50 space-y-3 scroll-mt-6' : ''}
+        >
+          {tutorialActive && !isStep6Or7 && (
+            <FirstTimeTutorial
+              userId={user?.id}
+              active={true}
+              step={tutorialStep}
+              isDark={isDark}
+              step2SubPhase={step2SubPhase}
+              unpinDone={unpinDone}
+              blockBackgroundTaps={true}
+              refs={{
+                backToBalanceBtnRef: backToBalanceLinkRef,
+                searchInputRef,
+                pinAddressBtnRef,
+                addressInputRef,
+                useCurrentAddressBtnRef,
+                previewRouteBtnRef,
+                pauseSpotBtnRef,
+                unpinSpotBtnRef,
+                pinnedSpotsSectionRef,
+                mapSectionRef,
+                step4FrameRef,
+                step5FrameRef,
+              }}
+              onInstructionClick={handleTutorialInstructionClick}
+              onActionClick={handleTutorialAction}
+              onComplete={endTutorialSession}
+            />
+          )}
 
-        {gpsEnabled && activePrompt && !isBackgroundBlocked && (
-          <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
-            <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider">
-              <span className="truncate">
+          {gpsEnabled && activePrompt && !isBackgroundBlocked && (
+            <div className="rounded-3xl p-4 bg-[#ccf244] text-[#1a2e05] space-y-2.5 shadow-md">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider">
+                <span className="truncate">
+                  {activePrompt.type === 'enter'
+                    ? 'My GPS intersected pinned spot'
+                    : 'My GPS left pinned spot'}
+                </span>
+                <span className="shrink-0">{activePrompt.timestamp}</span>
+              </div>
+              <p className="text-sm font-bold wrap-break-words">
                 {activePrompt.type === 'enter'
-                  ? 'My GPS intersected pinned spot'
-                  : 'My GPS left pinned spot'}
-              </span>
-              <span className="shrink-0">{activePrompt.timestamp}</span>
-            </div>
-            <p className="text-sm font-bold wrap-break-words">
-              {activePrompt.type === 'enter'
-                ? `You are in ${activePrompt.place.place_name} (${activePrompt.distance} m) — remember to log your expense!`
-                : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m).`}
-            </p>
-            <div className="flex gap-2">
-              {activePrompt.type === 'enter' && (
+                  ? `You are in ${activePrompt.place.place_name} (${activePrompt.distance} m) — remember to log your expense!`
+                  : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m).`}
+              </p>
+              <div className="flex gap-2">
+                {activePrompt.type === 'enter' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const spotName = activePrompt.place.place_name || 'pinned location'
+                      setQuickLogSpotName(spotName)
+                      setQuickLogCategory(activePrompt.place.category || 'Food & drink')
+                      setQuickLogDesc(`Expense at ${spotName}`)
+                      setQuickExpenseOpen(true)
+                    }}
+                    className="flex-1 text-center py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer whitespace-nowrap"
+                  >
+                    Log expense here
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    const spotName = activePrompt.place.place_name || 'pinned location'
-                    setQuickLogSpotName(spotName)
-                    setQuickLogCategory(activePrompt.place.category || 'Food & drink')
-                    setQuickLogDesc(`Expense at ${spotName}`)
-                    setQuickExpenseOpen(true)
-                  }}
-                  className="flex-1 text-center py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer whitespace-nowrap"
+                  onClick={() => setActivePrompt(null)}
+                  className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#1a2e05]/10 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  Log expense here
+                  Dismiss
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setActivePrompt(null)}
-                className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#1a2e05]/10 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Dismiss
-              </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {gpsEnabled && quickExpenseOpen && quickLogSpotName && !isBackgroundBlocked && (
-          <form
-            ref={quickExpenseFormRef}
-            onSubmit={handleQuickLogExpense}
-            className={`rounded-3xl p-4 border shadow-xs space-y-2.5 ${
-              isDark ? 'bg-[#1e2723] border-emerald-700/40' : 'bg-[#f7f8f4] border-[#eaebe5]'
-            }`}
+          {gpsEnabled && quickExpenseOpen && quickLogSpotName && !isBackgroundBlocked && (
+            <form
+              ref={quickExpenseFormRef}
+              onSubmit={handleQuickLogExpense}
+              className={`rounded-3xl p-4 border shadow-xs space-y-2.5 ${
+                isDark ? 'bg-[#1e2723] border-emerald-700/40' : 'bg-[#f7f8f4] border-[#eaebe5]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold wrap-break-words">
+                  Log expense in pinned spot: {quickLogSpotName}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setQuickExpenseOpen(false)}
+                  className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                >
+                  Hide
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Amount (RM)"
+                  value={quickLogAmount}
+                  onChange={(e) => setQuickLogAmount(e.target.value)}
+                  className={`min-w-0 p-2.5 rounded-xl text-xs font-bold tabular-nums focus:outline-none ${
+                    isDark
+                      ? 'bg-[#151c19] text-white'
+                      : 'bg-white text-gray-900 border border-gray-200'
+                  }`}
+                />
+                <select
+                  value={quickLogCategory}
+                  onChange={(e) => setQuickLogCategory(e.target.value)}
+                  className={`min-w-0 p-2.5 rounded-xl text-xs font-bold focus:outline-none ${
+                    isDark
+                      ? 'bg-[#151c19] text-gray-200'
+                      : 'bg-white text-gray-800 border border-gray-200'
+                  }`}
+                >
+                  <option value="Food & drink">Food &amp; drink</option>
+                  <option value="Shopping">Shopping</option>
+                  <option value="Groceries">Groceries</option>
+                  <option value="Sports">Sports</option>
+                  <option value="Transport">Transport</option>
+                  <option value="Entertainment">Entertainment</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                <input
+                  type="text"
+                  placeholder="Description"
+                  value={quickLogDesc}
+                  onChange={(e) => setQuickLogDesc(e.target.value)}
+                  className={`w-full sm:flex-1 min-w-0 p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
+                    isDark
+                      ? 'bg-[#151c19] text-white'
+                      : 'bg-white text-gray-900 border border-gray-200'
+                  }`}
+                />
+                <button
+                  type="submit"
+                  disabled={savingQuickExpense}
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  {savingQuickExpense ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {statusMsg && !isBackgroundBlocked && (
+            <div
+              className={`px-4 py-2.5 rounded-2xl text-xs font-semibold border wrap-break-words ${
+                isDark
+                  ? 'bg-[#1e2723] border-emerald-700/40 text-emerald-300'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              {statusMsg}
+            </div>
+          )}
+
+          <div
+            className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-3 ${
+              isStep1Lock ||
+              isStep2PinLock ||
+              isStep2PreviewLock ||
+              isStep2ConfirmLock ||
+              isStep3Lock ||
+              isStep4Lock ||
+              isStep5Lock
+                ? 'relative z-50'
+                : isBackgroundBlocked
+                ? 'pointer-events-none opacity-45 select-none'
+                : ''
+            } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold wrap-break-words">
-                Log expense in pinned spot: {quickLogSpotName}
-              </p>
-              <button
-                type="button"
-                onClick={() => setQuickExpenseOpen(false)}
-                className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
-              >
-                Hide
-              </button>
+              <label className="text-xs font-bold">Search any mall or store to pin</label>
+              {(searchQuery || selectedSearchPlace || isSearchListOpen) && (
+                <button
+                  type="button"
+                  disabled={isBackgroundBlocked}
+                  onClick={() => {
+                    setSearchQuery('')
+                    setSearchResults([])
+                    setShowAllSearchSlots(false)
+                    setIsSearchListOpen(false)
+                    handleClearSelection()
+                  }}
+                  className={`text-[11px] text-gray-400 hover:underline shrink-0 ${
+                    isBackgroundBlocked ? 'opacity-30 pointer-events-none' : 'cursor-pointer'
+                  }`}
+                >
+                  Clear
+                </button>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="Amount (RM)"
-                value={quickLogAmount}
-                onChange={(e) => setQuickLogAmount(e.target.value)}
-                className={`min-w-0 p-2.5 rounded-xl text-xs font-bold tabular-nums focus:outline-none ${
-                  isDark
-                    ? 'bg-[#151c19] text-white'
-                    : 'bg-white text-gray-900 border border-gray-200'
-                }`}
-              />
-              <select
-                value={quickLogCategory}
-                onChange={(e) => setQuickLogCategory(e.target.value)}
-                className={`min-w-0 p-2.5 rounded-xl text-xs font-bold focus:outline-none ${
-                  isDark
-                    ? 'bg-[#151c19] text-gray-200'
-                    : 'bg-white text-gray-800 border border-gray-200'
-                }`}
-              >
-                <option value="Food & drink">Food &amp; drink</option>
-                <option value="Shopping">Shopping</option>
-                <option value="Groceries">Groceries</option>
-                <option value="Sports">Sports</option>
-                <option value="Transport">Transport</option>
-                <option value="Entertainment">Entertainment</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-            <div className="flex flex-wrap sm:flex-nowrap gap-2">
-              <input
-                type="text"
-                placeholder="Description"
-                value={quickLogDesc}
-                onChange={(e) => setQuickLogDesc(e.target.value)}
-                className={`w-full sm:flex-1 min-w-0 p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
-                  isDark
-                    ? 'bg-[#151c19] text-white'
-                    : 'bg-white text-gray-900 border border-gray-200'
-                }`}
-              />
-              <button
-                type="submit"
-                disabled={savingQuickExpense}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                {savingQuickExpense ? 'Saving...' : 'Save'}
-              </button>
-            </div>
-          </form>
-        )}
 
-        {statusMsg && !isBackgroundBlocked && (
-          <div
-            className={`px-4 py-2.5 rounded-2xl text-xs font-semibold border wrap-break-words ${
-              isDark
-                ? 'bg-[#1e2723] border-emerald-700/40 text-emerald-300'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-            }`}
-          >
-            {statusMsg}
-          </div>
-        )}
-
-        <div
-          className={`rounded-3xl p-3.5 sm:p-4 border shadow-xs space-y-3 ${
-            isStep1Lock ||
-            isStep2PinLock ||
-            isStep2PreviewLock ||
-            isStep2ConfirmLock ||
-            isStep3Lock ||
-            isStep4Lock ||
-            isStep5Lock
-              ? 'relative z-50'
-              : isBackgroundBlocked
-              ? 'pointer-events-none opacity-45 select-none'
-              : ''
-          } ${isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'}`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <label className="text-xs font-bold">Search any mall or store to pin</label>
-            {(searchQuery || selectedSearchPlace || isSearchListOpen) && (
-              <button
-                type="button"
-                disabled={isBackgroundBlocked}
-                onClick={() => {
-                  setSearchQuery('')
-                  setSearchResults([])
-                  setShowAllSearchSlots(false)
-                  setIsSearchListOpen(false)
-                  handleClearSelection()
-                }}
-                className={`text-[11px] text-gray-400 hover:underline shrink-0 ${
-                  isBackgroundBlocked ? 'opacity-30 pointer-events-none' : 'cursor-pointer'
-                }`}
-              >
-                Clear
-              </button>
-            )}
-          </div>
-
-          <input
-            ref={searchInputRef}
-            type="text"
-            readOnly={isStep1Lock || isStep2PinLock || isStep2PreviewLock || isStep3Lock}
-            disabled={isStep4Lock || isStep5Lock}
-            placeholder="Search any mall, store or cafe"
-            value={searchQuery}
-            onFocus={() => {
-              if (!isStep2PreviewLock && !isStep4Lock && !isStep5Lock) {
+            <input
+              ref={searchInputRef}
+              type="text"
+              readOnly={isStep1Lock || isStep2PinLock || isStep2PreviewLock}
+              disabled={isStep4Lock || isStep5Lock}
+              placeholder="Search any mall, store or cafe"
+              value={searchQuery}
+              onFocus={() => {
+                if (!isStep2PreviewLock && !isStep4Lock && !isStep5Lock) {
+                  setIsSearchListOpen(true)
+                }
+              }}
+              onChange={(e) => {
+                if (isStep1Lock || isStep2PinLock || isStep2PreviewLock) return
+                setSearchQuery(e.target.value)
                 setIsSearchListOpen(true)
-              }
-            }}
-            onChange={(e) => {
-              if (isStep1Lock || isStep2PinLock || isStep2PreviewLock || isStep3Lock) return
-              setSearchQuery(e.target.value)
-              setIsSearchListOpen(true)
-            }}
-            className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
-              isStep4Lock || isStep5Lock || isStep2PreviewLock
-                ? 'opacity-45 pointer-events-none'
-                : ''
-            } ${
-              isStep1Lock || isStep2PinLock || isStep3Lock
-                ? 'relative z-50 ring-2 ring-[#ccf244] opacity-100'
-                : ''
-            } ${isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'}`}
-          />
+              }}
+              className={`w-full p-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none ${
+                isStep4Lock || isStep5Lock || isStep2PreviewLock
+                  ? 'opacity-45 pointer-events-none'
+                  : ''
+              } ${
+                isStep1Lock || isStep2PinLock || isStep3Lock
+                  ? 'relative z-50 ring-2 ring-[#ccf244] opacity-100'
+                  : ''
+              } ${isDark ? 'bg-[#151c19] text-white' : 'bg-gray-100 text-gray-900'}`}
+            />
 
-          {isSearchListOpen && !isStep2PreviewLock && !isStep4Lock && !isStep5Lock && (
-            <div className="space-y-2 pt-1">
-              {searchingGlobal && searchResults.length === 0 ? (
-                <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
-              ) : (
-                <>
-                  {visibleSearchResults.length > 0 && (
-                    <div
-                      className={`space-y-2 ${
-                        showAllSearchSlots ? 'max-h-104 overflow-y-auto pr-1' : ''
-                      }`}
-                    >
-                      {visibleSearchResults.map((place) => {
-                        const pinned = isAlreadyPinned(place)
-                        const pickingThis =
-                          pinMode === 'search_result' && pendingSearchPlace?.id === place.id
-                        const combinedSearchText = `${place.name || ''} ${
-                          place.subtitle || ''
-                        }`.toLowerCase()
-                        const isIoiSpot =
-                          combinedSearchText.includes('ioi mall puchong') ||
-                          combinedSearchText.includes('蒲种ioi商场') ||
-                          combinedSearchText.includes('蒲种ioi商場') ||
-                          combinedSearchText.includes('ioi商场') ||
-                          combinedSearchText.includes('ioi商場')
-                        const disabledInStep2Pin = isStep2PinLock && !isIoiSpot
+            {isSearchListOpen && !isStep2PreviewLock && !isStep4Lock && !isStep5Lock && (
+              <div className="space-y-2 pt-1">
+                {searchingGlobal && searchResults.length === 0 ? (
+                  <p className="text-[11px] text-gray-400 px-1">Searching places...</p>
+                ) : (
+                  <>
+                    {visibleSearchResults.length > 0 && (
+                      <div
+                        className={`space-y-2 ${
+                          showAllSearchSlots ? 'max-h-104 overflow-y-auto pr-1' : ''
+                        }`}
+                      >
+                        {visibleSearchResults.map((place) => {
+                          const pinned = isAlreadyPinned(place)
+                          const pickingThis =
+                            pinMode === 'search_result' && pendingSearchPlace?.id === place.id
+                          const combinedSearchText = `${place.name || ''} ${
+                            place.subtitle || ''
+                          }`.toLowerCase()
+                          const isIoiSpot =
+                            combinedSearchText.includes('ioi mall puchong') ||
+                            combinedSearchText.includes('蒲种ioi商场') ||
+                            combinedSearchText.includes('蒲种ioi商場') ||
+                            combinedSearchText.includes('ioi商场') ||
+                            combinedSearchText.includes('ioi商場')
+                          const disabledInStep2Pin = isStep2PinLock && !isIoiSpot
 
-                        return (
-                          <div
-                            key={place.id}
-                            className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
-                              disabledInStep2Pin || isStep3Lock
-                                ? 'opacity-40 pointer-events-none'
-                                : ''
-                            } ${
-                              isDark
-                                ? 'bg-[#151c19] border-gray-800'
-                                : 'bg-white border-gray-200/80'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handlePreviewOnMap(place)}
-                              className="min-w-0 text-left flex-1 cursor-pointer"
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="text-xs font-bold leading-snug wrap-break-words">
-                                  {place.name}
-                                </p>
-                                {gpsEnabled && hasGpsFix && place.distance !== null && (
-                                  <span
-                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                                      isDark
-                                        ? 'bg-[#1e2723] text-emerald-300'
-                                        : 'bg-gray-100 text-gray-700'
-                                    }`}
-                                  >
-                                    {formatDistanceLabel(place.distance)}
-                                  </span>
-                                )}
-                              </div>
-                              {place.subtitle && (
-                                <p className="text-[10px] text-gray-400 leading-snug wrap-break-words mt-0.5">
-                                  {place.subtitle}
-                                </p>
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={pinned || pinningId === place.id}
-                              onClick={() =>
-                                pickingThis ? closePinDrawer() : openSearchResultCategoryDrawer(place)
-                              }
-                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
-                                pinned
-                                  ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
-                                  : pickingThis
-                                  ? 'bg-[#1c2a23] text-[#ccf244]'
-                                  : isStep2PinLock && isIoiSpot
-                                  ? 'relative z-50 bg-emerald-500 text-white ring-4 ring-white scale-105'
-                                  : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
+                          return (
+                            <div
+                              key={place.id}
+                              className={`p-3 rounded-2xl border flex items-start justify-between gap-2 ${
+                                disabledInStep2Pin || isStep3Lock
+                                  ? 'opacity-40 pointer-events-none'
+                                  : ''
+                              } ${
+                                isDark
+                                  ? 'bg-[#151c19] border-gray-800'
+                                  : 'bg-white border-gray-200/80'
                               }`}
                             >
-                              {pinned ? 'Pinned ✓' : pickingThis ? 'Choosing...' : 'Pin'}
-                            </button>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewOnMap(place)}
+                                className="min-w-0 text-left flex-1 cursor-pointer"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="text-xs font-bold leading-snug wrap-break-words">
+                                    {place.name}
+                                  </p>
+                                  {gpsEnabled && hasGpsFix && place.distance !== null && (
+                                    <span
+                                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                                        isDark
+                                          ? 'bg-[#1e2723] text-emerald-300'
+                                          : 'bg-gray-100 text-gray-700'
+                                      }`}
+                                    >
+                                      {formatDistanceLabel(place.distance)}
+                                    </span>
+                                  )}
+                                </div>
+                                {place.subtitle && (
+                                  <p className="text-[10px] text-gray-400 leading-snug wrap-break-words mt-0.5">
+                                    {place.subtitle}
+                                  </p>
+                                )}
+                              </button>
 
-                  <a
-                    ref={googleMapsLinkRef}
-                    href={buildGoogleMapsSearchUrl(searchQuery)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    tabIndex={isStep3Lock ? -1 : 0}
-                    aria-disabled={isStep3Lock}
-                    onClick={(e) => {
-                      if (isStep3Lock) {
-                        e.preventDefault()
-                        e.stopPropagation()
-                      }
-                    }}
-                    className={`w-full p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs font-bold transition-all ${
-                      isStep3Lock
-                        ? 'relative z-50 ring-4 ring-[#ccf244] scale-[1.02] cursor-not-allowed'
-                        : ''
-                    } ${
-                      isDark
-                        ? 'bg-[#151c19] border-gray-800 text-emerald-300 hover:bg-[#19221e]'
-                        : 'bg-white border-gray-200/80 text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    <span className="wrap-break-words">
-                      {searchQuery.trim()
-                        ? `Search on Google Maps “${searchQuery.trim()}”`
-                        : 'Search on Google Maps'}
-                    </span>
-                    <span className="shrink-0 text-[11px]">↗</span>
-                  </a>
+                              <button
+                                type="button"
+                                disabled={pinned || pinningId === place.id}
+                                onClick={() =>
+                                  pickingThis
+                                    ? closePinDrawer()
+                                    : openSearchResultCategoryDrawer(place)
+                                }
+                                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap ${
+                                  pinned
+                                    ? 'bg-emerald-500/15 text-emerald-500 cursor-default'
+                                    : pickingThis
+                                    ? 'bg-[#1c2a23] text-[#ccf244]'
+                                    : isStep2PinLock && isIoiSpot
+                                    ? 'relative z-50 bg-emerald-500 text-white ring-4 ring-white scale-105'
+                                    : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431]'
+                                }`}
+                              >
+                                {pinned
+                                  ? 'Pinned ✓'
+                                  : pickingThis
+                                  ? 'Choosing...'
+                                  : 'Pin'}
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
 
-                  {canExtendSearchSlots && !isStep3Lock && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5">
-                      <span className="text-[10px] text-gray-400">
-                        Showing {visibleSearchResults.length} of {cappedSearchResults.length} (max 10)
+                    {/* Pic 1 & Pic 2: Disabled during Step 1 and Step 2 Pin */}
+                    <a
+                      ref={googleMapsLinkRef}
+                      href={isGoogleMapsDisabled ? undefined : buildGoogleMapsSearchUrl(searchQuery)}
+                      target={isGoogleMapsDisabled ? undefined : '_blank'}
+                      rel={isGoogleMapsDisabled ? undefined : 'noopener noreferrer'}
+                      tabIndex={isGoogleMapsDisabled ? -1 : 0}
+                      aria-disabled={isGoogleMapsDisabled}
+                      onClick={(e) => {
+                        if (isGoogleMapsDisabled) {
+                          e.preventDefault()
+                          e.stopPropagation()
+                        }
+                      }}
+                      className={`w-full p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs font-bold transition-all ${
+                        isGoogleMapsDisabled
+                          ? 'opacity-40 pointer-events-none cursor-not-allowed'
+                          : ''
+                      } ${
+                        isDark
+                          ? 'bg-[#151c19] border-gray-800 text-emerald-300 hover:bg-[#19221e]'
+                          : 'bg-white border-gray-200/80 text-gray-900 hover:bg-gray-50'
+                      }`}
+                    >
+                      <span className="wrap-break-words">
+                        {searchQuery.trim()
+                          ? `Search on Google Maps “${searchQuery.trim()}”`
+                          : 'Search on Google Maps'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowAllSearchSlots((prev) => !prev)}
-                        className="text-[11px] font-bold underline cursor-pointer shrink-0"
-                      >
-                        {showAllSearchSlots
-                          ? `Show top ${INITIAL_VISIBLE_SEARCH_RESULTS}`
-                          : `Show up to ${cappedSearchResults.length}`}
-                      </button>
-                    </div>
-                  )}
+                      <span className="shrink-0 text-[11px]">↗</span>
+                    </a>
 
-                  {!searchingGlobal &&
-                    searchQuery.trim().length >= 2 &&
-                    searchResults.length === 0 &&
-                    !isStep3Lock && (
-                      <div className="px-1 pt-1">
+                    {canExtendSearchSlots && !isStep3Lock && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5">
+                        <span className="text-[10px] text-gray-400">
+                          Showing {visibleSearchResults.length} of {cappedSearchResults.length} (max 10)
+                        </span>
                         <button
                           type="button"
-                          onClick={() => openPinDrawerWithQuery(null, 'address')}
-                          className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
+                          onClick={() => setShowAllSearchSlots((prev) => !prev)}
+                          className="text-[11px] font-bold underline cursor-pointer shrink-0"
                         >
-                          + Pin “{searchQuery.trim()}” via address or spot
+                          {showAllSearchSlots
+                            ? `Show top ${INITIAL_VISIBLE_SEARCH_RESULTS}`
+                            : `Show up to ${cappedSearchResults.length}`}
                         </button>
                       </div>
                     )}
-                </>
-              )}
-            </div>
-          )}
 
-          {pinMode === 'search_result' && pendingSearchPlace && (
-            <form
-              ref={categoryDrawerRef}
-              onSubmit={handleConfirmSearchResultPin}
-              className={`p-3.5 rounded-2xl border space-y-3 ${
-                isStep2PreviewLock || isStep2ConfirmLock
-                  ? 'relative z-50 ring-2 ring-[#ccf244]'
-                  : ''
-              } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold wrap-break-words">
-                  Pin “{pendingSearchPlace.name}”
-                </span>
-                {!tutorialActive && (
-                  <button
-                    type="button"
-                    onClick={closePinDrawer}
-                    className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
-                  >
-                    Cancel
-                  </button>
+                    {!searchingGlobal &&
+                      searchQuery.trim().length >= 2 &&
+                      searchResults.length === 0 &&
+                      !isStep3Lock && (
+                        <div className="px-1 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => openPinDrawerWithQuery(null, 'address')}
+                            className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] cursor-pointer"
+                          >
+                            + Pin “{searchQuery.trim()}” via address or spot
+                          </button>
+                        </div>
+                      )}
+                  </>
                 )}
               </div>
+            )}
 
-              <div className={`space-y-1 ${isStep2PreviewLock ? 'opacity-45 pointer-events-none' : ''}`}>
-                <label
-                  htmlFor="pin-category-select"
-                  className="block text-[10px] font-bold uppercase tracking-wider text-gray-400"
-                >
-                  Location category
-                </label>
-                <select
-                  id="pin-category-select"
-                  disabled={isStep2PreviewLock}
-                  value={customPinCategory}
-                  onChange={(e) => setCustomPinCategory(e.target.value)}
-                  className={`w-full p-2.5 rounded-xl text-xs font-bold cursor-pointer focus:outline-none ${
-                    isDark
-                      ? 'bg-[#1e2723] text-white border border-gray-700'
-                      : 'bg-gray-100 text-gray-900 border border-gray-200'
-                  }`}
-                >
-                  {PIN_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {pinMode === 'search_result' && pendingSearchPlace && (
+              <form
+                ref={categoryDrawerRef}
+                onSubmit={handleConfirmSearchResultPin}
+                className={`p-3.5 rounded-2xl border space-y-3 ${
+                  isStep2PreviewLock || isStep2ConfirmLock
+                    ? 'relative z-50 ring-2 ring-[#ccf244]'
+                    : ''
+                } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold wrap-break-words">
+                    Pin “{pendingSearchPlace.name}”
+                  </span>
+                  {!tutorialActive && (
+                    <button
+                      type="button"
+                      onClick={closePinDrawer}
+                      className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                {gpsEnabled && hasGpsFix ? (
-                  <button
-                    ref={previewRouteBtnRef}
-                    type="button"
-                    onClick={() => handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })}
-                    className={`relative z-50 px-3.5 py-2 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-all ${
-                      isStep2PreviewLock
-                        ? 'bg-[#ccf244] text-[#1a2e05] border-[#1c2a23] ring-4 ring-white scale-105 shadow-xl opacity-100'
-                        : isDark
-                        ? 'bg-[#1e2723] border-gray-700 text-emerald-300'
-                        : 'bg-gray-50 border-gray-200 text-gray-800'
+                <div
+                  className={`space-y-1 ${isStep2PreviewLock ? 'opacity-45 pointer-events-none' : ''}`}
+                >
+                  <label
+                    htmlFor="pin-category-select"
+                    className="block text-[10px] font-bold uppercase tracking-wider text-gray-400"
+                  >
+                    Location category
+                  </label>
+                  <select
+                    id="pin-category-select"
+                    disabled={isStep2PreviewLock}
+                    value={customPinCategory}
+                    onChange={(e) => setCustomPinCategory(e.target.value)}
+                    className={`w-full p-2.5 rounded-xl text-xs font-bold cursor-pointer focus:outline-none ${
+                      isDark
+                        ? 'bg-[#1e2723] text-white border border-gray-700'
+                        : 'bg-gray-100 text-gray-900 border border-gray-200'
                     }`}
                   >
-                    {loadingRoute
-                      ? 'Loading route...'
-                      : routeData
-                      ? `Preview route (${formatDistanceLabel(routeData.distanceMeters)})`
-                      : 'Preview route'}
-                  </button>
-                ) : (
-                  <span className="text-[10px] text-gray-400">Turn on GPS to preview route</span>
-                )}
+                    {PIN_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                <button
-                  type="submit"
-                  disabled={pinningId === pendingSearchPlace.id || isStep2PreviewLock}
-                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] whitespace-nowrap transition-all ${
-                    isStep2PreviewLock
-                      ? 'opacity-35 pointer-events-none cursor-not-allowed'
-                      : isStep2ConfirmLock
-                      ? 'relative z-50 ring-4 ring-white scale-105 shadow-lg opacity-100 cursor-pointer'
-                      : 'cursor-pointer disabled:opacity-40'
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  {gpsEnabled && hasGpsFix ? (
+                    <button
+                      ref={previewRouteBtnRef}
+                      type="button"
+                      disabled={isStep2ConfirmLock}
+                      onClick={() => handlePreviewOnMap(pendingSearchPlace, { shouldScroll: true })}
+                      className={`px-3.5 py-2 rounded-xl text-[11px] font-bold border whitespace-nowrap transition-all ${
+                        isStep2ConfirmLock
+                          ? 'opacity-35 pointer-events-none cursor-not-allowed border-gray-300 text-gray-400'
+                          : isStep2PreviewLock
+                          ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] border-[#1c2a23] ring-4 ring-white scale-105 shadow-xl opacity-100 cursor-pointer'
+                          : isDark
+                          ? 'bg-[#1e2723] border-gray-700 text-emerald-300 cursor-pointer'
+                          : 'bg-gray-50 border-gray-200 text-gray-800 cursor-pointer'
+                      }`}
+                    >
+                      {loadingRoute
+                        ? 'Loading route...'
+                        : routeData
+                        ? `Preview route (${formatDistanceLabel(routeData.distanceMeters)})`
+                        : 'Preview route'}
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-gray-400">Turn on GPS to preview route</span>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={pinningId === pendingSearchPlace.id || isStep2PreviewLock}
+                    className={`px-3.5 py-2 rounded-xl text-[11px] font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] whitespace-nowrap transition-all ${
+                      isStep2PreviewLock
+                        ? 'opacity-35 pointer-events-none cursor-not-allowed'
+                        : isStep2ConfirmLock
+                        ? 'relative z-50 ring-4 ring-white scale-105 shadow-lg opacity-100 cursor-pointer'
+                        : 'cursor-pointer disabled:opacity-40'
+                    }`}
+                  >
+                    {pinningId === pendingSearchPlace.id
+                      ? 'Pinning...'
+                      : `Confirm pin (${customPinCategory})`}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {pinMode === 'address' && (
+              <form
+                onSubmit={handleSaveCustomPin}
+                className={`p-3 rounded-2xl border space-y-2.5 ${
+                  isStep4Lock || isStep5Lock ? 'relative z-50' : ''
+                } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
+              >
+                <div
+                  className={`flex items-center justify-between gap-2 ${
+                    isStep4Lock || isStep5Lock ? 'opacity-45 pointer-events-none' : ''
                   }`}
                 >
-                  {pinningId === pendingSearchPlace.id
-                    ? 'Pinning...'
-                    : `Confirm pin (${customPinCategory})`}
-                </button>
-              </div>
-            </form>
-          )}
+                  <span className="text-[11px] font-bold wrap-break-words">
+                    {customPinCoords ? 'Name tapped map spot' : 'Pin via address or coordinates'}
+                  </span>
+                  {!isBackgroundBlocked && (
+                    <button
+                      type="button"
+                      onClick={closePinDrawer}
+                      className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
 
-          {pinMode === 'address' && (
-            <form
-              onSubmit={handleSaveCustomPin}
-              className={`p-3 rounded-2xl border space-y-2.5 ${
-                isStep4Lock || isStep5Lock ? 'relative z-50' : ''
-              } ${isDark ? 'bg-[#151c19] border-gray-800' : 'bg-white border-gray-200'}`}
-            >
-              <div
-                className={`flex items-center justify-between gap-2 ${
-                  isStep4Lock || isStep5Lock ? 'opacity-45 pointer-events-none' : ''
-                }`}
-              >
-                <span className="text-[11px] font-bold wrap-break-words">
-                  {customPinCoords ? 'Name tapped map spot' : 'Pin via address or coordinates'}
-                </span>
-                {!isBackgroundBlocked && (
-                  <button
-                    type="button"
-                    onClick={closePinDrawer}
-                    className="text-[11px] text-gray-400 hover:underline cursor-pointer shrink-0"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-
-              <input
-                type="text"
-                disabled={isStep4Lock || isStep5Lock}
-                placeholder="Spot Name"
-                value={customPinName}
-                onChange={(e) => setCustomPinName(e.target.value)}
-                className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
-                  isStep4Lock || isStep5Lock ? 'opacity-45 pointer-events-none' : ''
-                } ${isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'}`}
-              />
-
-              <div
-                className={`w-full rounded-xl flex items-stretch overflow-hidden ${
-                  isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'
-                }`}
-              >
                 <input
-                  ref={addressInputRef}
                   type="text"
-                  disabled={isStep5Lock}
-                  placeholder="Paste full address"
-                  value={addressOrCoordsInput}
-                  onChange={(e) => {
-                    setAddressOrCoordsInput(e.target.value)
-                    setPreviewDraftPlace(null)
+                  disabled={isStep4Lock || isStep5Lock}
+                  placeholder="Spot Name"
+                  value={customPinName}
+                  onChange={(e) => setCustomPinName(e.target.value)}
+                  className={`w-full p-2.5 rounded-xl text-xs font-semibold focus:outline-none ${
+                    isStep4Lock || isStep5Lock ? 'opacity-45 pointer-events-none' : ''
+                  } ${isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'}`}
+                />
+
+                {/* Pic 5: Highlight "Paste full address" input during Step 4 */}
+                <div
+                  className={`w-full rounded-xl flex items-stretch ${
+                    isStep4Lock ? 'relative z-50' : 'overflow-hidden'
+                  } ${isDark ? 'bg-[#1e2723] text-white' : 'bg-gray-100 text-gray-900'}`}
+                >
+                  <input
+                    ref={addressInputRef}
+                    type="text"
+                    disabled={isStep5Lock}
+                    placeholder="Paste full address"
+                    value={addressOrCoordsInput}
+                    onChange={(e) => {
+                      setAddressOrCoordsInput(e.target.value)
+                      setPreviewDraftPlace(null)
+                    }}
+                    className={`flex-1 min-w-0 p-2.5 rounded-xl text-xs font-semibold focus:outline-none transition-all ${
+                      isStep4Lock
+                        ? 'relative z-50 bg-white text-[#1c2a23] border-2 border-[#84cc16] ring-4 ring-[#ccf244] opacity-100'
+                        : isStep5Lock
+                        ? 'bg-transparent opacity-40 pointer-events-none'
+                        : 'bg-transparent'
+                    }`}
+                  />
+                  {gpsEnabled && hasGpsFix && (
+                    <button
+                      ref={useCurrentAddressBtnRef}
+                      type="button"
+                      disabled={fetchingCurrentAddress || isStep4Lock}
+                      onClick={handleUseCurrentAddress}
+                      className={`px-2.5 text-[11px] font-bold border-l shrink-0 whitespace-nowrap transition-all ${
+                        isStep5Lock
+                          ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] border-[#1c2a23] ring-4 ring-white scale-105 opacity-100 cursor-pointer'
+                          : isStep4Lock
+                          ? 'opacity-35 pointer-events-none'
+                          : isDark
+                          ? 'border-gray-700 text-emerald-300 hover:bg-white/5 cursor-pointer'
+                          : 'border-gray-300 text-gray-800 hover:bg-black/5 cursor-pointer'
+                      }`}
+                    >
+                      {fetchingCurrentAddress ? 'Filling...' : 'Use current address'}
+                    </button>
+                  )}
+                </div>
+
+                {previewDraftPlace && !isStep4Lock && !isStep5Lock && (
+                  <div
+                    className={`px-2.5 py-2 rounded-xl text-[10px] font-semibold wrap-break-words ${
+                      isDark ? 'bg-[#1e2723] text-emerald-300' : 'bg-emerald-50 text-emerald-900'
+                    }`}
+                  >
+                    Converted coords: {Number(previewDraftPlace.lat).toFixed(6)},{' '}
+                    {Number(previewDraftPlace.lng).toFixed(6)} — route shown on map below
+                  </div>
+                )}
+
+                <div
+                  className={`flex flex-wrap items-center gap-2 ${
+                    isStep4Lock || isStep5Lock ? 'opacity-45 pointer-events-none' : ''
+                  }`}
+                >
+                  <select
+                    disabled={isStep4Lock || isStep5Lock}
+                    value={customPinCategory}
+                    onChange={(e) => setCustomPinCategory(e.target.value)}
+                    className={`flex-1 min-w-28.75 p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
+                      isDark ? 'bg-[#1e2723] text-gray-200' : 'bg-gray-100 text-gray-800'
+                    }`}
+                  >
+                    {PIN_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+
+                  {gpsEnabled && hasGpsFix && (
+                    <button
+                      type="button"
+                      disabled={resolvingAddress || isBackgroundBlocked}
+                      onClick={handlePreviewAddressRoute}
+                      className={`px-3 py-2 rounded-xl text-[11px] font-bold border shrink-0 whitespace-nowrap ${
+                        isBackgroundBlocked
+                          ? 'opacity-40 pointer-events-none'
+                          : isDark
+                          ? 'bg-[#1e2723] border-gray-700 text-emerald-300 cursor-pointer'
+                          : 'bg-gray-50 border-gray-200 text-gray-800 cursor-pointer'
+                      }`}
+                    >
+                      {resolvingAddress ? 'Finding...' : 'Preview route'}
+                    </button>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={resolvingAddress || pinningId === 'custom-spot' || isBackgroundBlocked}
+                    aria-disabled={
+                      resolvingAddress || pinningId === 'custom-spot' || isBackgroundBlocked
+                    }
+                    className={`px-3.5 py-2 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap ${
+                      isBackgroundBlocked
+                        ? 'opacity-45 cursor-not-allowed bg-gray-300 text-gray-600 pointer-events-none'
+                        : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
+                    }`}
+                  >
+                    {isBackgroundBlocked
+                      ? 'Locked in guide'
+                      : pinningId === 'custom-spot'
+                      ? 'Saving...'
+                      : previewDraftPlace
+                      ? 'Confirm & pin'
+                      : 'Save pin'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10 ${
+                isStep2PreviewLock ? 'opacity-40 pointer-events-none' : ''
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  ref={pinAddressBtnRef}
+                  type="button"
+                  disabled={isBackgroundBlocked && !isStep4Lock}
+                  onClick={() => {
+                    if (pinMode === 'address') {
+                      closePinDrawer()
+                    } else {
+                      openPinDrawerWithQuery(null, 'address')
+                      if (isStep4Lock) {
+                        setTimeout(() => addressInputRef.current?.focus(), 150)
+                      }
+                    }
                   }}
-                  className={`flex-1 min-w-0 p-2.5 text-xs font-semibold bg-transparent focus:outline-none transition-all ${
+                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer transition-all ${
                     isStep4Lock
-                      ? 'relative z-50 bg-white text-[#1c2a23] ring-4 ring-[#ccf244] opacity-100'
-                      : isStep5Lock
+                      ? 'relative z-50 ring-4 ring-white scale-105 shadow-xl opacity-100'
+                      : isBackgroundBlocked
                       ? 'opacity-40 pointer-events-none'
                       : ''
                   }`}
-                />
-                {gpsEnabled && hasGpsFix && (
-                  <button
-                    ref={useCurrentAddressBtnRef}
-                    type="button"
-                    disabled={fetchingCurrentAddress || isStep4Lock}
-                    onClick={handleUseCurrentAddress}
-                    className={`px-2.5 text-[11px] font-bold border-l shrink-0 whitespace-nowrap transition-all ${
-                      isStep5Lock
-                        ? 'relative z-50 bg-[#ccf244] text-[#1a2e05] border-[#1c2a23] ring-4 ring-white scale-105 opacity-100 cursor-pointer'
-                        : isStep4Lock
-                        ? 'opacity-35 pointer-events-none'
-                        : isDark
-                        ? 'border-gray-700 text-emerald-300 hover:bg-white/5 cursor-pointer'
-                        : 'border-gray-300 text-gray-800 hover:bg-black/5 cursor-pointer'
-                    }`}
-                  >
-                    {fetchingCurrentAddress ? 'Filling...' : 'Use current address'}
-                  </button>
-                )}
-              </div>
-
-              {previewDraftPlace && !isStep4Lock && !isStep5Lock && (
-                <div
-                  className={`px-2.5 py-2 rounded-xl text-[10px] font-semibold wrap-break-words ${
-                    isDark ? 'bg-[#1e2723] text-emerald-300' : 'bg-emerald-50 text-emerald-900'
-                  }`}
                 >
-                  Converted coords: {Number(previewDraftPlace.lat).toFixed(6)},{' '}
-                  {Number(previewDraftPlace.lng).toFixed(6)} — route shown on map below
-                </div>
-              )}
-
-              <div
-                className={`flex flex-wrap items-center gap-2 ${
-                  isStep4Lock || isStep5Lock ? 'opacity-45 pointer-events-none' : ''
-                }`}
-              >
-                <select
-                  disabled={isStep4Lock || isStep5Lock}
-                  value={customPinCategory}
-                  onChange={(e) => setCustomPinCategory(e.target.value)}
-                  className={`flex-1 min-w-28.75 p-2 rounded-xl text-[11px] font-bold cursor-pointer ${
-                    isDark ? 'bg-[#1e2723] text-gray-200' : 'bg-gray-100 text-gray-800'
-                  }`}
-                >
-                  {PIN_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-
-                {gpsEnabled && hasGpsFix && (
-                  <button
-                    type="button"
-                    disabled={resolvingAddress || isBackgroundBlocked}
-                    onClick={handlePreviewAddressRoute}
-                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border shrink-0 whitespace-nowrap ${
-                      isBackgroundBlocked
-                        ? 'opacity-40 pointer-events-none'
-                        : isDark
-                        ? 'bg-[#1e2723] border-gray-700 text-emerald-300 cursor-pointer'
-                        : 'bg-gray-50 border-gray-200 text-gray-800 cursor-pointer'
-                    }`}
-                  >
-                    {resolvingAddress ? 'Finding...' : 'Preview route'}
-                  </button>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={resolvingAddress || pinningId === 'custom-spot' || isBackgroundBlocked}
-                  aria-disabled={resolvingAddress || pinningId === 'custom-spot' || isBackgroundBlocked}
-                  className={`px-3.5 py-2 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap ${
-                    isBackgroundBlocked
-                      ? 'opacity-45 cursor-not-allowed bg-gray-300 text-gray-600 pointer-events-none'
-                      : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
-                  }`}
-                >
-                  {isBackgroundBlocked
-                    ? 'Locked in guide'
-                    : pinningId === 'custom-spot'
-                    ? 'Saving...'
-                    : previewDraftPlace
-                    ? 'Confirm & pin'
-                    : 'Save pin'}
+                  {pinMode === 'address'
+                    ? 'Close address'
+                    : gpsEnabled
+                    ? '+ Pin / Address'
+                    : '+ Pin Address'}
                 </button>
               </div>
-            </form>
-          )}
 
-          <div
-            className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10 ${
-              isStep2PreviewLock ? 'opacity-40 pointer-events-none' : ''
-            }`}
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                ref={pinAddressBtnRef}
-                type="button"
-                disabled={isBackgroundBlocked && !isStep3Lock && !isStep4Lock}
-                onClick={() => {
-                  if (pinMode === 'address') {
-                    closePinDrawer()
-                  } else {
-                    openPinDrawerWithQuery(null, 'address')
-                    if (isStep4Lock) {
-                      setTimeout(() => addressInputRef.current?.focus(), 150)
+              <div
+                className={`flex items-center gap-2 shrink-0 ${
+                  isBackgroundBlocked ? 'pointer-events-none opacity-40 select-none' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={!gpsEnabled || !hasGpsFix || isBackgroundBlocked}
+                  onClick={() => {
+                    handleClearSelection()
+                    if (hasGpsFixRef.current) {
+                      mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                     }
-                  }
-                }}
-                className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer transition-all ${
-                  isStep3Lock || isStep4Lock
-                    ? 'relative z-50 ring-4 ring-white scale-105 shadow-xl opacity-100'
-                    : isBackgroundBlocked
-                    ? 'opacity-40 pointer-events-none'
-                    : ''
-                }`}
-              >
-                {pinMode === 'address'
-                  ? 'Close address'
-                  : gpsEnabled
-                  ? '+ Pin / Address'
-                  : '+ Pin Address'}
-              </button>
-            </div>
-
-            <div
-              className={`flex items-center gap-2 shrink-0 ${
-                isBackgroundBlocked ? 'pointer-events-none opacity-40 select-none' : ''
-              }`}
-            >
-              <button
-                type="button"
-                disabled={!gpsEnabled || !hasGpsFix || isBackgroundBlocked}
-                onClick={() => {
-                  handleClearSelection()
-                  if (hasGpsFixRef.current) {
-                    mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
-                  }
-                }}
-                className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 ${
-                  !gpsEnabled || !hasGpsFix || isBackgroundBlocked
-                    ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
-                    : isDark
-                    ? 'bg-[#151c19] text-gray-300 cursor-pointer'
-                    : 'bg-gray-100 text-gray-700 cursor-pointer'
-                }`}
-              >
-                My GPS
-              </button>
-              <select
-                disabled={!gpsEnabled || isBackgroundBlocked}
-                value={radiusMeters}
-                onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className={`px-2.5 py-1.5 rounded-xl text-xs leading-tight font-bold whitespace-nowrap shrink-0 ${
-                  !gpsEnabled || isBackgroundBlocked
-                    ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
-                    : isDark
-                    ? 'bg-[#151c19] text-emerald-300 cursor-pointer'
-                    : 'bg-gray-100 text-gray-800 cursor-pointer'
-                }`}
-              >
-                <option value={150}>150 m</option>
-                <option value={300}>300 m</option>
-                <option value={500}>500 m</option>
-              </select>
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 ${
+                    !gpsEnabled || !hasGpsFix || isBackgroundBlocked
+                      ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
+                      : isDark
+                      ? 'bg-[#151c19] text-gray-300 cursor-pointer'
+                      : 'bg-gray-100 text-gray-700 cursor-pointer'
+                  }`}
+                >
+                  My GPS
+                </button>
+                <select
+                  disabled={!gpsEnabled || isBackgroundBlocked}
+                  value={radiusMeters}
+                  onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs leading-tight font-bold whitespace-nowrap shrink-0 ${
+                    !gpsEnabled || isBackgroundBlocked
+                      ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
+                      : isDark
+                      ? 'bg-[#151c19] text-emerald-300 cursor-pointer'
+                      : 'bg-gray-100 text-gray-800 cursor-pointer'
+                  }`}
+                >
+                  <option value={150}>150 m</option>
+                  <option value={300}>300 m</option>
+                  <option value={500}>500 m</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -2829,6 +2898,7 @@ function NearbyPlacesContent() {
             step={tutorialStep}
             isDark={isDark}
             step2SubPhase={step2SubPhase}
+            unpinDone={unpinDone}
             blockBackgroundTaps={true}
             refs={{
               backToBalanceBtnRef: backToBalanceLinkRef,
@@ -2841,6 +2911,8 @@ function NearbyPlacesContent() {
               unpinSpotBtnRef,
               pinnedSpotsSectionRef,
               mapSectionRef,
+              step4FrameRef,
+              step5FrameRef,
             }}
             onInstructionClick={handleTutorialInstructionClick}
             onActionClick={handleTutorialAction}
@@ -2965,7 +3037,11 @@ function NearbyPlacesContent() {
                       <button
                         ref={idx === 0 ? pauseSpotBtnRef : null}
                         type="button"
-                        disabled={togglingId === sp.id || isStep7Lock || (isBackgroundBlocked && !isStep6Lock)}
+                        disabled={
+                          togglingId === sp.id ||
+                          isStep7Lock ||
+                          (isBackgroundBlocked && !isStep6Lock)
+                        }
                         onClick={() => handleTogglePinActive(sp)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition-all ${
                           isStep6Lock && idx === 0
@@ -3012,7 +3088,7 @@ function NearbyPlacesContent() {
                       disabled={isStep6Lock || (isBackgroundBlocked && !isStep7Lock)}
                       onClick={() => handleUnpinPlace(sp.id, sp.place_name)}
                       className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap transition-all ${
-                        isStep7Lock && idx === 0
+                        isStep7Lock && idx === 0 && !unpinDone
                           ? 'relative z-50 bg-rose-500 text-white ring-4 ring-[#ccf244] scale-110 shadow-lg cursor-pointer'
                           : isBackgroundBlocked
                           ? 'opacity-40 pointer-events-none'

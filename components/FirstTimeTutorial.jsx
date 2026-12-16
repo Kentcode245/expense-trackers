@@ -26,6 +26,7 @@ export default function FirstTimeTutorial({
   step,
   isDark = false,
   step2SubPhase = 'pin',
+  unpinDone = false,
   blockBackgroundTaps = false,
   refs,
   onInstructionClick,
@@ -58,7 +59,7 @@ export default function FirstTimeTutorial({
       return
     }
 
-    const stepKey = `${effectiveStep}-${step2SubPhase}`
+    const stepKey = `${effectiveStep}-${step2SubPhase}-${unpinDone}`
     if (lastScrolledStepKeyRef.current === stepKey) return
     lastScrolledStepKeyRef.current = stepKey
 
@@ -69,11 +70,15 @@ export default function FirstTimeTutorial({
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 4) {
         const target =
-          refs?.addressInputRef?.current || refs?.pinAddressBtnRef?.current || cardRef.current
+          refs?.step4FrameRef?.current ||
+          refs?.addressInputRef?.current ||
+          cardRef.current
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 5) {
         const target =
-          refs?.useCurrentAddressBtnRef?.current || refs?.pinAddressBtnRef?.current || cardRef.current
+          refs?.step5FrameRef?.current ||
+          refs?.useCurrentAddressBtnRef?.current ||
+          cardRef.current
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       } else if (effectiveStep === 6) {
         const target =
@@ -89,7 +94,7 @@ export default function FirstTimeTutorial({
     }, 100)
 
     return () => clearTimeout(timer)
-  }, [effectiveActive, effectiveStep, step2SubPhase, refs])
+  }, [effectiveActive, effectiveStep, step2SubPhase, unpinDone, refs])
 
   const handleCardClick = () => {
     if (!effectiveActive) return
@@ -106,8 +111,8 @@ export default function FirstTimeTutorial({
           ? refs?.previewRouteBtnRef?.current || refs?.mapSectionRef?.current
           : refs?.searchInputRef?.current,
       3: refs?.searchInputRef?.current,
-      4: refs?.addressInputRef?.current || refs?.pinAddressBtnRef?.current,
-      5: refs?.useCurrentAddressBtnRef?.current || refs?.pinAddressBtnRef?.current,
+      4: refs?.step4FrameRef?.current || refs?.addressInputRef?.current,
+      5: refs?.step5FrameRef?.current || refs?.useCurrentAddressBtnRef?.current,
       6: refs?.pauseSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
       7: refs?.unpinSpotBtnRef?.current || refs?.pinnedSpotsSectionRef?.current,
     }
@@ -209,63 +214,75 @@ export default function FirstTimeTutorial({
     1: {
       badge: 'FroggyBank · Step 1 of 7 · Search Location',
       title: 'Search for "IOI Mall Puchong"',
-      body: 'Only search IOI Mall Puchong for this tutorial. Tap the Search button inside this card to search it and proceed.',
+      body: 'Only search IOI Mall Puchong for this tutorial. Tap "Search IOI Mall Puchong" inside this card to search and continue.',
       status: 'Target search: IOI Mall Puchong',
       actionLabel: 'Search IOI Mall Puchong',
+      actionDisabled: false,
     },
     2: {
-      badge: 'FroggyBank · Step 2 of 7 · Pin & Preview Route',
+      badge: 'FroggyBank · Step 2 of 7 · Pin & Confirm',
       title:
         step2SubPhase === 'pin'
-          ? '1. Click "Pin" on IOI Mall Puchong'
+          ? 'Tap "Pin" on IOI Mall Puchong'
           : step2SubPhase === 'preview'
-          ? '2. Click "Preview route"'
-          : '3. Click "Confirm pin"',
+          ? 'Tap "Preview route"'
+          : 'Tap "Confirm pin"',
       body:
         step2SubPhase === 'pin'
-          ? 'Tap the green "Pin" button next to IOI Mall Puchong in the search results.'
+          ? 'Tap the green "Pin" button next to IOI Mall Puchong in the search results below.'
           : step2SubPhase === 'preview'
-          ? 'Tap "Preview route" to view the live map & route, then tap "Continue" here to proceed to "Click Confirm pin".'
-          : 'Route loaded! Now tap "Confirm pin" to save IOI Mall Puchong to your pinned spots.',
-      status: `Pin: ${step2SubPhase !== 'pin' ? 'Done ✓' : 'Pending'} · Route: ${
-        step2SubPhase === 'confirm' ? 'Done ✓' : 'Pending'
-      } · Confirm: ${step2SubPhase === 'confirm' ? 'Click Confirm pin' : 'Pending'}`,
+          ? 'Tap "Preview route" to view the route on the map, then tap "Continue" here.'
+          : 'Select a category if needed and tap "Confirm pin" to save IOI Mall Puchong.',
+      status:
+        step2SubPhase === 'pin'
+          ? '1. Pin: Pending · 2. Route: Pending · 3. Confirm: Pending'
+          : step2SubPhase === 'preview'
+          ? '1. Pin: Done ✓ · 2. Route: Pending · 3. Confirm: Pending'
+          : '1. Pin: Done ✓ · 2. Route: Done ✓ · 3. Confirm: Ready',
       actionLabel: step2SubPhase === 'preview' ? 'Continue' : null,
+      actionDisabled: false,
     },
     3: {
-      badge: 'FroggyBank · Step 3 of 7 · Google Maps & Address Pin',
-      title: 'Search on Google Maps & Pin by Address',
-      body: "Can't search location on the search bar? Search it on Google Maps and Paste the full address in here",
-      status: 'Highlighted: Search on Google Maps & + Pin / Address',
+      badge: 'FroggyBank · Step 3 of 7 · Google Maps Search',
+      title: 'Click the Search Bar to Search in Google Maps',
+      body: 'Click the search bar below to search your location in Google Maps, then tap "Continue" to paste the full address.',
+      status: 'Click the search bar below to search in Google Maps',
       actionLabel: 'Continue',
+      actionDisabled: false,
     },
     4: {
       badge: 'FroggyBank · Step 4 of 7 · Paste Full Address',
-      title: 'Open "+ Pin / Address" & Paste Address',
-      body: 'Paste your full address right here',
-      status: 'Highlighted: Address input field only',
+      title: 'Paste Full Address',
+      body: 'Paste your full address into the highlighted address field below, then tap "Continue".',
+      status: 'Highlighted: Paste full address field',
       actionLabel: 'Continue',
+      actionDisabled: false,
     },
     5: {
-      badge: 'FroggyBank · Step 5 of 7 · Use Current GPS Address',
-      title: 'Save Current Location',
-      body: 'You can also just save your current address right now as a pinned location',
+      badge: 'FroggyBank · Step 5 of 7 · Current GPS Address',
+      title: 'Use Current GPS Address',
+      body: 'Tap "Use current address" below to fill your current GPS address, then tap "Continue".',
       status: 'Highlighted: Use current address button',
       actionLabel: 'Continue',
+      actionDisabled: false,
     },
     6: {
-      badge: 'FroggyBank · Step 13 of 19 · Pause Pinned Spot',
+      badge: 'FroggyBank · Step 6 of 7 · Pause Pinned Spot',
       title: 'Pause Your Pinned Location',
-      body: 'Tap this instruction card to focus your pinned location below, then tap "Active · Tap to pause" to pause it.',
-      status: 'Placed above pinned location · Tap card to scroll',
+      body: 'Tap "Active · Tap to pause" on your pinned spot below to pause reminders.',
+      status: 'Tap "Active · Tap to pause" below',
       actionLabel: null,
+      actionDisabled: false,
     },
     7: {
-      badge: 'FroggyBank · Step 14 of 19 · Unpin Location',
-      title: 'Unpin Location',
-      body: 'Tap this instruction card to focus your pinned location below, then tap "Unpin" to remove it.',
-      status: 'Placed above pinned location · Tap "Unpin" below',
+      badge: 'FroggyBank · Step 7 of 7 · Unpin Location',
+      title: 'Unpin Location First',
+      body: unpinDone
+        ? 'Location unpinned! Tap "End tutorial" to return to your live map.'
+        : 'Tap "Unpin" on your pinned spot below first before ending the tutorial.',
+      status: unpinDone ? 'Unpinned ✓ — Ready to end tutorial' : 'Tap "Unpin" below first',
       actionLabel: 'End tutorial',
+      actionDisabled: !unpinDone,
     },
   }[effectiveStep]
 
@@ -336,21 +353,28 @@ export default function FirstTimeTutorial({
           {stepConfig.actionLabel ? (
             <button
               type="button"
+              disabled={Boolean(stepConfig.actionDisabled)}
+              aria-disabled={Boolean(stepConfig.actionDisabled)}
               onClick={(e) => {
                 e.stopPropagation()
+                if (stepConfig.actionDisabled) return
                 if (effectiveStep === MAX_TUTORIAL_STEPS && typeof onActionClick !== 'function') {
                   markCompleted(e)
                   return
                 }
                 onActionClick?.(effectiveStep)
               }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer shrink-0 shadow-xs"
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 shadow-xs transition-all ${
+                stepConfig.actionDisabled
+                  ? 'opacity-40 cursor-not-allowed bg-gray-300 text-gray-600'
+                  : 'bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer'
+              }`}
             >
               {stepConfig.actionLabel}
             </button>
           ) : (
             <span className="text-[10px] font-semibold text-gray-400 shrink-0">
-              Tap instruction card to scroll →
+              {effectiveStep === 2 && step2SubPhase === 'pin' ? '' : 'Tap card to focus →'}
             </span>
           )}
         </div>
