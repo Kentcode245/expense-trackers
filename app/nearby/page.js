@@ -453,6 +453,8 @@ function NearbyPlacesContent() {
   const [savingQuickExpense, setSavingQuickExpense] = useState(false)
 
   const intersectingStateRef = useRef({})
+  const nativeNotifiedInsideRef = useRef(new Set())
+  const nativeNotifiedExitRef = useRef(new Set())
   const savedPlacesRef = useRef([])
   const radiusMetersRef = useRef(radiusMeters)
   const latestCoordsRef = useRef(coords)
@@ -524,7 +526,6 @@ function NearbyPlacesContent() {
       localStorage.setItem(`frog_tutorial_done_${user.id}`, 'true')
     }
 
-    // Destroy Leaflet instance so it remounts cleanly like returning to /nearby
     if (mapInstanceRef.current) {
       mapInstanceRef.current.remove()
       mapInstanceRef.current = null
@@ -655,15 +656,15 @@ function NearbyPlacesContent() {
 
     const email = user.email?.trim().toLowerCase()
     try {
-      const activeSpots = savedPlaces.filter(isPlaceActive)
       const payload = JSON.stringify(
-        activeSpots.map((p) => ({
+        savedPlaces.map((p) => ({
           id: String(p.id),
           name: p.place_name,
           category: p.category || 'Food & drink',
           lat: Number(p.latitude),
           lng: Number(p.longitude),
           radiusMeters: Number(p.radius_meters || 60),
+          isActive: isPlaceActive(p),
         }))
       )
 
@@ -697,6 +698,153 @@ function NearbyPlacesContent() {
     selectedSearchPlaceRef.current = selectedSearchPlace
   }, [selectedSearchPlace])
 
+  const syncNativeInsideStates = useCallback(
+    (placesList, userEmail) => {
+      if (typeof window === 'undefined') return
+      const bridge = window.AndroidApp
+      if (!bridge || typeof bridge.getInsideSpotIdsForAccount !== 'function') return
+
+      try {
+        const raw = bridge.getInsideSpotIdsForAccount(userEmail?.trim().toLowerCase() || null)
+        const insideIds = new Set(JSON.parse(raw || '[]').map(String))
+        if (insideIds.size === 0) return
+
+        nativeNotifiedInsideRef.current = insideIds
+
+        let updated = false
+        let firstMatchedPlace = null
+        let firstMatchedDist = null
+
+        for (const p of placesList || []) {
+          const idStr = String(p.id)
+          if (insideIds.has(idStr)) {
+            nativeNotifiedExitRef.current.delete(idStr)
+            if (!intersectingStateRef.current[idStr]) {
+              intersectingStateRef.current[idStr] = true
+              updated = true
+            }
+            if (!firstMatchedPlace && gpsEnabled && hasGpsFixRef.current && isPlaceActive(p)) {
+              const { intersecting, distanceMeters } = isGpsCircleIntersectingSpot(
+                latestCoordsRef.current.lat,
+                latestCoordsRef.current.lng,
+                radiusMetersRef.current,
+                Number(p.latitude),
+                Number(p.longitude),
+                Number(p.radius_meters || 60)
+              )
+              if (intersecting) {
+                firstMatchedPlace = p
+                firstMatchedDist = distanceMeters
+              }
+            }
+          }
+        }
+
+        if (updated) {
+          writePersistedIntersectionMap(user?.id, intersectingStateRef.current)
+        }
+
+        if (firstMatchedPlace) {
+          const spotName = firstMatchedPlace.place_name || 'pinned location'
+          setQuickLogSpotName(spotName)
+          setQuickLogCategory(firstMatchedPlace.category || 'Food & drink')
+          setQuickLogDesc(`Expense at ${spotName}`)
+          setActivePrompt((prev) =>
+            prev?.type === 'enter' && String(prev?.place?.id) === String(firstMatchedPlace.id)
+              ? prev
+              : {
+                  type: 'enter',
+                  place: firstMatchedPlace,
+                  distance: firstMatchedDist ?? 0,
+                  logUrl: `/nearby?logExpense=1&spot=${encodeURIComponent(
+                    spotName
+                  )}&category=${encodeURIComponent(firstMatchedPlace.category || 'Food & drink')}`,
+                  timestamp: new Date().toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                }
+          )
+        }
+      } catch {
+        // Ignore bridge parse errors in browser
+      }
+    },
+    [user?.id, gpsEnabled]
+  )
+
+  const syncNativeExitedStates = useCallback(
+    (placesList, userEmail) => {
+      if (typeof window === 'undefined') return
+      const bridge = window.AndroidApp
+      if (!bridge || typeof bridge.getRecentlyExitedSpotIdsForAccount !== 'function') return
+
+      try {
+        const raw = bridge.getRecentlyExitedSpotIdsForAccount(
+          userEmail?.trim().toLowerCase() || null
+        )
+        const exitedIds = new Set(JSON.parse(raw || '[]').map(String))
+        if (exitedIds.size === 0) return
+
+        nativeNotifiedExitRef.current = exitedIds
+
+        let updated = false
+        let firstExitedPlace = null
+        let firstExitedDist = 0
+
+        for (const p of placesList || []) {
+          const idStr = String(p.id)
+          if (exitedIds.has(idStr)) {
+            nativeNotifiedInsideRef.current.delete(idStr)
+            if (intersectingStateRef.current[idStr] !== false) {
+              intersectingStateRef.current[idStr] = false
+              updated = true
+            }
+            if (!firstExitedPlace) {
+              firstExitedPlace = p
+              if (gpsEnabled && hasGpsFixRef.current) {
+                firstExitedDist = Math.round(
+                  getDistanceMeters(
+                    latestCoordsRef.current.lat,
+                    latestCoordsRef.current.lng,
+                    Number(p.latitude),
+                    Number(p.longitude)
+                  )
+                )
+              }
+            }
+          }
+        }
+
+        if (updated) {
+          writePersistedIntersectionMap(user?.id, intersectingStateRef.current)
+        }
+
+        if (firstExitedPlace) {
+          setQuickExpenseOpen(false)
+          setQuickLogSpotName('')
+          setActivePrompt((prev) =>
+            prev?.type === 'exit' && String(prev?.place?.id) === String(firstExitedPlace.id)
+              ? prev
+              : {
+                  type: 'exit',
+                  place: firstExitedPlace,
+                  distance: firstExitedDist,
+                  logUrl: null,
+                  timestamp: new Date().toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                }
+          )
+        }
+      } catch {
+        // Ignore bridge parse errors in browser
+      }
+    },
+    [user?.id, gpsEnabled]
+  )
+
   useEffect(() => {
     if (typeof window === 'undefined') return
     intersectingStateRef.current = readPersistedIntersectionMap(user?.id)
@@ -706,7 +854,9 @@ function NearbyPlacesContent() {
       'light'
     setTheme(savedTheme)
     setGpsEnabled(readGpsPreference(user?.id))
-  }, [user?.id])
+    syncNativeInsideStates(savedPlacesRef.current, user?.email)
+    syncNativeExitedStates(savedPlacesRef.current, user?.email)
+  }, [user?.id, user?.email, syncNativeInsideStates, syncNativeExitedStates])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -718,6 +868,8 @@ function NearbyPlacesContent() {
           localStorage.getItem('app_theme') ||
           'light'
       )
+      syncNativeInsideStates(savedPlacesRef.current, user?.email)
+      syncNativeExitedStates(savedPlacesRef.current, user?.email)
     }
     window.addEventListener('storage', syncPrefs)
     window.addEventListener('focus', syncPrefs)
@@ -725,7 +877,7 @@ function NearbyPlacesContent() {
       window.removeEventListener('storage', syncPrefs)
       window.removeEventListener('focus', syncPrefs)
     }
-  }, [user?.id])
+  }, [user?.id, user?.email, syncNativeInsideStates, syncNativeExitedStates])
 
   const closePinDrawer = () => {
     setPinMode(null)
@@ -787,21 +939,26 @@ function NearbyPlacesContent() {
     setStatusMsg('GPS turned on. Locating your position...')
   }
 
-  const fetchSavedPlaces = useCallback(async (userId) => {
-    const { data, error } = await supabase
-      .from('saved_places')
-      .select('*')
-      .eq('user_id', userId)
+  const fetchSavedPlaces = useCallback(
+    async (userId, userEmail = null) => {
+      const { data, error } = await supabase
+        .from('saved_places')
+        .select('*')
+        .eq('user_id', userId)
 
-    if (error) {
-      setStatusMsg(`Could not load pinned places: ${error.message}`)
-      return
-    }
-    if (data) {
-      setSavedPlaces(data)
-      setPlacesLoadedFor(userId)
-    }
-  }, [])
+      if (error) {
+        setStatusMsg(`Could not load pinned places: ${error.message}`)
+        return
+      }
+      if (data) {
+        setSavedPlaces(data)
+        setPlacesLoadedFor(userId)
+        syncNativeInsideStates(data, userEmail)
+        syncNativeExitedStates(data, userEmail)
+      }
+    },
+    [syncNativeInsideStates, syncNativeExitedStates]
+  )
 
   useEffect(() => {
     async function initSession() {
@@ -817,7 +974,7 @@ function NearbyPlacesContent() {
           'light'
         setTheme(userTheme)
         setGpsEnabled(readGpsPreference(session.user.id))
-        fetchSavedPlaces(session.user.id)
+        fetchSavedPlaces(session.user.id, session.user.email)
       }
     }
     initSession()
@@ -871,6 +1028,7 @@ function NearbyPlacesContent() {
 
         if (intersecting && !wasIntersecting) {
           intersectingStateRef.current[key] = true
+          nativeNotifiedExitRef.current.delete(key)
           changed = true
           const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
             spotName
@@ -887,9 +1045,13 @@ function NearbyPlacesContent() {
             logUrl,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           })
-          notifyAndroidGeofenceTransition('enter', spotName, distanceMeters)
+
+          if (!nativeNotifiedInsideRef.current.has(key)) {
+            notifyAndroidGeofenceTransition('enter', spotName, distanceMeters)
+          }
         } else if (!intersecting && wasIntersecting) {
           intersectingStateRef.current[key] = false
+          nativeNotifiedInsideRef.current.delete(key)
           changed = true
           setQuickExpenseOpen(false)
           setQuickLogSpotName('')
@@ -900,7 +1062,10 @@ function NearbyPlacesContent() {
             logUrl: null,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           })
-          notifyAndroidGeofenceTransition('exit', spotName, distanceMeters)
+
+          if (!nativeNotifiedExitRef.current.has(key)) {
+            notifyAndroidGeofenceTransition('exit', spotName, distanceMeters)
+          }
         }
       }
 
@@ -1451,7 +1616,7 @@ function NearbyPlacesContent() {
         ])
         if (!retryErr) {
           setStatusMsg(`Pinned "${place.name}" (${place.category} · ${defaultRadius}m radius)`)
-          await fetchSavedPlaces(user.id)
+          await fetchSavedPlaces(user.id, user.email)
           return true
         }
       }
@@ -1488,6 +1653,7 @@ function NearbyPlacesContent() {
       writePersistedIntersectionMap(user.id, intersectingStateRef.current)
 
       if (insideOrNear) {
+        nativeNotifiedExitRef.current.delete(key)
         const insertedPlace = inserted || {
           id: key,
           place_name: place.name,
@@ -1513,7 +1679,7 @@ function NearbyPlacesContent() {
     }
 
     setStatusMsg(`Pinned "${place.name}" (${place.category} · ${defaultRadius}m radius)`)
-    await fetchSavedPlaces(user.id)
+    await fetchSavedPlaces(user.id, user.email)
     return true
   }
 
@@ -1549,6 +1715,38 @@ function NearbyPlacesContent() {
     }
     const nextActive = !isPlaceActive(place)
     const idKey = String(place.id)
+    const spotName = place.place_name || 'pinned location'
+    const hasFix = gpsEnabled && hasGpsFixRef.current
+    const refLat = Number(latestCoordsRef.current?.lat)
+    const refLng = Number(latestCoordsRef.current?.lng)
+    const spotLat = Number(place.latitude)
+    const spotLng = Number(place.longitude)
+    const spotRadius = Number(place.radius_meters || 60)
+    const hasValidCoords =
+      hasFix &&
+      Number.isFinite(refLat) &&
+      Number.isFinite(refLng) &&
+      Number.isFinite(spotLat) &&
+      Number.isFinite(spotLng)
+
+    const currentCircle = hasValidCoords
+      ? isGpsCircleIntersectingSpot(
+          refLat,
+          refLng,
+          radiusMetersRef.current,
+          spotLat,
+          spotLng,
+          spotRadius
+        )
+      : null
+
+    const wasInside =
+      Boolean(intersectingStateRef.current[idKey]) ||
+      (isPlaceActive(place) && Boolean(currentCircle?.intersecting))
+
+    const hasNativeBridge =
+      typeof window !== 'undefined' && Boolean(window.AndroidApp)
+
     setTogglingId(place.id)
 
     setSavedPlaces((prev) =>
@@ -1556,22 +1754,54 @@ function NearbyPlacesContent() {
     )
 
     if (!nextActive) {
+      const exitDist = currentCircle?.distanceMeters ?? 0
       intersectingStateRef.current[idKey] = false
+      nativeNotifiedInsideRef.current.delete(idKey)
       writePersistedIntersectionMap(user.id, intersectingStateRef.current)
-      if (activePrompt?.place?.id === place.id) {
+
+      if (quickLogSpotName === spotName) {
+        setQuickExpenseOpen(false)
+        setQuickLogSpotName('')
+      }
+
+      if (wasInside) {
+        setActivePrompt({
+          type: 'exit',
+          place,
+          distance: exitDist,
+          logUrl: null,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        })
+        if (!hasNativeBridge) {
+          notifyAndroidGeofenceTransition('exit', spotName, exitDist)
+        }
+      } else if (activePrompt?.place?.id === place.id) {
         setActivePrompt(null)
       }
-    } else if (hasGpsFixRef.current) {
-      const { intersecting } = isGpsCircleIntersectingSpot(
-        latestCoordsRef.current.lat,
-        latestCoordsRef.current.lng,
-        radiusMetersRef.current,
-        Number(place.latitude),
-        Number(place.longitude),
-        Number(place.radius_meters || 60)
-      )
+    } else if (currentCircle) {
+      const { intersecting, distanceMeters } = currentCircle
       intersectingStateRef.current[idKey] = intersecting
       writePersistedIntersectionMap(user.id, intersectingStateRef.current)
+
+      if (intersecting) {
+        nativeNotifiedExitRef.current.delete(idKey)
+        const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
+          spotName
+        )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
+        setQuickLogSpotName(spotName)
+        setQuickLogCategory(place.category || 'Food & drink')
+        setQuickLogDesc(`Expense at ${spotName}`)
+        setActivePrompt({
+          type: 'enter',
+          place,
+          distance: distanceMeters,
+          logUrl,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        })
+        if (!hasNativeBridge) {
+          notifyAndroidGeofenceTransition('enter', spotName, distanceMeters)
+        }
+      }
     }
 
     const { error } = await supabase
@@ -1584,7 +1814,7 @@ function NearbyPlacesContent() {
 
     if (error) {
       setStatusMsg(`Could not update pin status: ${error.message}`)
-      fetchSavedPlaces(user.id)
+      fetchSavedPlaces(user.id, user.email)
     } else {
       setStatusMsg(
         nextActive
@@ -1815,10 +2045,13 @@ function NearbyPlacesContent() {
       .eq('user_id', user.id)
 
     if (!error) {
-      delete intersectingStateRef.current[String(savedId)]
+      const idStr = String(savedId)
+      delete intersectingStateRef.current[idStr]
+      nativeNotifiedInsideRef.current.delete(idStr)
+      nativeNotifiedExitRef.current.delete(idStr)
       writePersistedIntersectionMap(user.id, intersectingStateRef.current)
       setStatusMsg(`Removed "${placeName}" from pinned places`)
-      await fetchSavedPlaces(user.id)
+      await fetchSavedPlaces(user.id, user.email)
       if (tutorialActive && tutorialStep === 7) {
         setUnpinDone(true)
       }
@@ -1954,6 +2187,34 @@ function NearbyPlacesContent() {
   const isStep6Or7 = isStep6Lock || isStep7Lock
   const isGoogleMapsDisabled = isStep1Lock || isStep2PinLock || isStep3Lock
   const isBackgroundBlocked = tutorialActive && tutorialStep >= 1 && tutorialStep <= MAX_TUTORIAL_STEPS
+
+  const sortedSavedPlaces = [...savedPlaces].sort((a, b) => {
+    const aActive = isPlaceActive(a)
+    const bActive = isPlaceActive(b)
+    const hasFix = gpsEnabled && hasGpsFix
+
+    const aDist = hasFix
+      ? getDistanceMeters(coords.lat, coords.lng, Number(a.latitude), Number(a.longitude))
+      : Infinity
+    const bDist = hasFix
+      ? getDistanceMeters(coords.lat, coords.lng, Number(b.latitude), Number(b.longitude))
+      : Infinity
+
+    const aInGps =
+      hasFix && aActive && Number.isFinite(aDist)
+        ? aDist <= radiusMeters + Number(a.radius_meters || 60)
+        : false
+    const bInGps =
+      hasFix && bActive && Number.isFinite(bDist)
+        ? bDist <= radiusMeters + Number(b.radius_meters || 60)
+        : false
+
+    if (aInGps !== bInGps) return aInGps ? -1 : 1
+    if (hasFix && Number.isFinite(aDist) && Number.isFinite(bDist) && aDist !== bDist) {
+      return aDist - bDist
+    }
+    return 0
+  })
 
   return (
     <div
@@ -2941,7 +3202,7 @@ function NearbyPlacesContent() {
             </span>
           </div>
 
-          {savedPlaces.length === 0 ? (
+          {sortedSavedPlaces.length === 0 ? (
             <div
               className={`rounded-3xl p-4 border text-center space-y-2 ${
                 isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-[#fcfdfa] border-[#eaebe5]'
@@ -2953,7 +3214,7 @@ function NearbyPlacesContent() {
               </p>
             </div>
           ) : (
-            savedPlaces.map((sp, idx) => {
+            sortedSavedPlaces.map((sp, idx) => {
               const spotRad = Number(sp.radius_meters || 60)
               const activePin = isPlaceActive(sp)
               const dist =
