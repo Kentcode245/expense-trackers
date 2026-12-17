@@ -75,6 +75,22 @@ function readGpsPreference(userId) {
   return raw === 'true'
 }
 
+function getGpsRadiusKey(userId) {
+  return userId ? `gps_radius_meters_${userId}` : 'gps_radius_meters_default'
+}
+
+function readGpsRadiusPreference(userId) {
+  if (typeof window === 'undefined') return 300
+  const raw = Number(localStorage.getItem(getGpsRadiusKey(userId)))
+  return [150, 300, 500].includes(raw) ? raw : 300
+}
+
+function writeGpsRadiusPreference(userId, meters) {
+  if (typeof window === 'undefined') return
+  const clean = [150, 300, 500].includes(Number(meters)) ? Number(meters) : 300
+  localStorage.setItem(getGpsRadiusKey(userId), String(clean))
+}
+
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'light'
   return localStorage.getItem('app_theme') || 'light'
@@ -436,7 +452,7 @@ function NearbyPlacesContent() {
   const [routeData, setRouteData] = useState(null)
   const [loadingRoute, setLoadingRoute] = useState(false)
 
-  const [radiusMeters, setRadiusMeters] = useState(300)
+  const [radiusMeters, setRadiusMeters] = useState(() => readGpsRadiusPreference(null))
   const [coords, setCoords] = useState(() => readLastRealGps() || { lat: 3.0258, lng: 101.6156 })
   const [hasGpsFix, setHasGpsFix] = useState(false)
   const [savedPlaces, setSavedPlaces] = useState([])
@@ -854,6 +870,7 @@ function NearbyPlacesContent() {
       'light'
     setTheme(savedTheme)
     setGpsEnabled(readGpsPreference(user?.id))
+    setRadiusMeters(readGpsRadiusPreference(user?.id))
     syncNativeInsideStates(savedPlacesRef.current, user?.email)
     syncNativeExitedStates(savedPlacesRef.current, user?.email)
   }, [user?.id, user?.email, syncNativeInsideStates, syncNativeExitedStates])
@@ -863,6 +880,7 @@ function NearbyPlacesContent() {
     const syncPrefs = () => {
       intersectingStateRef.current = readPersistedIntersectionMap(user?.id)
       setGpsEnabled(readGpsPreference(user?.id))
+      setRadiusMeters(readGpsRadiusPreference(user?.id))
       setTheme(
         localStorage.getItem(getThemeKey(user?.id)) ||
           localStorage.getItem('app_theme') ||
@@ -878,6 +896,27 @@ function NearbyPlacesContent() {
       window.removeEventListener('focus', syncPrefs)
     }
   }, [user?.id, user?.email, syncNativeInsideStates, syncNativeExitedStates])
+
+  const handleRadiusChange = (nextValue) => {
+    const clean = [150, 300, 500].includes(Number(nextValue)) ? Number(nextValue) : 300
+    setRadiusMeters(clean)
+    writeGpsRadiusPreference(user?.id, clean)
+    if (
+      typeof window !== 'undefined' &&
+      window.AndroidApp?.updateGpsCoords &&
+      hasGpsFixRef.current
+    ) {
+      try {
+        window.AndroidApp.updateGpsCoords(
+          Number(latestCoordsRef.current.lat),
+          Number(latestCoordsRef.current.lng),
+          clean
+        )
+      } catch {
+        // Ignore bridge errors
+      }
+    }
+  }
 
   const closePinDrawer = () => {
     setPinMode(null)
@@ -974,6 +1013,7 @@ function NearbyPlacesContent() {
           'light'
         setTheme(userTheme)
         setGpsEnabled(readGpsPreference(session.user.id))
+        setRadiusMeters(readGpsRadiusPreference(session.user.id))
         fetchSavedPlaces(session.user.id, session.user.email)
       }
     }
@@ -1744,8 +1784,7 @@ function NearbyPlacesContent() {
       Boolean(intersectingStateRef.current[idKey]) ||
       (isPlaceActive(place) && Boolean(currentCircle?.intersecting))
 
-    const hasNativeBridge =
-      typeof window !== 'undefined' && Boolean(window.AndroidApp)
+    const hasNativeBridge = typeof window !== 'undefined' && Boolean(window.AndroidApp)
 
     setTogglingId(place.id)
 
@@ -3002,7 +3041,7 @@ function NearbyPlacesContent() {
                       mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                     }
                   }}
-                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 ${
+                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                     !gpsEnabled || !hasGpsFix || isBackgroundBlocked
                       ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
                       : isDark
@@ -3010,12 +3049,18 @@ function NearbyPlacesContent() {
                       : 'bg-gray-100 text-gray-700 cursor-pointer'
                   }`}
                 >
-                  My GPS
+                  <img
+                    src="/frog_logo_512.png"
+                    alt="FroggyBank"
+                    className="w-4 h-4 rounded-full object-cover shrink-0"
+                  />
+                  <span>My GPS: {radiusMeters}m</span>
                 </button>
                 <select
+                  aria-label="My GPS radius"
                   disabled={!gpsEnabled || isBackgroundBlocked}
                   value={radiusMeters}
-                  onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                  onChange={(e) => handleRadiusChange(e.target.value)}
                   className={`px-2.5 py-1.5 rounded-xl text-xs leading-tight font-bold whitespace-nowrap shrink-0 ${
                     !gpsEnabled || isBackgroundBlocked
                       ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
