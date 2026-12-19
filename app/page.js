@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import RibbitWidget from '@/components/RibbitWidget'
 
 // Native Android WebView bridge helpers (window.AndroidApp @JavascriptInterface)
 function isAndroidBridgeAvailable() {
@@ -2482,6 +2483,17 @@ export default function Home() {
           </div>
         </div>
       )}
-    </div>
+         <RibbitWidget
+           user={user}
+           displayName={displayName}
+           isDark={isDark}
+           isGpsEnabled={isGpsEnabled}
+           isPushEnabled={isPushEnabled}
+           theme={theme}
+           currency={currency}
+           isAndroid={isAndroidBridgeAvailable()}
+           onToast={(msg, title) => showToast(msg, title)}
+         />
+  </div>
   )
 }
