@@ -6,6 +6,17 @@ import { supabase } from '@/lib/supabase'
 
 const SAVED_ACCOUNTS_KEY = 'frog_saved_accounts'
 
+const formatAuthError = (message = '') => {
+  const normalized = message.toLowerCase()
+  if (normalized.includes('invalid login credentials')) {
+    return 'Incorrect email or password. Check your spelling, or verify your email if you just signed up.'
+  }
+  if (normalized.includes('email not confirmed')) {
+    return 'Please check your inbox (and spam folder) to verify your account before logging in.'
+  }
+  return message || 'Unable to sign in right now. Please try again.'
+}
+
 export default function AuthPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -190,7 +201,7 @@ export default function AuthPage() {
       })
 
       if (signUpError) {
-        setErrorMsg(signUpError.message)
+        setErrorMsg(formatAuthError(signUpError.message))
         setLoading(false)
         return
       }
@@ -226,7 +237,7 @@ export default function AuthPage() {
       })
 
       if (signInError) {
-        setErrorMsg(signInError.message)
+        setErrorMsg(formatAuthError(signInError.message))
       } else {
         const resolvedName = data?.user?.user_metadata?.display_name || ''
         if (saveForFastLogin) {
@@ -266,7 +277,7 @@ export default function AuthPage() {
     })
 
     if (error) {
-      setErrorMsg(error.message)
+      setErrorMsg(formatAuthError(error.message))
     } else {
       setLinkSent(true)
       setInfoMsg(`Sign-in link sent to ${cleanEmail}. Open your email and tap "Sign in" to log in.`)

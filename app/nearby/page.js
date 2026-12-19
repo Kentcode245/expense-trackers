@@ -2992,44 +2992,42 @@ function NearbyPlacesContent() {
             )}
 
             <div
-              className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-500/10 ${
+              className={`flex items-center justify-between gap-2 pt-2 border-t border-gray-500/10 ${
                 isStep2PreviewLock ? 'opacity-40 pointer-events-none' : ''
               }`}
             >
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  ref={pinAddressBtnRef}
-                  type="button"
-                  disabled={isBackgroundBlocked && !isStep4Lock}
-                  onClick={() => {
-                    if (pinMode === 'address') {
-                      closePinDrawer()
-                    } else {
-                      openPinDrawerWithQuery(null, 'address')
-                      if (isStep4Lock) {
-                        setTimeout(() => addressInputRef.current?.focus(), 150)
-                      }
+              <button
+                ref={pinAddressBtnRef}
+                type="button"
+                disabled={isBackgroundBlocked && !isStep4Lock}
+                onClick={() => {
+                  if (pinMode === 'address') {
+                    closePinDrawer()
+                  } else {
+                    openPinDrawerWithQuery(null, 'address')
+                    if (isStep4Lock) {
+                      setTimeout(() => addressInputRef.current?.focus(), 150)
                     }
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer transition-all ${
-                    isStep4Lock
-                      ? 'relative z-50 ring-4 ring-white scale-105 shadow-xl opacity-100'
-                      : isBackgroundBlocked
-                      ? 'opacity-40 pointer-events-none'
-                      : ''
-                  }`}
-                >
-                  {pinMode === 'address'
-                    ? 'Close address'
-                    : gpsEnabled
-                    ? '+ Pin / Address'
-                    : '+ Pin Address'}
-                </button>
-              </div>
+                  }
+                }}
+                className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer transition-all ${
+                  isStep4Lock
+                    ? 'relative z-50 ring-4 ring-white scale-105 shadow-xl opacity-100'
+                    : isBackgroundBlocked
+                    ? 'opacity-40 pointer-events-none'
+                    : ''
+                }`}
+              >
+                {pinMode === 'address' ? 'Close address' : '+Address'}
+              </button>
 
               <div
-                className={`flex items-center gap-2 shrink-0 ${
-                  isBackgroundBlocked ? 'pointer-events-none opacity-40 select-none' : ''
+                className={`inline-flex items-stretch rounded-xl overflow-hidden border shrink-0 ${
+                  !gpsEnabled || isBackgroundBlocked
+                    ? 'opacity-50 pointer-events-none select-none border-gray-200/70 bg-gray-200/70 text-gray-400'
+                    : isDark
+                    ? 'bg-[#151c19] border-gray-700 text-gray-200'
+                    : 'bg-gray-100 border-gray-200 text-gray-800'
                 }`}
               >
                 <button
@@ -3041,12 +3039,12 @@ function NearbyPlacesContent() {
                       mapInstanceRef.current?.setView([coords.lat, coords.lng], 16)
                     }
                   }}
-                  className={`px-3 py-2 rounded-xl text-xs leading-none font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  className={`px-2.5 py-2 text-xs leading-none font-bold whitespace-nowrap flex items-center gap-1.5 ${
                     !gpsEnabled || !hasGpsFix || isBackgroundBlocked
-                      ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
+                      ? 'cursor-not-allowed'
                       : isDark
-                      ? 'bg-[#151c19] text-gray-300 cursor-pointer'
-                      : 'bg-gray-100 text-gray-700 cursor-pointer'
+                      ? 'hover:bg-white/5 cursor-pointer'
+                      : 'hover:bg-black/5 cursor-pointer'
                   }`}
                 >
                   <img
@@ -3054,24 +3052,30 @@ function NearbyPlacesContent() {
                     alt="FroggyBank"
                     className="w-4 h-4 rounded-full object-cover shrink-0"
                   />
-                  <span>My GPS: {radiusMeters}m</span>
+                  <span>MyGPS</span>
                 </button>
+
+                <span
+                  aria-hidden="true"
+                  className={`w-px self-stretch ${isDark ? 'bg-gray-700' : 'bg-gray-300'}`}
+                />
+
                 <select
                   aria-label="My GPS radius"
                   disabled={!gpsEnabled || isBackgroundBlocked}
                   value={radiusMeters}
                   onChange={(e) => handleRadiusChange(e.target.value)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs leading-tight font-bold whitespace-nowrap shrink-0 ${
+                  className={`px-2 py-1.5 text-xs leading-none font-bold whitespace-nowrap focus:outline-none ${
                     !gpsEnabled || isBackgroundBlocked
-                      ? 'opacity-50 cursor-not-allowed bg-gray-200/70 text-gray-400'
+                      ? 'cursor-not-allowed bg-transparent text-gray-400'
                       : isDark
-                      ? 'bg-[#151c19] text-emerald-300 cursor-pointer'
-                      : 'bg-gray-100 text-gray-800 cursor-pointer'
+                      ? 'bg-[#151c19] text-emerald-300 hover:bg-white/5 cursor-pointer'
+                      : 'bg-gray-100 text-gray-800 hover:bg-black/5 cursor-pointer'
                   }`}
                 >
-                  <option value={150}>150 m</option>
-                  <option value={300}>300 m</option>
-                  <option value={500}>500 m</option>
+                  <option value={300}>300m</option>
+                  <option value={150}>150m</option>
+                  <option value={500}>500m</option>
                 </select>
               </div>
             </div>
@@ -3255,7 +3259,7 @@ function NearbyPlacesContent() {
             >
               <p className="text-xs font-bold">No spots are pinned yet</p>
               <p className="text-[11px] text-gray-400">
-                Search a place above or tap + Pin / Address to add your first spot.
+                Search a place above or tap +Address to add your first spot.
               </p>
             </div>
           ) : (
