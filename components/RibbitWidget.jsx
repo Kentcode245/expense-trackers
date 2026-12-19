@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 
-const RIBBIT_AVATAR = '/ribbit_frog.jpg'
+const RIBBIT_AVATAR = '/frog_logo_512.png'
 const BALL_SIZE = 58
 const EDGE_MARGIN = 16
 const DRAG_THRESHOLD = 6
