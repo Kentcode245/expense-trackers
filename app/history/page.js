@@ -286,9 +286,26 @@ function HistoryContent() {
     return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }).toUpperCase()
   }, [selectedDayKey])
 
-  const getBadgeLetter = (t) => {
-    const label = (t.category || t.description || 'T').trim()
-    return label.charAt(0).toUpperCase() || 'T'
+  const getCategoryIcon = (cat, itemType) => {
+    if (itemType === 'income' || cat === 'Income') return '💼'
+    switch (cat) {
+      case 'Groceries':
+        return '🧺'
+      case 'Food & drink':
+        return '☕'
+      case 'Transport':
+        return '🚆'
+      case 'Utilities':
+        return '⚡'
+      case 'Housing':
+        return '🏠'
+      case 'Entertainment':
+        return '🎟️'
+      case 'Savings Goals':
+        return '🎯'
+      default:
+        return '💸'
+    }
   }
 
   return (
@@ -500,11 +517,11 @@ function HistoryContent() {
                     >
                       <div className="flex items-center gap-3.5 min-w-0 flex-1">
                         <div
-                          className={`w-11 h-11 rounded-2xl flex items-center justify-center text-sm font-semibold shrink-0 ${
-                            isDark ? 'bg-[#151c19] text-gray-300' : 'bg-[#f4f5f0] text-gray-600'
+                          className={`w-11 h-11 rounded-2xl flex items-center justify-center text-lg shrink-0 ${
+                            isDark ? 'bg-[#151c19]' : 'bg-[#f4f5f0]'
                           }`}
                         >
-                          {getBadgeLetter(t)}
+                          {getCategoryIcon(t.category, t.type)}
                         </div>
 
                         <div className="min-w-0 flex-1">
@@ -587,25 +604,34 @@ function HistoryContent() {
             }`}
           >
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                  Transaction Details
-                </p>
-                <p
-                  className={`text-xl font-bold tabular-nums mt-0.5 ${
-                    selectedTransaction.type === 'income'
-                      ? isDark
-                        ? 'text-emerald-400'
-                        : 'text-emerald-700'
-                      : isDark
-                      ? 'text-rose-400'
-                      : 'text-rose-600'
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
+                    isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
                   }`}
                 >
-                  {selectedTransaction.type === 'income' ? '+' : '-'}
-                  {currentSymbol}
-                  {Math.abs(Number(selectedTransaction.amount) * currentRate).toFixed(2)}
-                </p>
+                  {getCategoryIcon(selectedTransaction.category, selectedTransaction.type)}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                    Transaction Details
+                  </p>
+                  <p
+                    className={`text-xl font-bold tabular-nums mt-0.5 ${
+                      selectedTransaction.type === 'income'
+                        ? isDark
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700'
+                        : isDark
+                        ? 'text-rose-400'
+                        : 'text-rose-600'
+                    }`}
+                  >
+                    {selectedTransaction.type === 'income' ? '+' : '-'}
+                    {currentSymbol}
+                    {Math.abs(Number(selectedTransaction.amount) * currentRate).toFixed(2)}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"

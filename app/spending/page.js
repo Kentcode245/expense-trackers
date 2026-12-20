@@ -289,14 +289,15 @@ function SpendingSummaryContent() {
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href="/"
-              className={`w-10 h-10 rounded-full border flex items-center justify-center text-sm font-semibold shadow-sm shrink-0 transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm shrink-0 transition-all ${
                 isDark
-                  ? 'bg-[#1e2723] border-gray-700 text-gray-200 hover:bg-[#28342f]'
+                  ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
                   : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
               }`}
               aria-label="Back to dashboard"
             >
-              ←
+              <span>←</span>
+              <span>Dashboard</span>
             </Link>
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-semibold tracking-tight whitespace-nowrap">

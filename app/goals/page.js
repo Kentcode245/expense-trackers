@@ -353,13 +353,14 @@ export default function GoalsPage() {
         <div className="flex items-center justify-between">
           <Link
             href="/"
-            className={`text-xs font-semibold transition-all flex items-center gap-1 cursor-pointer rounded-xl px-2.5 py-1.5 ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm transition-all ${
               isDark
-                ? 'text-gray-400 hover:text-white'
-                : 'text-gray-500 hover:text-gray-900'
+                ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
+                : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
             }`}
           >
-            ← Back to Balance
+            <span>←</span>
+            <span>Dashboard</span>
           </Link>
         </div>
 

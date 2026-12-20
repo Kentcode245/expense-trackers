@@ -2267,15 +2267,16 @@ function NearbyPlacesContent() {
             ref={backToBalanceLinkRef}
             href="/"
             onClick={handleBackToBalanceClick}
-            className={`text-xs font-semibold flex items-center gap-1 whitespace-nowrap pointer-events-auto opacity-100 transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm whitespace-nowrap pointer-events-auto opacity-100 transition-all ${
               isBackgroundBlocked
                 ? 'pointer-events-none opacity-45 select-none'
                 : isDark
-                ? 'text-gray-300 hover:text-white'
-                : 'text-gray-600 hover:text-gray-900'
+                ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
+                : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
             }`}
           >
-            ← Back to Balance
+            <span>←</span>
+            <span>Dashboard</span>
           </Link>
 
           <button
