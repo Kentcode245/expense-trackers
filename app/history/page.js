@@ -87,7 +87,7 @@ function HistoryContent() {
   const [loadingTx, setLoadingTx] = useState(true)
 
   const [filterCategory, setFilterCategory] = useState('all')
-  const [timePreset, setTimePreset] = useState('all') // 'all' | 'this_month' | 'last_month' | 'daily'
+  const [timePreset, setTimePreset] = useState('all')
   const [showAllTx, setShowAllTx] = useState(false)
 
   const todayKey = useMemo(() => toLocalDateKey(new Date()), [])
@@ -177,7 +177,6 @@ function HistoryContent() {
     setShowAllTx(false)
   }, [filterCategory, timePreset, selectedDayKey])
 
-  // 4 single-day buttons immediately before today + 5th calendar picker button
   const previousFourDays = useMemo(() => {
     const base = new Date()
     return [4, 3, 2, 1].map((offset) => {
@@ -211,7 +210,7 @@ function HistoryContent() {
         input.showPicker()
         return
       } catch {
-        // Fallback to focus/click on WebViews that block showPicker()
+        // Fallback for WebViews
       }
     }
     input.focus()
@@ -322,16 +321,15 @@ function HistoryContent() {
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
+      className={`min-h-screen font-sans antialiased pb-24 transition-colors duration-300 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        {/* Top Back Navigation */}
-        <div className="flex items-center justify-between">
+      <main className="max-w-md mx-auto px-3.5 pt-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
           <Link
             href="/"
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm transition-all ${
+            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-[11px] font-semibold shadow-sm transition-all ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
                 : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
@@ -341,35 +339,33 @@ function HistoryContent() {
             <span>Dashboard</span>
           </Link>
 
-          <span className="text-xs font-medium text-gray-400 tabular-nums">
+          <span className="text-[11px] font-medium text-gray-400 tabular-nums">
             {filteredTransactions.length} found
           </span>
         </div>
 
-        {/* Title Header */}
         <header>
-          <h1 className="text-3xl font-bold tracking-tight">Transaction history</h1>
-          <p className={`text-xs mt-1.5 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Transaction history</h1>
+          <p className={`text-[11px] mt-0.5 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             A clear view of where your money goes.
           </p>
         </header>
 
-        {/* Filter Card */}
         <section
-          className={`rounded-3xl p-4 border shadow-sm space-y-3 ${
+          className={`rounded-2xl p-3 border shadow-sm space-y-2 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
           }`}
         >
-          <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 px-1">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-gray-400 px-0.5">
             Filter by
           </p>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
               aria-label="Filter by category"
-              className={`w-full min-w-0 px-3.5 py-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
+              className={`w-full min-w-0 px-2.5 py-2 rounded-xl text-[11px] font-semibold border border-transparent focus:outline-none cursor-pointer ${
                 isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f6f5f0] text-gray-800'
               }`}
             >
@@ -385,7 +381,7 @@ function HistoryContent() {
               value={timePreset}
               onChange={(e) => handleTimePresetChange(e.target.value)}
               aria-label="Filter by time period"
-              className={`w-full min-w-0 px-3.5 py-3 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
+              className={`w-full min-w-0 px-2.5 py-2 rounded-xl text-[11px] font-semibold border border-transparent focus:outline-none cursor-pointer ${
                 isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f6f5f0] text-gray-800'
               }`}
             >
@@ -397,17 +393,16 @@ function HistoryContent() {
           </div>
         </section>
 
-        {/* Daily 4-Day + Calendar Picker Strip */}
         {timePreset === 'daily' && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="text-sm font-bold tracking-tight">Choose a day</h2>
-              <span className="text-[11px] font-semibold tracking-wider text-gray-400">
+          <section className="space-y-2">
+            <div className="flex items-center justify-between px-0.5">
+              <h2 className="text-xs font-bold tracking-tight">Choose a day</h2>
+              <span className="text-[10px] font-semibold tracking-wider text-gray-400">
                 {stripMonthLabel}
               </span>
             </div>
 
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-5 gap-1.5">
               {previousFourDays.map((day) => {
                 const isSelected = selectedDayKey === day.key
                 return (
@@ -415,7 +410,7 @@ function HistoryContent() {
                     key={day.key}
                     type="button"
                     onClick={() => setSelectedDayKey(day.key)}
-                    className={`rounded-2xl py-3 px-1 border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                    className={`rounded-xl py-2 px-1 border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
                       isSelected
                         ? 'bg-[#ccf244] border-[#b2db2a] text-[#1a2e05] shadow-sm'
                         : isDark
@@ -424,17 +419,17 @@ function HistoryContent() {
                     }`}
                   >
                     <span
-                      className={`text-[10px] font-bold tracking-wide ${
+                      className={`text-[9px] font-bold tracking-wide ${
                         isSelected ? 'text-[#465a12]' : 'text-gray-400'
                       }`}
                     >
                       {day.weekday}
                     </span>
-                    <span className="text-base font-bold tabular-nums leading-tight">
+                    <span className="text-sm font-bold tabular-nums leading-tight">
                       {day.dayNum}
                     </span>
                     <span
-                      className={`text-[10px] font-medium ${
+                      className={`text-[9px] font-medium ${
                         isSelected ? 'text-[#465a12]' : 'text-gray-400'
                       }`}
                     >
@@ -444,12 +439,11 @@ function HistoryContent() {
                 )
               })}
 
-              {/* 5th Button: Calendar Date Picker */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={openCalendarPicker}
-                  className={`w-full h-full rounded-2xl py-3 px-1 border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                  className={`w-full h-full rounded-xl py-2 px-1 border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
                     selectedDayKey === pickedDayKey
                       ? 'bg-[#ccf244] border-[#b2db2a] text-[#1a2e05] shadow-sm'
                       : isDark
@@ -458,13 +452,13 @@ function HistoryContent() {
                   }`}
                   title="Pick a specific date from calendar"
                 >
-                  <span className="text-[10px] font-extrabold tracking-wide text-[#465a12]">
+                  <span className="text-[9px] font-extrabold tracking-wide text-[#465a12]">
                     PICK
                   </span>
-                  <span className="text-base font-bold tabular-nums leading-tight">
+                  <span className="text-sm font-bold tabular-nums leading-tight">
                     {pickedDateObj.getDate()}
                   </span>
-                  <span className="text-[9px] font-semibold text-[#465a12] whitespace-nowrap">
+                  <span className="text-[8px] font-semibold text-[#465a12] whitespace-nowrap">
                     {pickedDateObj.toLocaleDateString('en-US', { month: 'short' })}
                     {isPickedToday ? ' · Today' : ''}
                   </span>
@@ -487,31 +481,30 @@ function HistoryContent() {
           </section>
         )}
 
-        {/* Recent Activity List */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-base font-bold tracking-tight">Recent activity</h2>
-            <span className="text-[11px] font-semibold tracking-wider text-gray-400">
+        <section className="space-y-2">
+          <div className="flex items-center justify-between px-0.5">
+            <h2 className="text-sm font-bold tracking-tight">Recent activity</h2>
+            <span className="text-[10px] font-semibold tracking-wider text-gray-400">
               {activeDayLabel}
             </span>
           </div>
 
           <div
-            className={`rounded-3xl px-4 py-2 border shadow-sm ${
+            className={`rounded-2xl px-3 py-1 border shadow-sm ${
               isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
             }`}
           >
             {loadingTx ? (
-              <p className="text-xs text-gray-400 text-center py-8">Loading transactions...</p>
+              <p className="text-[11px] text-gray-400 text-center py-6">Loading transactions...</p>
             ) : filteredTransactions.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-8">
+              <p className="text-[11px] text-gray-400 text-center py-6">
                 No matching transactions found.
               </p>
             ) : (
               <>
                 <div
                   className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'} ${
-                    showAllTx ? 'max-h-[30rem] overflow-y-auto pr-1' : ''
+                    showAllTx ? 'max-h-[26rem] overflow-y-auto pr-0.5' : ''
                   }`}
                 >
                   {visibleTransactions.map((t) => {
@@ -528,13 +521,13 @@ function HistoryContent() {
                             setSelectedTransaction(t)
                           }
                         }}
-                        className={`py-4 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        className={`py-2.5 px-1.5 -mx-1 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                           isDark ? 'hover:bg-[#24302b]' : 'hover:bg-[#f8f9f5]'
                         }`}
                       >
-                        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
-                            className={`w-11 h-11 rounded-2xl flex items-center justify-center text-lg shrink-0 ${
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm shrink-0 ${
                               isDark ? 'bg-[#151c19]' : 'bg-[#f4f5f0]'
                             }`}
                           >
@@ -543,26 +536,25 @@ function HistoryContent() {
 
                           <div className="min-w-0 flex-1">
                             <p
-                              className={`text-sm font-semibold truncate ${
+                              className={`text-xs font-semibold truncate ${
                                 isDark ? 'text-gray-100' : 'text-gray-900'
                               }`}
                             >
                               {t.description}
                             </p>
-                            <p className="text-xs text-gray-400 mt-0.5 truncate">
+                            <p className="text-[10px] text-gray-400 mt-0.5 truncate">
                               {t.category || 'General'} ·{' '}
                               {new Date(t.created_at).toLocaleDateString('en-US', {
                                 month: 'short',
                                 day: 'numeric',
-                                year: 'numeric',
                               })}
                             </p>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <span
-                            className={`text-sm font-bold tabular-nums whitespace-nowrap ${
+                            className={`text-xs font-bold tabular-nums whitespace-nowrap ${
                               t.type === 'income'
                                 ? isDark
                                   ? 'text-emerald-400'
@@ -588,7 +580,7 @@ function HistoryContent() {
                             }}
                             aria-label={`Delete ${t.description}`}
                             title="Delete transaction"
-                            className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors cursor-pointer ${
+                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold transition-colors cursor-pointer ${
                               isDark
                                 ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
                                 : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
@@ -603,11 +595,11 @@ function HistoryContent() {
                 </div>
 
                 {filteredTransactions.length > INITIAL_VISIBLE_TX && (
-                  <div className="pt-2 pb-3 flex justify-center">
+                  <div className="pt-1.5 pb-2 flex justify-center">
                     <button
                       type="button"
                       onClick={() => setShowAllTx((prev) => !prev)}
-                      className={`px-4 py-2 rounded-2xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
                         isDark
                           ? 'bg-[#151c19] border-gray-800 text-gray-200 hover:bg-[#1c2420]'
                           : 'bg-[#f8f9f5] border-gray-200 text-gray-700 hover:bg-[#f0f3ea]'
@@ -623,7 +615,6 @@ function HistoryContent() {
         </section>
       </main>
 
-      {/* Transaction Details Modal */}
       {selectedTransaction && (
         <div
           onClick={() => setSelectedTransaction(null)}
@@ -631,27 +622,27 @@ function HistoryContent() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 ${
+            className={`w-full max-w-sm rounded-3xl p-5 shadow-2xl border space-y-4 ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-white'
                 : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
-                  className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 ${
                     isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
                   }`}
                 >
                   {getCategoryIcon(selectedTransaction.category, selectedTransaction.type)}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                     Transaction Details
                   </p>
                   <p
-                    className={`text-xl font-bold tabular-nums mt-0.5 ${
+                    className={`text-lg font-bold tabular-nums mt-0.5 ${
                       selectedTransaction.type === 'income'
                         ? isDark
                           ? 'text-emerald-400'
@@ -670,7 +661,7 @@ function HistoryContent() {
               <button
                 type="button"
                 onClick={() => setSelectedTransaction(null)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
+                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
                   isDark ? 'bg-[#28342f] text-gray-300' : 'bg-gray-100 text-gray-600'
                 }`}
               >
@@ -679,12 +670,12 @@ function HistoryContent() {
             </div>
 
             <div
-              className={`rounded-2xl p-4 space-y-2 border ${
+              className={`rounded-2xl p-3.5 space-y-1.5 border ${
                 isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
               }`}
             >
-              <p className="text-sm font-semibold">{selectedTransaction.description}</p>
-              <p className="text-xs text-gray-400">
+              <p className="text-xs font-semibold">{selectedTransaction.description}</p>
+              <p className="text-[11px] text-gray-400">
                 {selectedTransaction.category || 'General'} ·{' '}
                 {new Date(selectedTransaction.created_at).toLocaleDateString('en-US', {
                   weekday: 'short',
@@ -695,18 +686,18 @@ function HistoryContent() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleDelete(selectedTransaction.id)}
-                className="px-4 py-2.5 rounded-2xl text-xs font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
               >
                 Delete
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedTransaction(null)}
-                className="flex-1 py-2.5 rounded-2xl text-xs font-semibold bg-[#234232] text-white hover:bg-[#1a3327] cursor-pointer"
+                className="flex-1 py-2 rounded-xl text-xs font-semibold bg-[#234232] text-white hover:bg-[#1a3327] cursor-pointer"
               >
                 Close
               </button>
@@ -715,11 +706,10 @@ function HistoryContent() {
         </div>
       )}
 
-      {/* Toast */}
       {toast && (
         <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
           <div
-            className={`px-4 py-3 rounded-2xl border shadow-xl flex items-center gap-3 ${
+            className={`px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center gap-2.5 ${
               isDark
                 ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white'
                 : 'bg-white/95 border-emerald-200 text-gray-900'
@@ -728,7 +718,7 @@ function HistoryContent() {
             <img
               src={FROG_TOAST_LOGO}
               alt="FroggyBank logo"
-              className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
+              className="w-7 h-7 rounded-lg object-cover shrink-0 bg-[#ccf244]"
             />
             <div className="min-w-0">
               <p className="text-xs font-bold truncate">{toast.title}</p>

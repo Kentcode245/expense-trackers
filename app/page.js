@@ -1262,7 +1262,7 @@ export default function Home() {
             <span>Available balance</span>
             <Link
               href={`/history?currency=${currency}`}
-              className="flex items-center gap-1 whitespace-nowrap hover:opacity-75 transition-opacity"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1a2e05] text-[#ccf244] font-semibold whitespace-nowrap shadow-xs hover:bg-[#234232] transition-colors"
             >
               <span>History</span>
               <span>{'>'}</span>
