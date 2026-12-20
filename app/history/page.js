@@ -35,8 +35,7 @@ const CATEGORIES = [
   'Savings Goals',
 ]
 
-const INITIAL_VISIBLE_TX = 10
-const MAX_EXPANDED_TX = 25
+const MAX_VISIBLE_TX = 25
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
 function getThemeKey(userId) {
@@ -88,7 +87,6 @@ function HistoryContent() {
 
   const [filterCategory, setFilterCategory] = useState('all')
   const [timePreset, setTimePreset] = useState('all')
-  const [showAllTx, setShowAllTx] = useState(false)
 
   const todayKey = useMemo(() => toLocalDateKey(new Date()), [])
   const [pickedDayKey, setPickedDayKey] = useState(() => toLocalDateKey(new Date()))
@@ -173,10 +171,6 @@ function HistoryContent() {
   const isDark = theme === 'dark'
   const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
 
-  useEffect(() => {
-    setShowAllTx(false)
-  }, [filterCategory, timePreset, selectedDayKey])
-
   const previousFourDays = useMemo(() => {
     const base = new Date()
     return [4, 3, 2, 1].map((offset) => {
@@ -247,10 +241,10 @@ function HistoryContent() {
     })
   }, [transactions, filterCategory, timePreset, selectedDayKey])
 
-  const visibleTransactions = useMemo(() => {
-    const limit = showAllTx ? MAX_EXPANDED_TX : INITIAL_VISIBLE_TX
-    return filteredTransactions.slice(0, limit)
-  }, [filteredTransactions, showAllTx])
+  const visibleTransactions = useMemo(
+    () => filteredTransactions.slice(0, MAX_VISIBLE_TX),
+    [filteredTransactions]
+  )
 
   const handleDelete = async (id) => {
     if (!user?.id) return
@@ -501,115 +495,97 @@ function HistoryContent() {
                 No matching transactions found.
               </p>
             ) : (
-              <>
-                <div
-                  className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'} ${
-                    showAllTx ? 'max-h-[26rem] overflow-y-auto pr-0.5' : ''
-                  }`}
-                >
-                  {visibleTransactions.map((t) => {
-                    const convertedAmount = Number(t.amount) * currentRate
-                    return (
-                      <div
-                        key={t.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setSelectedTransaction(t)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            setSelectedTransaction(t)
-                          }
-                        }}
-                        className={`py-2.5 px-1.5 -mx-1 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-[#24302b]' : 'hover:bg-[#f8f9f5]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm shrink-0 ${
-                              isDark ? 'bg-[#151c19]' : 'bg-[#f4f5f0]'
-                            }`}
-                          >
-                            {getCategoryIcon(t.category, t.type)}
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`text-xs font-semibold truncate ${
-                                isDark ? 'text-gray-100' : 'text-gray-900'
-                              }`}
-                            >
-                              {t.description}
-                            </p>
-                            <p className="text-[10px] text-gray-400 mt-0.5 truncate">
-                              {t.category || 'General'} ·{' '}
-                              {new Date(t.created_at).toLocaleDateString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                              })}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className={`text-xs font-bold tabular-nums whitespace-nowrap ${
-                              t.type === 'income'
-                                ? isDark
-                                  ? 'text-emerald-400'
-                                  : 'text-emerald-700'
-                                : isDark
-                                ? 'text-rose-400'
-                                : 'text-rose-700'
-                            }`}
-                          >
-                            {t.type === 'income' ? '+' : '-'}
-                            {currentSymbol}
-                            {Math.abs(convertedAmount).toLocaleString('en-US', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </span>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleDelete(t.id)
-                            }}
-                            aria-label={`Delete ${t.description}`}
-                            title="Delete transaction"
-                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold transition-colors cursor-pointer ${
-                              isDark
-                                ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
-                                : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
-                            }`}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-
-                {filteredTransactions.length > INITIAL_VISIBLE_TX && (
-                  <div className="pt-1.5 pb-2 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setShowAllTx((prev) => !prev)}
-                      className={`px-3.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
-                        isDark
-                          ? 'bg-[#151c19] border-gray-800 text-gray-200 hover:bg-[#1c2420]'
-                          : 'bg-[#f8f9f5] border-gray-200 text-gray-700 hover:bg-[#f0f3ea]'
+              <div
+                className={`divide-y ${
+                  isDark ? 'divide-gray-800' : 'divide-gray-100'
+                } max-h-[28rem] overflow-y-auto pr-0.5`}
+              >
+                {visibleTransactions.map((t) => {
+                  const convertedAmount = Number(t.amount) * currentRate
+                  return (
+                    <div
+                      key={t.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedTransaction(t)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedTransaction(t)
+                        }
+                      }}
+                      className={`py-2.5 px-1.5 -mx-1 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        isDark ? 'hover:bg-[#24302b]' : 'hover:bg-[#f8f9f5]'
                       }`}
                     >
-                      {showAllTx ? 'Show less' : 'Show more'}
-                    </button>
-                  </div>
-                )}
-              </>
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm shrink-0 ${
+                            isDark ? 'bg-[#151c19]' : 'bg-[#f4f5f0]'
+                          }`}
+                        >
+                          {getCategoryIcon(t.category, t.type)}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-xs font-semibold truncate ${
+                              isDark ? 'text-gray-100' : 'text-gray-900'
+                            }`}
+                          >
+                            {t.description}
+                          </p>
+                          <p className="text-[10px] text-gray-400 mt-0.5 truncate">
+                            {t.category || 'General'} ·{' '}
+                            {new Date(t.created_at).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`text-xs font-bold tabular-nums whitespace-nowrap ${
+                            t.type === 'income'
+                              ? isDark
+                                ? 'text-emerald-400'
+                                : 'text-emerald-700'
+                              : isDark
+                              ? 'text-rose-400'
+                              : 'text-rose-700'
+                          }`}
+                        >
+                          {t.type === 'income' ? '+' : '-'}
+                          {currentSymbol}
+                          {Math.abs(convertedAmount).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleDelete(t.id)
+                          }}
+                          aria-label={`Delete ${t.description}`}
+                          title="Delete transaction"
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold transition-colors cursor-pointer ${
+                            isDark
+                              ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
+                              : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
+                          }`}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             )}
           </div>
         </section>
