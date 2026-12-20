@@ -91,7 +91,6 @@ function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   return R * c
 }
 
-const INITIAL_HISTORY_LIMIT = 10
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
 export default function Home() {
@@ -106,10 +105,9 @@ export default function Home() {
   const [roleStatus, setRoleStatus] = useState('Student')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  const historySectionRef = useRef(null)
   const searchInputRef = useRef(null)
 
-  // Selected transaction for full details modal
+  // Selected transaction for full details modal (opened from search dropdown)
   const [selectedTransaction, setSelectedTransaction] = useState(null)
 
   async function fetchProfile(userId) {
@@ -180,12 +178,8 @@ export default function Home() {
     router.push('/auth')
   }
 
-  // All transactions (powers main balance & monthly spending chart)
+  // All transactions (powers main balance, monthly spending chart & search dropdown)
   const [transactions, setTransactions] = useState([])
-
-  // Filtered transactions (powers search & filter history list)
-  const [filteredTransactions, setFilteredTransactions] = useState([])
-  const [showAllHistory, setShowAllHistory] = useState(false)
 
   // Pinned locations for combined search dropdown
   const [savedPlaces, setSavedPlaces] = useState([])
@@ -202,12 +196,8 @@ export default function Home() {
   // Savings Goals Live State
   const [goals, setGoals] = useState([])
 
-  // Search & Streamlined Filter States
+  // Search State
   const [searchQuery, setSearchQuery] = useState('')
-  const [filterCategory, setFilterCategory] = useState('all')
-  const [timePreset, setTimePreset] = useState('all')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
 
   // In-App Toast Notification State
   const [toast, setToast] = useState(null)
@@ -691,7 +681,6 @@ export default function Home() {
   async function fetchAllTransactions(activeUserId = user?.id) {
     if (!activeUserId) {
       setTransactions([])
-      setFilteredTransactions([])
       return []
     }
 
@@ -708,7 +697,6 @@ export default function Home() {
 
     const rows = data || []
     setTransactions(rows)
-    setFilteredTransactions(rows)
     return rows
   }
 
@@ -725,64 +713,6 @@ export default function Home() {
 
     if (error) console.error('Error fetching saved places:', error)
     else setSavedPlaces(data || [])
-  }
-
-  const handleTimePresetChange = (preset) => {
-    setTimePreset(preset)
-    const now = new Date()
-
-    if (preset === 'all') {
-      setStartDate('')
-      setEndDate('')
-    } else if (preset === 'this_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0]
-      setStartDate(firstDay)
-      setEndDate(lastDay)
-    } else if (preset === 'last_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().split('T')[0]
-      const lastDay = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().split('T')[0]
-      setStartDate(firstDay)
-      setEndDate(lastDay)
-    } else if (preset === 'last_30') {
-      const pastDate = new Date()
-      pastDate.setDate(now.getDate() - 30)
-      setStartDate(pastDate.toISOString().split('T')[0])
-      setEndDate(now.toISOString().split('T')[0])
-    }
-  }
-
-  async function fetchFilteredTransactions(activeUserId = user?.id) {
-    if (!activeUserId) {
-      setFilteredTransactions([])
-      return
-    }
-
-    let query = supabase
-      .from('transactions')
-      .select('*')
-      .eq('user_id', activeUserId)
-      .order('created_at', { ascending: false })
-
-    if (searchQuery.trim() !== '') {
-      query = query.ilike('description', `%${searchQuery.trim()}%`)
-    }
-
-    if (filterCategory !== 'all') {
-      query = query.eq('category', filterCategory)
-    }
-
-    if (startDate) {
-      query = query.gte('created_at', `${startDate}T00:00:00.000Z`)
-    }
-    if (endDate) {
-      query = query.lte('created_at', `${endDate}T23:59:59.999Z`)
-    }
-
-    const { data, error } = await query
-
-    if (error) console.error('Error fetching filtered transactions:', error)
-    else setFilteredTransactions(data || [])
   }
 
   async function fetchGoals(activeUserId = user?.id) {
@@ -807,19 +737,11 @@ export default function Home() {
     fetchGoals(user.id)
   }, [user?.id])
 
-  useEffect(() => {
-    if (!user?.id) return
-    setShowAllHistory(false)
-    fetchFilteredTransactions(user.id)
-  }, [user?.id, searchQuery, filterCategory, startDate, endDate])
-
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault()
       setIsSearchDropdownOpen(false)
-      if (historySectionRef.current) {
-        historySectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }
+      router.push(`/history?currency=${currency}`)
     }
   }
 
@@ -887,7 +809,6 @@ export default function Home() {
       }
       showToast('Transaction removed successfully.', 'Removed')
       await fetchAllTransactions(user.id)
-      await fetchFilteredTransactions(user.id)
     }
   }
 
@@ -948,11 +869,6 @@ export default function Home() {
           })),
       ]
     : []
-
-  const currentMonthLabel = new Date().toLocaleDateString('en-US', {
-    month: 'short',
-    year: 'numeric',
-  })
 
   const totalIncome =
     transactions
@@ -1052,14 +968,6 @@ export default function Home() {
   const activeCurrencyMeta = currencyOptions.find((c) => c.code === currency) || currencyOptions[0]
   const isDark = theme === 'dark'
 
-  const visibleTransactions = showAllHistory
-    ? filteredTransactions
-    : filteredTransactions.slice(0, INITIAL_HISTORY_LIMIT)
-  const remainingTransactionsCount = Math.max(
-    filteredTransactions.length - INITIAL_HISTORY_LIMIT,
-    0
-  )
-
   return (
     <div
       className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
@@ -1096,7 +1004,7 @@ export default function Home() {
               aria-label="Open settings"
             >
               <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
+                <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c-.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
               </svg>
             </button>
             <button
@@ -1194,7 +1102,6 @@ export default function Home() {
                       if (opt.kind === 'transaction') {
                         setSearchQuery(opt.title)
                         handleOpenTransactionDetail(opt.tx)
-                        historySectionRef.current?.scrollIntoView({ behavior: 'smooth' })
                       } else {
                         const targetUrl = `/nearby?spot=${encodeURIComponent(
                           opt.place.place_name
@@ -1353,10 +1260,13 @@ export default function Home() {
         <div className="bg-[#ccf244] rounded-3xl p-5 shadow-md shadow-lime-900/10 text-[#1a2e05]">
           <div className="flex justify-between items-center text-xs font-medium text-[#465a12] mb-2">
             <span>Available balance</span>
-            <div className="flex items-center gap-1 whitespace-nowrap">
-              <span>{currentMonthLabel}</span>
+            <Link
+              href={`/history?currency=${currency}`}
+              className="flex items-center gap-1 whitespace-nowrap hover:opacity-75 transition-opacity"
+            >
+              <span>History</span>
               <span>{'>'}</span>
-            </div>
+            </Link>
           </div>
 
           <div className="flex items-baseline flex-wrap gap-2 mb-5">
@@ -1625,233 +1535,6 @@ export default function Home() {
               {loading ? 'Adding...' : `+ Add ${type}`}
             </button>
           </form>
-        </div>
-
-        {/* Transaction History Section */}
-        <div ref={historySectionRef} className="space-y-3.5 pt-2 scroll-mt-6">
-          <div className="flex justify-between items-center">
-            <h3 className="text-lg font-medium tracking-tight">Transaction history</h3>
-            <span className="text-xs text-gray-400 tabular-nums">
-              {filteredTransactions.length} found
-            </span>
-          </div>
-
-          <div
-            className={`rounded-3xl p-4 border shadow-sm space-y-3 ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <select
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
-                }`}
-              >
-                <option value="all">All Categories</option>
-                <option value="Income">Income</option>
-                <option value="Groceries">Groceries</option>
-                <option value="Food & drink">Food & drink</option>
-                <option value="Transport">Transport</option>
-                <option value="Utilities">Utilities</option>
-                <option value="Housing">Housing</option>
-                <option value="Entertainment">Entertainment</option>
-                <option value="Savings Goals">Savings Goals</option>
-              </select>
-
-              <select
-                value={timePreset}
-                onChange={(e) => handleTimePresetChange(e.target.value)}
-                className={`w-full min-w-0 px-3 py-2.5 rounded-2xl text-xs font-semibold border border-transparent focus:outline-none cursor-pointer ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
-                }`}
-              >
-                <option value="all">All Time</option>
-                <option value="this_month">This Month</option>
-                <option value="last_month">Last Month</option>
-                <option value="last_30">Last 30 Days</option>
-                <option value="custom">Custom Range...</option>
-              </select>
-            </div>
-
-            {timePreset === 'custom' && (
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <div className="min-w-0">
-                  <label className="block text-[10px] text-gray-400 mb-1 font-medium">
-                    From Date
-                  </label>
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className={`w-full min-w-0 px-2.5 py-2 rounded-xl text-xs tabular-nums border border-transparent focus:outline-none ${
-                      isDark ? 'bg-[#151c19] text-gray-200 scheme-dark' : 'bg-[#f8f9f5] text-gray-700'
-                    }`}
-                  />
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[10px] text-gray-400 mb-1 font-medium">To Date</label>
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className={`w-full min-w-0 px-2.5 py-2 rounded-xl text-xs tabular-nums border border-transparent focus:outline-none ${
-                      isDark ? 'bg-[#151c19] text-gray-200 scheme-dark' : 'bg-[#f8f9f5] text-gray-700'
-                    }`}
-                  />
-                </div>
-              </div>
-            )}
-
-            {(searchQuery ||
-              filterCategory !== 'all' ||
-              timePreset !== 'all' ||
-              startDate ||
-              endDate) && (
-              <div className="text-right pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('')
-                    setFilterCategory('all')
-                    setTimePreset('all')
-                    setStartDate('')
-                    setEndDate('')
-                  }}
-                  className="text-[11px] font-semibold text-emerald-500 hover:underline cursor-pointer"
-                >
-                  Clear all filters ↺
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div
-            className={`rounded-3xl px-4 py-3 border shadow-sm ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
-          >
-            {filteredTransactions.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-6">
-                No matching transactions found.
-              </p>
-            ) : (
-              <>
-                <div className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-gray-100'}`}>
-                  {visibleTransactions.map((t) => {
-                    const convertedAmount = Number(t.amount) * currentRate
-                    return (
-                      <div
-                        key={t.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => handleOpenTransactionDetail(t)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            handleOpenTransactionDetail(t)
-                          }
-                        }}
-                        className={`py-3.5 px-2 -mx-2 rounded-2xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-[#24302b]' : 'hover:bg-[#f8f9f5]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div
-                            className={`w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0 ${
-                              isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
-                            }`}
-                          >
-                            {getCategoryIcon(t.category, t.type)}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`text-xs font-semibold truncate ${
-                                isDark ? 'text-gray-200' : 'text-gray-800'
-                              }`}
-                            >
-                              {t.description}
-                            </p>
-                            <p className="text-[10px] text-gray-400 mt-0.5 truncate">
-                              {t.category || 'General'} ·{' '}
-                              {new Date(t.created_at).toLocaleDateString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                              })}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`text-xs font-bold tabular-nums whitespace-nowrap ${
-                              t.type === 'income'
-                                ? isDark
-                                  ? 'text-emerald-400'
-                                  : 'text-emerald-700'
-                                : isDark
-                                ? 'text-rose-400'
-                                : 'text-rose-600'
-                            }`}
-                          >
-                            {t.type === 'income' ? '+' : '-'}
-                            {currentSymbol}
-                            {Math.abs(convertedAmount).toFixed(2)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleDelete(t.id)
-                            }}
-                            aria-label={`Delete ${t.description}`}
-                            title="Delete transaction"
-                            className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                              isDark
-                                ? 'bg-[#28342f] text-gray-300 hover:bg-rose-950 hover:text-rose-400'
-                                : 'bg-gray-100 text-gray-500 hover:bg-rose-50 hover:text-rose-600'
-                            }`}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-
-                {filteredTransactions.length > INITIAL_HISTORY_LIMIT && (
-                  <div
-                    className={`pt-3 mt-1 border-t text-center ${
-                      isDark ? 'border-gray-800' : 'border-gray-100'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setShowAllHistory((prev) => !prev)}
-                      className={`w-full py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
-                        isDark
-                          ? 'bg-[#151c19] text-emerald-400 hover:bg-[#28342f]'
-                          : 'bg-[#f8f9f5] text-emerald-800 hover:bg-[#eef1ea]'
-                      }`}
-                    >
-                      {showAllHistory
-                        ? 'Show less'
-                        : `View more (${remainingTransactionsCount} more)`}
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="text-center pt-1">
-            <p className="text-[11px] text-gray-400 flex items-center justify-center gap-1 font-medium">
-              <span>✓</span> You&apos;re all caught up.
-            </p>
-          </div>
         </div>
 
         {/* Footer */}
@@ -2483,17 +2166,18 @@ export default function Home() {
           </div>
         </div>
       )}
-         <RibbitWidget
-           user={user}
-           displayName={displayName}
-           isDark={isDark}
-           isGpsEnabled={isGpsEnabled}
-           isPushEnabled={isPushEnabled}
-           theme={theme}
-           currency={currency}
-           isAndroid={isAndroidBridgeAvailable()}
-           onToast={(msg, title) => showToast(msg, title)}
-         />
-  </div>
+
+      <RibbitWidget
+        user={user}
+        displayName={displayName}
+        isDark={isDark}
+        isGpsEnabled={isGpsEnabled}
+        isPushEnabled={isPushEnabled}
+        theme={theme}
+        currency={currency}
+        isAndroid={isAndroidBridgeAvailable()}
+        onToast={(msg, title) => showToast(msg, title)}
+      />
+    </div>
   )
 }
