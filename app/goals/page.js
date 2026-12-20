@@ -677,7 +677,7 @@ export default function GoalsPage() {
       {completedGoal && (
         <div className="fixed inset-0 z-50 bg-[#1f2924]/70 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div
-            className={`w-full max-w-[340px] rounded-[28px] px-6 py-7 shadow-2xl border space-y-5 text-center transition-colors ${
+            className={`w-full max-w-85 rounded-[28px] px-6 py-7 shadow-2xl border space-y-5 text-center transition-colors ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-white'
                 : 'bg-white border-gray-100/80 text-[#111827]'
