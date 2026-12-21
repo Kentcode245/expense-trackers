@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 
-const RIBBIT_AVATAR = '/frog_logo_512.png'
+const RIBBIT_AVATAR = '/ribbit_frog.jpg'
 
 const FAQ_ITEMS = [
   {
@@ -64,6 +64,13 @@ export default function RibbitWidget({
 
   const [pos, setPos] = useState({ x: 20, y: 20 })
   const [posReady, setPosReady] = useState(false)
+  const [viewportBox, setViewportBox] = useState({
+    top: 0,
+    left: 0,
+    width: 390,
+    height: 780,
+  })
+
   const draggingRef = useRef(false)
   const movedRef = useRef(false)
   const startRef = useRef({ pointerX: 0, pointerY: 0, origX: 0, origY: 0 })
@@ -80,7 +87,20 @@ export default function RibbitWidget({
   }
 
   useEffect(() => {
-    const setBottomRight = () => {
+    const updateViewportAndBubble = () => {
+      const vv = window.visualViewport
+      const vpTop = vv ? vv.offsetTop : 0
+      const vpLeft = vv ? vv.offsetLeft : 0
+      const vpWidth = vv ? vv.width : window.innerWidth
+      const vpHeight = vv ? vv.height : window.innerHeight
+
+      setViewportBox({
+        top: vpTop,
+        left: vpLeft,
+        width: vpWidth,
+        height: vpHeight,
+      })
+
       const size = 58
       const rightMargin = 20
       const bottomMargin = window.innerWidth < 640 ? 112 : 28
@@ -93,9 +113,16 @@ export default function RibbitWidget({
       setPosReady(true)
     }
 
-    setBottomRight()
-    window.addEventListener('resize', setBottomRight)
-    return () => window.removeEventListener('resize', setBottomRight)
+    updateViewportAndBubble()
+    window.addEventListener('resize', updateViewportAndBubble)
+    window.visualViewport?.addEventListener('resize', updateViewportAndBubble)
+    window.visualViewport?.addEventListener('scroll', updateViewportAndBubble)
+
+    return () => {
+      window.removeEventListener('resize', updateViewportAndBubble)
+      window.visualViewport?.removeEventListener('resize', updateViewportAndBubble)
+      window.visualViewport?.removeEventListener('scroll', updateViewportAndBubble)
+    }
   }, [])
 
   useEffect(() => {
@@ -258,6 +285,11 @@ export default function RibbitWidget({
     }
   }
 
+  const modalHeight = Math.max(
+    280,
+    Math.min(540, Math.round(viewportBox.height - 48))
+  )
+
   return (
     <>
       {/* Draggable Floating Ribbit Button */}
@@ -281,40 +313,42 @@ export default function RibbitWidget({
         </button>
       )}
 
-            {/* Chat Modal */}
+      {/* Chat Modal */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/45 backdrop-blur-[2px]"
           style={{
-            paddingTop: 'max(12px, env(safe-area-inset-top))',
-            paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+            top: `${viewportBox.top}px`,
+            left: `${viewportBox.left}px`,
+            width: `${viewportBox.width}px`,
+            height: `${viewportBox.height}px`,
           }}
+          className="fixed z-50 flex items-center justify-center px-3 py-2 bg-black/45 backdrop-blur-[2px]"
         >
           <div
-            className={`w-full max-w-md h-[80dvh] max-h-155 sm:h-150 rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
+            style={{ height: `${modalHeight}px` }}
+            className={`w-full max-w-[390px] sm:max-w-md rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
-
             {/* Header */}
             <div
-              className={`flex items-center justify-between px-4 py-3 border-b ${
+              className={`shrink-0 flex items-center justify-between px-3.5 py-2.5 border-b ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <img
                   src={RIBBIT_AVATAR}
                   alt="Ribbit"
-                  className="w-10 h-10 rounded-full object-cover border border-[#a8e64d]"
+                  className="w-9 h-9 rounded-full object-cover border border-[#a8e64d] shrink-0"
                 />
-                <div>
-                  <h3 className="font-bold text-sm leading-tight">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm leading-tight truncate">
                     Ribbit · FroggyBank AI
                   </h3>
-                  <p className="text-[11px] text-gray-400">
+                  <p className="text-[11px] text-gray-400 truncate">
                     Quick FAQ, chat &amp; Gmail feedback
                   </p>
                 </div>
@@ -323,7 +357,7 @@ export default function RibbitWidget({
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Close Ribbit"
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer shrink-0 ${
                   isDark
                     ? 'hover:bg-gray-800 text-gray-300'
                     : 'hover:bg-gray-100 text-gray-600'
@@ -335,13 +369,13 @@ export default function RibbitWidget({
 
             {/* Quick FAQ Chips */}
             <div
-              className={`px-4 py-2.5 border-b ${
+              className={`shrink-0 px-3.5 py-2 border-b ${
                 isDark
                   ? 'border-gray-800 bg-[#1a221e]'
                   : 'border-gray-100 bg-[#fbfcf9]'
               }`}
             >
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">
                 Quick FAQ
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -364,14 +398,14 @@ export default function RibbitWidget({
             </div>
 
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2.5">
               {messages.map((msg) => (
                 <div
                   key={msg.id}
                   className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap leading-relaxed ${
                       msg.role === 'user'
                         ? 'bg-[#c4f24b] text-[#172814] font-medium rounded-br-md'
                         : isDark
@@ -386,7 +420,7 @@ export default function RibbitWidget({
               {loadingChat && (
                 <div className="flex justify-start">
                   <div
-                    className={`rounded-2xl rounded-bl-md px-3.5 py-2 text-xs italic ${
+                    className={`rounded-2xl rounded-bl-md px-3 py-1.5 text-xs italic ${
                       isDark
                         ? 'bg-[#202a25] text-gray-400'
                         : 'bg-white text-gray-400 border border-emerald-100'
@@ -401,12 +435,12 @@ export default function RibbitWidget({
 
             {/* Escalation button (only shown when relevant) */}
             {canEscalate && (
-              <div className="px-4 pb-2">
+              <div className="shrink-0 px-3.5 pb-1.5">
                 <button
                   type="button"
                   onClick={handleEscalateToGmail}
                   disabled={sendingEmail}
-                  className={`w-full py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
+                  className={`w-full py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
                     isDark
                       ? 'border-emerald-800 bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/60'
                       : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
@@ -422,7 +456,7 @@ export default function RibbitWidget({
             {/* Input Composer */}
             <form
               onSubmit={handleAskRibbit}
-              className={`p-3 border-t flex items-center gap-2 ${
+              className={`shrink-0 p-2.5 border-t flex items-center gap-2 ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
             >
@@ -431,7 +465,7 @@ export default function RibbitWidget({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask Ribbit or describe a bug..."
-                className={`flex-1 px-3.5 py-2.5 rounded-full text-sm outline-none border ${
+                className={`flex-1 min-w-0 px-3 py-2 rounded-full text-sm outline-none border ${
                   isDark
                     ? 'bg-[#151c19] border-gray-700 text-gray-100 placeholder-gray-500 focus:border-[#a8e64d]'
                     : 'bg-[#f8faf5] border-emerald-200 text-gray-900 placeholder-gray-400 focus:border-[#84cc16]'
@@ -440,7 +474,7 @@ export default function RibbitWidget({
               <button
                 type="submit"
                 disabled={loadingChat || !input.trim()}
-                className="px-4 py-2.5 rounded-full text-sm font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
+                className="shrink-0 px-3.5 py-2 rounded-full text-sm font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
               >
                 Ask
               </button>
