@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 
-const RIBBIT_AVATAR = '/ribbit_frog.jpg'
+const RIBBIT_AVATAR = '/frog_logo_512.png'
 
 const FAQ_ITEMS = [
   {
@@ -285,7 +285,7 @@ export default function RibbitWidget({
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/40 backdrop-blur-[2px]">
           <div
-            className={`w-full sm:max-w-md h-[82vh] sm:h-[600px] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
+            className={`w-full sm:max-w-md h-[82vh] sm:h-150 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
