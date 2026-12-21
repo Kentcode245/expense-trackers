@@ -498,7 +498,7 @@ function HistoryContent() {
               <div
                 className={`divide-y ${
                   isDark ? 'divide-gray-800' : 'divide-gray-100'
-                } max-h-[28rem] overflow-y-auto pr-0.5`}
+                } max-h-112 overflow-y-auto pr-0.5`}
               >
                 {visibleTransactions.map((t) => {
                   const convertedAmount = Number(t.amount) * currentRate

@@ -281,16 +281,23 @@ export default function RibbitWidget({
         </button>
       )}
 
-      {/* Chat Modal */}
+            {/* Chat Modal */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/40 backdrop-blur-[2px]">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/45 backdrop-blur-[2px]"
+          style={{
+            paddingTop: 'max(12px, env(safe-area-inset-top))',
+            paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+          }}
+        >
           <div
-            className={`w-full sm:max-w-md h-[82vh] sm:h-150 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
+            className={`w-full max-w-md h-[80dvh] max-h-155 sm:h-150 rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
+
             {/* Header */}
             <div
               className={`flex items-center justify-between px-4 py-3 border-b ${
