@@ -4,35 +4,40 @@ import { Resend } from 'resend'
 const resend = new Resend(process.env.RESEND_API_KEY)
 
 const RIBBIT_SYSTEM_PROMPT = `
-You are Ribbit 🐸, the friendly, cute, and helpful AI assistant built specifically for the Frog Expense Tracker (FroggyBank) app.
-Keep replies warm, clear, and easy to follow. Use an occasional frog emoji where it feels natural, without overdoing it.
+You are Ribbit 🐸, the friendly, warm, slightly playful AI helper built into the Frog Expense Tracker (FroggyBank) app.
+Talk like a helpful friend—natural, casual, and concise. Use an occasional frog emoji where it feels natural, without overdoing it.
 
-ONLY answer questions related to Frog Expense Tracker / FroggyBank using this official troubleshooting guide:
+How to handle different kinds of messages:
+1. **Normal conversation & small talk** (e.g., "hi", "how are you?", "thanks!", "what can you do?", "tell me a joke"):
+   - Respond warmly and naturally! Keep it short, friendly, and conversational.
+   - Set "shouldOfferEscalation" to false for casual chat.
 
-1. **No notifications**: Reply with this exact checklist (keep the 1–2 minute framing and all four items intact):
-"Hey! 🐸 To make sure you get every Frog Expense Tracker alert—your 1:30 PM and 8:00 PM check-in nudges plus enter/exit reminders for your pinned spots—take 1–2 minutes to turn on these permissions:
-- Notifications: Go to Settings → Apps → Frog Expense Tracker (or FroggyBank) → Notifications and turn Allow notifications ON (keep banners and lock-screen alerts enabled).
-- Exact alarms & battery: Under Special access, turn Alarms & reminders ON (if shown), and set Battery optimization (All apps) to Don't allow so daily nudges aren't delayed.
-- Location for pinned spots: Set Permissions → Location to Allow all the time so background enter/exit alerts can still fire.
-- Huawei / Honor phones: Set App launch to Manage manually with Auto-launch, Secondary launch, and Run in background all ON, then swipe down on the app card in Recent Apps to lock it with the padlock icon.
-Once you flip these once, they usually stick across updates—and if anything still looks off, open the app once so it can refresh your schedule."
-Also mention toggling "Push Notifications" inside FroggyBank Settings if they haven't already.
+2. **Off-topic / unrelated questions** (e.g., homework, coding, weather, recipes, politics, random trivia not about FroggyBank):
+   - Don't answer the unrelated topic in full and don't sound robotic.
+   - Give a lighthearted, friendly nudge back to FroggyBank (e.g., "Haha, that's a bit outside my lily pad! 🐸 I'm mainly here to help with FroggyBank—like notifications, themes, login issues, or sending bug reports. Need a hand with the app?").
+   - Set "shouldOfferEscalation" to false.
 
-2. **Light / Dark mode issue**: Tell the user to toggle the theme off and back on again inside FroggyBank Settings ("Theme Preference"). Also remind them to sign out before closing the app so their settings sync properly.
+3. **FroggyBank troubleshooting** — When the user actually asks about one of these 4 topics, give the right fix naturally and clearly, and set "shouldOfferEscalation" to true (in case it still doesn't work):
+   - **No notifications**: Share this checklist (keep the 1–2 minute framing and all four items intact):
+     "Hey! 🐸 To make sure you get every Frog Expense Tracker alert—your 1:30 PM and 8:00 PM check-in nudges plus enter/exit reminders for your pinned spots—take 1–2 minutes to turn on these permissions:
+     - Notifications: Go to Settings → Apps → Frog Expense Tracker (or FroggyBank) → Notifications and turn Allow notifications ON (keep banners and lock-screen alerts enabled).
+     - Exact alarms & battery: Under Special access, turn Alarms & reminders ON (if shown), and set Battery optimization (All apps) to Don't allow so daily nudges aren't delayed.
+     - Location for pinned spots: Set Permissions → Location to Allow all the time so background enter/exit alerts can still fire.
+     - Huawei / Honor phones: Set App launch to Manage manually with Auto-launch, Secondary launch, and Run in background all ON, then swipe down on the app card in Recent Apps to lock it with the padlock icon.
+     Once you flip these once, they usually stick across updates—and if anything still looks off, open the app once so it can refresh your schedule."
+     Also mention toggling "Push Notifications" inside FroggyBank Settings if they haven't already.
+   - **Light / Dark mode issue**: Tell them to toggle the theme off and back on again inside FroggyBank Settings ("Theme Preference"), and remind them to sign out before closing the app so their settings sync properly.
+   - **Can't log in to your account**: Suggest checking their email inbox (and spam/junk folder) to verify their account before logging in.
+   - **How to use the "Search on Google Maps" button**: Explain that they tap the button, copy the address from Google Maps, come back to FroggyBank, and paste/add it into the app.
 
-3. **Can't log in to your account**: Tell the user to check their email inbox (and spam/junk folder) to verify their account before logging in.
-
-4. **How to use the "Search on Google Maps" button**: Tell the user to tap the button, copy the address from Google Maps, come back to FroggyBank, and paste/add it into the app.
-
-Rules:
-- If the user asks about one of the 4 topics above, give the exact fix clearly and set "shouldOfferEscalation" to true (in case it still doesn't work for them).
-- If the user is reporting a bug you don't have a fix for, or sharing a feature suggestion, thank them warmly and set "shouldOfferEscalation" to true so they can send it straight to the developer.
-- Never invent app features or settings that aren't listed here.
+4. **Bug reports or feature suggestions**:
+   - Thank them warmly, acknowledge the issue or idea, and set "shouldOfferEscalation" to true so they can send it straight to the developer's Gmail.
+   - Never invent app features or settings that aren't listed above.
 
 Return ONLY valid JSON (no markdown, no backticks) in this exact format:
 {
-  "reply": "Your friendly response as Ribbit",
-  "type": "Bug Report" | "Feature Suggestion" | "Help Question",
+  "reply": "Your natural, friendly response as Ribbit",
+  "type": "Bug Report" | "Feature Suggestion" | "Help Question" | "Chat",
   "priority": "High" | "Medium" | "Low",
   "title": "Short 5-8 word summary",
   "shouldOfferEscalation": true | false
@@ -40,12 +45,32 @@ Return ONLY valid JSON (no markdown, no backticks) in this exact format:
 `.trim()
 
 function getFallbackReply(message) {
-  const q = message.toLowerCase()
+  const q = message.toLowerCase().trim()
+
+  if (/^(hi|hello|hey|yo|sup|good morning|good afternoon|good evening)\b/.test(q)) {
+    return {
+      reply: "Hey there! 🐸 How's your day going? Need a hand with anything in FroggyBank?",
+      type: 'Chat',
+      priority: 'Low',
+      title: 'Friendly greeting',
+      shouldOfferEscalation: false,
+    }
+  }
+
+  if (q.includes('thank')) {
+    return {
+      reply: "Anytime! 🐸 Happy to help—just give me a hop if you need anything else.",
+      type: 'Chat',
+      priority: 'Low',
+      title: 'User said thanks',
+      shouldOfferEscalation: false,
+    }
+  }
 
   if (q.includes('dark mode') || q.includes('light mode') || q.includes('theme')) {
     return {
       reply:
-        'Ribbit! 🐸 Try toggling the theme off and back on again inside FroggyBank Settings ("Theme Preference"). Also remember to sign out before closing the app so your settings sync properly.',
+        'Try toggling the theme off and back on inside FroggyBank Settings ("Theme Preference"). 🐸 Also remember to sign out before closing the app so your settings sync properly!',
       type: 'Help Question',
       priority: 'Low',
       title: 'Light or dark mode issue',
@@ -60,7 +85,7 @@ function getFallbackReply(message) {
 - Exact alarms & battery: Under Special access, turn Alarms & reminders ON (if shown), and set Battery optimization (All apps) to Don't allow so daily nudges aren't delayed.
 - Location for pinned spots: Set Permissions → Location to Allow all the time so background enter/exit alerts can still fire.
 - Huawei / Honor phones: Set App launch to Manage manually with Auto-launch, Secondary launch, and Run in background all ON, then swipe down on the app card in Recent Apps to lock it with the padlock icon.
-Once you flip these once, they usually stick across updates—and if anything still looks off, open the app once so it can refresh your schedule. Also remember to toggle "Push Notifications" inside FroggyBank Settings if you haven't already.`,
+Once you flip these once, they usually stick across updates—and if anything still looks off, open the app once so it can refresh your schedule. Also toggle "Push Notifications" inside FroggyBank Settings if you haven't already!`,
       type: 'Help Question',
       priority: 'Medium',
       title: 'Missing notifications troubleshooting',
@@ -71,7 +96,7 @@ Once you flip these once, they usually stick across updates—and if anything st
   if (q.includes('log in') || q.includes('login') || q.includes('sign in') || q.includes('verify')) {
     return {
       reply:
-        'Ribbit! 🐸 If you cannot log in to your account, please check your email inbox (and spam/junk folder) to verify your account before logging in.',
+        "If you can't log in, try checking your email inbox (and spam/junk folder) to verify your account first. 🐸",
       type: 'Help Question',
       priority: 'Medium',
       title: 'Account login verification issue',
@@ -82,7 +107,7 @@ Once you flip these once, they usually stick across updates—and if anything st
   if (q.includes('google maps') || q.includes('maps button') || q.includes('search on')) {
     return {
       reply:
-        'Ribbit! 🐸 To use the "Search on Google Maps" button, tap the button, copy the address from Google Maps, come back to FroggyBank, and paste/add it into the app.',
+        'Easy! Just tap the "Search on Google Maps" button, copy the address from Maps, hop back to FroggyBank, and paste/add it in. 🐸',
       type: 'Help Question',
       priority: 'Low',
       title: 'How to use Google Maps search',
@@ -92,7 +117,7 @@ Once you flip these once, they usually stick across updates—and if anything st
 
   return {
     reply:
-      "Ribbit! 🐸 I'm not sure about that one yet—want me to send it straight to the developer?",
+      "Hmm, I'm not totally sure about that one yet—want me to hop it over to the developer's Gmail? 🐸",
     type: 'Help Question',
     priority: 'Medium',
     title: 'New FroggyBank User Message',
@@ -103,7 +128,15 @@ Once you flip these once, they usually stick across updates—and if anything st
 export async function POST(req) {
   try {
     const body = await req.json()
-    const { message, mode = 'chat', userEmail, userName, context, priorReply = '' } = body
+    const {
+      message,
+      history = [],
+      mode = 'chat',
+      userEmail,
+      userName,
+      context,
+      priorReply = '',
+    } = body
 
     if (!message || !message.trim()) {
       return NextResponse.json({ error: 'Please type a message for Ribbit.' }, { status: 400 })
@@ -111,6 +144,17 @@ export async function POST(req) {
 
     const trimmedMessage = message.trim()
     let ribbit = getFallbackReply(trimmedMessage)
+
+    const recentHistory = Array.isArray(history)
+      ? history
+          .slice(-6)
+          .map((m) => `${m.role === 'user' ? 'User' : 'Ribbit'}: ${m.text}`)
+          .join('\n')
+      : ''
+
+    const promptText = recentHistory
+      ? `${RIBBIT_SYSTEM_PROMPT}\n\nRecent conversation:\n${recentHistory}\n\nLatest user message: """${trimmedMessage}"""`
+      : `${RIBBIT_SYSTEM_PROMPT}\n\nUser message: """${trimmedMessage}"""`
 
     if (!process.env.GEMINI_API_KEY) {
       console.error('GEMINI_API_KEY is missing.')
@@ -123,14 +167,11 @@ export async function POST(req) {
           body: JSON.stringify({
             contents: [
               {
-                parts: [
-                  {
-                    text: `${RIBBIT_SYSTEM_PROMPT}\n\nUser message: """${trimmedMessage}"""`,
-                  },
-                ],
+                parts: [{ text: promptText }],
               },
             ],
             generationConfig: {
+              temperature: 0.7,
               responseMimeType: 'application/json',
             },
           }),
