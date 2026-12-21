@@ -326,7 +326,7 @@ export default function RibbitWidget({
         >
           <div
             style={{ height: `${modalHeight}px` }}
-            className={`w-full max-w-[390px] sm:max-w-md rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
+            className={`w-full max-w-97.5 sm:max-w-md rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
