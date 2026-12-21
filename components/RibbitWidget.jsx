@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 
-const RIBBIT_AVATAR = '/ribbit_frog.jpg'
+const RIBBIT_AVATAR = '/frog_logo_512.png'
 
 const FAQ_ITEMS = [
   {
