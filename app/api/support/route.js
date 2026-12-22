@@ -3,6 +3,13 @@ import { Resend } from 'resend'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
+const MODEL_CANDIDATES = [
+  process.env.GEMINI_MODEL,
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-latest',
+].filter(Boolean)
+
 const RIBBIT_SYSTEM_PROMPT = `
 You are Ribbit 🐸, the AI buddy inside Frog Expense Tracker (FroggyBank).
 Personality:
@@ -141,6 +148,58 @@ Once you flip these once, they usually stick across updates—and if anything st
   }
 }
 
+async function callGeminiWithFallback(promptText) {
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) {
+    console.error('GEMINI_API_KEY is missing.')
+    return null
+  }
+
+  for (const modelId of MODEL_CANDIDATES) {
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelId
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: {
+            temperature: 0.85,
+            maxOutputTokens: 600,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    )
+
+    if (!geminiRes.ok) {
+      const errBody = await geminiRes.text()
+      console.error(`Gemini API error (${modelId}):`, geminiRes.status, errBody)
+      if (geminiRes.status !== 404 && geminiRes.status !== 429) {
+        break
+      }
+      continue
+    }
+
+    const geminiData = await geminiRes.json()
+    const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    try {
+      const cleaned = rawText.replace(/```json|```/g, '').trim()
+      const parsed = JSON.parse(cleaned)
+      if (parsed?.reply) {
+        return parsed
+      }
+    } catch (parseErr) {
+      console.error('Ribbit JSON parse failed. Raw text:', rawText, parseErr)
+      return null
+    }
+  }
+
+  return null
+}
+
 export async function POST(req) {
   try {
     const body = await req.json()
@@ -213,42 +272,9 @@ export async function POST(req) {
       .filter(Boolean)
       .join('\n\n')
 
-    if (!process.env.GEMINI_API_KEY) {
-      console.error('GEMINI_API_KEY is missing.')
-    } else {
-      const modelId = 'gemini-2.5-flash-lite'
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
-            generationConfig: {
-              temperature: 0.85,
-              maxOutputTokens: 600,
-              responseMimeType: 'application/json',
-            },
-          }),
-        }
-      )
-
-      if (!geminiRes.ok) {
-        const errBody = await geminiRes.text()
-        console.error('Gemini API error:', geminiRes.status, errBody)
-      } else {
-        const geminiData = await geminiRes.json()
-        const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || ''
-        try {
-          const cleaned = rawText.replace(/```json|```/g, '').trim()
-          const parsed = JSON.parse(cleaned)
-          if (parsed?.reply) {
-            ribbit = { ...ribbit, ...parsed }
-          }
-        } catch (parseErr) {
-          console.error('Ribbit JSON parse failed. Raw text:', rawText, parseErr)
-        }
-      }
+    const parsed = await callGeminiWithFallback(promptText)
+    if (parsed?.reply) {
+      ribbit = { ...ribbit, ...parsed }
     }
 
     if (mode === 'escalate') {
