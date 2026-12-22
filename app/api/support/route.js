@@ -12,9 +12,9 @@ Personality:
 Message classification rules:
 1. If the message ends with "for FroggyBank" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
 2. Casual / off-topic chat (greetings, jokes, small talk, random non-app questions):
-   - You are allowed up to 3 casual turns in a row.
-   - If casualCount is 0, 1, or 2: chat back naturally in 1–2 short sentences. Set "type": "Chat", "shouldOfferEscalation": false.
-   - If casualCount >= 3: DO NOT continue the off-topic topic. Playfully redirect them back to FroggyBank (e.g., ask if they have a bug to report, a feature idea, or need help with the app—and remind them they can end a message with "for FroggyBank" to flag it directly). Set "type": "Chat", "shouldOfferEscalation": false.
+   - You are allowed up to 5 casual turns in a row.
+   - If casualCount is 0, 1, 2, 3, or 4: chat back naturally in 1–2 short sentences. Set "type": "Chat", "shouldOfferEscalation": false.
+   - If casualCount >= 5: DO NOT continue the off-topic topic. Playfully redirect them back to FroggyBank (e.g., ask if they have a bug to report, a feature idea, or need help with the app—and remind them they can end a message with "for FroggyBank" to flag it directly). Set "type": "Chat", "shouldOfferEscalation": false.
 3. FroggyBank troubleshooting (always set "shouldOfferEscalation": true):
    - **Notifications missing**: Give the exact 1–2 min permission checklist (Notifications, Exact alarms & battery, Location Allow all the time, Huawei/Honor App launch + padlock) and remind them to toggle "Push Notifications" in FroggyBank Settings.
    - **Light / Dark mode**: Toggle "Theme Preference" off and back on in FroggyBank Settings, and sign out before closing the app so settings sync.
@@ -165,9 +165,20 @@ export async function POST(req) {
       ? trimmedMessage.replace(/\s*\bfor\s+froggybank[.!?]*$/i, '').trim()
       : trimmedMessage
 
-    let ribbit = getFallbackReply(cleanedMessage)
+    let ribbit = isTaggedForApp
+      ? {
+          reply:
+            'Got it—flagged that for FroggyBank! 🐸 Tap the button below if you want to send it straight to the developer’s Gmail.',
+          type: /feature|idea|suggest|recommend|add\b/i.test(cleanedMessage)
+            ? 'Feature Suggestion'
+            : 'Bug Report',
+          priority: 'Medium',
+          title: cleanedMessage.slice(0, 60) || 'FroggyBank Feedback',
+          shouldOfferEscalation: true,
+        }
+      : getFallbackReply(cleanedMessage)
 
-    if (mode === 'chat' && !isTaggedForApp && casualCount >= 3 && ribbit.type === 'Chat') {
+    if (mode === 'chat' && !isTaggedForApp && casualCount >= 5 && ribbit.type === 'Chat') {
       return NextResponse.json({
         success: true,
         sentToGmail: false,
