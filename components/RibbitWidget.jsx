@@ -48,17 +48,19 @@ export default function RibbitWidget({
   isPushEnabled = false,
 }) {
   const [isOpen, setIsOpen] = useState(false)
+  const [isFullScreen, setIsFullScreen] = useState(false)
   const [input, setInput] = useState('')
   const [loadingChat, setLoadingChat] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
   const [canEscalate, setCanEscalate] = useState(false)
+  const [casualCount, setCasualCount] = useState(0)
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
       role: 'ribbit',
-      text: "Ribbit! 🐸 Hey there—tap a Quick FAQ above for instant fixes, or just chat with me / report a bug!",
+      text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Tap a Quick FAQ above for instant fixes, or just chat with me! To report a bug or share an idea, end your message with "for FroggyBank".',
     },
   ])
 
@@ -75,6 +77,8 @@ export default function RibbitWidget({
   const movedRef = useRef(false)
   const startRef = useRef({ pointerX: 0, pointerY: 0, origX: 0, origY: 0 })
   const messagesEndRef = useRef(null)
+  const messageRefs = useRef({})
+  const pendingScrollIdRef = useRef(null)
 
   const clampPos = (x, y) => {
     const size = 58
@@ -126,9 +130,21 @@ export default function RibbitWidget({
   }, [])
 
   useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (!isOpen) return
+
+    if (pendingScrollIdRef.current) {
+      const targetId = pendingScrollIdRef.current
+      pendingScrollIdRef.current = null
+      requestAnimationFrame(() => {
+        messageRefs.current[targetId]?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        })
+      })
+      return
     }
+
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, isOpen, loadingChat])
 
   const handlePointerDown = (e) => {
@@ -159,6 +175,11 @@ export default function RibbitWidget({
     }
   }
 
+  const handleClose = () => {
+    setIsOpen(false)
+    setIsFullScreen(false)
+  }
+
   const buildContext = () => ({
     isAndroid:
       typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent),
@@ -171,14 +192,17 @@ export default function RibbitWidget({
 
   const handleSelectFaq = (faq) => {
     const now = Date.now()
+    const questionId = `faq-q-${now}`
+    pendingScrollIdRef.current = questionId
     setMessages((prev) => [
       ...prev,
-      { id: `faq-q-${now}`, role: 'user', text: faq.question },
+      { id: questionId, role: 'user', text: faq.question },
       { id: `faq-a-${now + 1}`, role: 'ribbit', text: faq.answer },
     ])
     setLastMessage(faq.question)
     setLastReply(faq.answer)
     setCanEscalate(true)
+    setCasualCount(0)
   }
 
   const handleAskRibbit = async (e) => {
@@ -204,6 +228,7 @@ export default function RibbitWidget({
           userEmail: user?.email || '',
           userName: displayName,
           context: buildContext(),
+          casualCount,
         }),
       })
 
@@ -218,6 +243,9 @@ export default function RibbitWidget({
       } else {
         setLastReply(data.reply || '')
         setCanEscalate(Boolean(data.shouldOfferEscalation))
+        if (typeof data.nextCasualCount === 'number') {
+          setCasualCount(data.nextCasualCount)
+        }
         setMessages((prev) => [
           ...prev,
           { id: `r-${Date.now()}`, role: 'ribbit', text: data.reply },
@@ -322,11 +350,19 @@ export default function RibbitWidget({
             width: `${viewportBox.width}px`,
             height: `${viewportBox.height}px`,
           }}
-          className="fixed z-50 flex items-center justify-center px-3 py-2 bg-black/45 backdrop-blur-[2px]"
+          className={`fixed z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] ${
+            isFullScreen ? 'p-0' : 'px-3 py-2'
+          }`}
         >
           <div
-            style={{ height: `${modalHeight}px` }}
-            className={`w-full max-w-97.5 sm:max-w-md rounded-3xl shadow-2xl flex flex-col overflow-hidden border ${
+            style={{
+              height: isFullScreen ? '100%' : `${modalHeight}px`,
+            }}
+            className={`w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-200 ${
+              isFullScreen
+                ? 'max-w-none rounded-none border-0'
+                : 'max-w-[390px] sm:max-w-md rounded-3xl border'
+            } ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
@@ -353,18 +389,33 @@ export default function RibbitWidget({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                aria-label="Close Ribbit"
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer shrink-0 ${
-                  isDark
-                    ? 'hover:bg-gray-800 text-gray-300'
-                    : 'hover:bg-gray-100 text-gray-600'
-                }`}
-              >
-                ✕
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsFullScreen((prev) => !prev)}
+                  aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
+                  title={isFullScreen ? 'Exit full screen' : 'Full screen'}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer ${
+                    isDark
+                      ? 'hover:bg-gray-800 text-gray-300'
+                      : 'hover:bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {isFullScreen ? '⤡' : '⤢'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  aria-label="Close Ribbit"
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer ${
+                    isDark
+                      ? 'hover:bg-gray-800 text-gray-300'
+                      : 'hover:bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
             {/* Quick FAQ Chips */}
@@ -402,10 +453,16 @@ export default function RibbitWidget({
               {messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  ref={(el) => {
+                    if (el) messageRefs.current[msg.id] = el
+                    else delete messageRefs.current[msg.id]
+                  }}
+                  className={`flex scroll-mt-2 ${
+                    msg.role === 'user' ? 'justify-end' : 'justify-start'
+                  }`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap leading-relaxed ${
+                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] whitespace-pre-wrap leading-[1.4] ${
                       msg.role === 'user'
                         ? 'bg-[#c4f24b] text-[#172814] font-medium rounded-br-md'
                         : isDark
@@ -420,7 +477,7 @@ export default function RibbitWidget({
               {loadingChat && (
                 <div className="flex justify-start">
                   <div
-                    className={`rounded-2xl rounded-bl-md px-3 py-1.5 text-xs italic ${
+                    className={`rounded-2xl rounded-bl-md px-3 py-1.5 text-[11px] italic ${
                       isDark
                         ? 'bg-[#202a25] text-gray-400'
                         : 'bg-white text-gray-400 border border-emerald-100'
@@ -464,8 +521,8 @@ export default function RibbitWidget({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Ribbit or describe a bug..."
-                className={`flex-1 min-w-0 px-3 py-2 rounded-full text-sm outline-none border ${
+                placeholder='Report a bug/idea (end with "for FroggyBank")...'
+                className={`flex-1 min-w-0 px-3 py-2 rounded-full text-[13px] outline-none border ${
                   isDark
                     ? 'bg-[#151c19] border-gray-700 text-gray-100 placeholder-gray-500 focus:border-[#a8e64d]'
                     : 'bg-[#f8faf5] border-emerald-200 text-gray-900 placeholder-gray-400 focus:border-[#84cc16]'
@@ -474,7 +531,7 @@ export default function RibbitWidget({
               <button
                 type="submit"
                 disabled={loadingChat || !input.trim()}
-                className="shrink-0 px-3.5 py-2 rounded-full text-sm font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
+                className="shrink-0 px-3.5 py-2 rounded-full text-[13px] font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
               >
                 Ask
               </button>
