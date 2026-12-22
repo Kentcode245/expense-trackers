@@ -40,6 +40,10 @@ Return ONLY valid JSON (no markdown, no backticks):
 }
 `.trim()
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 function getFallbackReply(message) {
   const q = message.toLowerCase().trim()
 
@@ -177,8 +181,11 @@ async function callGeminiWithFallback(promptText) {
     if (!geminiRes.ok) {
       const errBody = await geminiRes.text()
       console.error(`Gemini API error (${modelId}):`, geminiRes.status, errBody)
-      if (geminiRes.status !== 404 && geminiRes.status !== 429) {
+      if (geminiRes.status !== 404 && geminiRes.status !== 429 && geminiRes.status !== 503) {
         break
+      }
+      if (geminiRes.status === 503 || geminiRes.status === 429) {
+        await sleep(350)
       }
       continue
     }
