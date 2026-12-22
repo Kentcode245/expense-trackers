@@ -10,24 +10,29 @@ const MODEL_CANDIDATES = [
   'gemini-flash-latest',
 ].filter(Boolean)
 
+const REDIRECT_REPLY =
+  'Ribbit! Ribbit! 🐸 Let\'s keep it on FroggyBank—send a bug report or feature idea ending with "for FroggyBank" to flag it for the dev.'
+
 const RIBBIT_SYSTEM_PROMPT = `
-You are Ribbit 🐸, the AI buddy inside Frog Expense Tracker (FroggyBank).
-Personality:
+You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBank).
+Personality & boundaries:
 - Keep "Ribbit! 🐸" in greetings when someone says hi or kicks off a chat, and sprinkle 🐸 naturally.
-- Sound like a sharp, friendly person texting—contractions, short lines, quick reactions, zero corporate clichés.
+- Sound like a sharp, friendly person texting—short lines, zero corporate clichés.
+- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, or generate code. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support or pass feedback to the dev.
 
 Message classification rules:
 1. If the message ends with "for FroggyBank" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
-2. Casual / off-topic chat (greetings, jokes, small talk, random non-app questions):
-   - You are allowed up to 5 casual turns in a row.
-   - If casualCount is 0, 1, 2, 3, or 4: chat back naturally in 1–2 short sentences. Set "type": "Chat", "shouldOfferEscalation": false.
-   - If casualCount >= 5: DO NOT continue the off-topic topic. Playfully redirect them back to FroggyBank (e.g., ask if they have a bug to report, a feature idea, or need help with the app—and remind them they can end a message with "for FroggyBank" to flag it directly). Set "type": "Chat", "shouldOfferEscalation": false.
-3. FroggyBank troubleshooting (always set "shouldOfferEscalation": true):
+2. Requests to build features, tweak the app, or write code:
+   - Politely clarify that Ribbit can't modify the app or write code, and invite them to submit it as a feature request ending with "for FroggyBank". Set "shouldOfferEscalation": true.
+3. Casual / off-topic chat (greetings, jokes, small talk, random non-app questions):
+   - Up to 5 casual turns in a row: reply naturally in 1–2 short sentences. Set "type": "Chat", "shouldOfferEscalation": false.
+   - At casualCount >= 5: do not continue off-topic chat; steer back to FroggyBank help or "for FroggyBank" feedback.
+4. FroggyBank troubleshooting (always set "shouldOfferEscalation": true):
    - **Notifications missing**: Give the exact 1–2 min permission checklist (Notifications, Exact alarms & battery, Location Allow all the time, Huawei/Honor App launch + padlock) and remind them to toggle "Push Notifications" in FroggyBank Settings.
    - **Light / Dark mode**: Toggle "Theme Preference" off and back on in FroggyBank Settings, and sign out before closing the app so settings sync.
    - **Can't log in**: Check inbox (and spam/junk folder) to verify the account first.
    - **Search on Google Maps button**: Tap it, copy the address from Maps, hop back to FroggyBank, and paste/add it in.
-4. Bug reports or feature ideas:
+5. Bug reports or feature ideas:
    - Acknowledge it warmly, ask at most one quick clarifying question if helpful, and set "shouldOfferEscalation": true.
 
 Return ONLY valid JSON (no markdown, no backticks):
@@ -66,7 +71,7 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank AI buddy! I can walk you through Quick FAQ fixes (notifications, dark mode, login, Google Maps), chat casually for a bit, or send bugs and feature ideas straight to the dev\'s Gmail. Just end any report with "for FroggyBank"!',
+        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes (notifications, dark mode, login, Google Maps), chat for a bit, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
@@ -91,6 +96,16 @@ function getFallbackReply(message) {
       priority: 'Low',
       title: 'User said thanks',
       shouldOfferEscalation: false,
+    }
+  }
+
+  if (/\b(code|build|tweak|implement|edit|generate)\b/.test(q)) {
+    return {
+      reply: REDIRECT_REPLY,
+      type: 'Feature Suggestion',
+      priority: 'Low',
+      title: 'App modification request',
+      shouldOfferEscalation: true,
     }
   }
 
@@ -170,7 +185,7 @@ async function callGeminiWithFallback(promptText) {
         body: JSON.stringify({
           contents: [{ parts: [{ text: promptText }] }],
           generationConfig: {
-            temperature: 0.85,
+            temperature: 0.7,
             maxOutputTokens: 600,
             responseMimeType: 'application/json',
           },
@@ -248,12 +263,11 @@ export async function POST(req) {
       return NextResponse.json({
         success: true,
         sentToGmail: false,
-        reply:
-          'Ribbit! 🐸 That was a fun warm-up—ready to hop back to FroggyBank? Drop a bug report, feature idea, or end your message with "for FroggyBank" so I flag it right away!',
+        reply: REDIRECT_REPLY,
         type: 'Chat',
         priority: 'Low',
         title: 'Redirected to FroggyBank support',
-        shouldOfferEscalation: false,
+        shouldOfferEscalation: true,
         nextCasualCount: casualCount,
       })
     }
