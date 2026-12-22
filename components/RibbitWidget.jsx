@@ -349,9 +349,15 @@ export default function RibbitWidget({
             left: `${viewportBox.left}px`,
             width: `${viewportBox.width}px`,
             height: `${viewportBox.height}px`,
+            paddingTop: isFullScreen
+              ? 'max(36px, env(safe-area-inset-top))'
+              : undefined,
+            paddingBottom: isFullScreen
+              ? 'max(56px, env(safe-area-inset-bottom))'
+              : undefined,
           }}
           className={`fixed z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] ${
-            isFullScreen ? 'p-0' : 'px-3 py-2'
+            isFullScreen ? 'px-2' : 'px-3 py-2'
           }`}
         >
           <div
@@ -360,7 +366,7 @@ export default function RibbitWidget({
             }}
             className={`w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-200 ${
               isFullScreen
-                ? 'max-w-none rounded-none border-0'
+                ? 'max-w-none rounded-2xl border'
                 : 'max-w-97.5 sm:max-w-md rounded-3xl border'
             } ${
               isDark
@@ -370,21 +376,21 @@ export default function RibbitWidget({
           >
             {/* Header */}
             <div
-              className={`shrink-0 flex items-center justify-between px-3.5 py-2.5 border-b ${
+              className={`shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
                 <img
                   src={RIBBIT_AVATAR}
                   alt="Ribbit"
-                  className="w-9 h-9 rounded-full object-cover border border-[#a8e64d] shrink-0"
+                  className="w-8 h-8 rounded-full object-cover border border-[#a8e64d] shrink-0"
                 />
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm leading-tight truncate">
+                  <h3 className="font-bold text-xs sm:text-sm leading-tight truncate">
                     Ribbit · FroggyBank AI
                   </h3>
-                  <p className="text-[11px] text-gray-400 truncate">
+                  <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
                     Quick FAQ, chat &amp; Gmail feedback
                   </p>
                 </div>
@@ -395,7 +401,7 @@ export default function RibbitWidget({
                   onClick={() => setIsFullScreen((prev) => !prev)}
                   aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
                   title={isFullScreen ? 'Exit full screen' : 'Full screen'}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer ${
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs sm:text-sm font-semibold cursor-pointer ${
                     isDark
                       ? 'hover:bg-gray-800 text-gray-300'
                       : 'hover:bg-gray-100 text-gray-600'
@@ -407,7 +413,7 @@ export default function RibbitWidget({
                   type="button"
                   onClick={handleClose}
                   aria-label="Close Ribbit"
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold cursor-pointer ${
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs sm:text-sm font-semibold cursor-pointer ${
                     isDark
                       ? 'hover:bg-gray-800 text-gray-300'
                       : 'hover:bg-gray-100 text-gray-600'
@@ -513,6 +519,11 @@ export default function RibbitWidget({
             {/* Input Composer */}
             <form
               onSubmit={handleAskRibbit}
+              style={{
+                paddingBottom: isFullScreen
+                  ? 'max(10px, env(safe-area-inset-bottom))'
+                  : undefined,
+              }}
               className={`shrink-0 p-2.5 border-t flex items-center gap-2 ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
