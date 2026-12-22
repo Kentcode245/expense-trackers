@@ -318,6 +318,13 @@ export default function RibbitWidget({
     Math.min(540, Math.round(viewportBox.height - 48))
   )
 
+  const overlayPaddingTop = isFullScreen
+    ? 'calc(env(safe-area-inset-top, 0px) + 44px)'
+    : '12px'
+  const overlayPaddingBottom = isFullScreen
+    ? 'calc(env(safe-area-inset-bottom, 0px) + 64px)'
+    : '12px'
+
   return (
     <>
       {/* Draggable Floating Ribbit Button */}
@@ -349,25 +356,19 @@ export default function RibbitWidget({
             left: `${viewportBox.left}px`,
             width: `${viewportBox.width}px`,
             height: `${viewportBox.height}px`,
-            paddingTop: isFullScreen
-              ? 'max(36px, env(safe-area-inset-top))'
-              : undefined,
-            paddingBottom: isFullScreen
-              ? 'max(56px, env(safe-area-inset-bottom))'
-              : undefined,
+            paddingTop: overlayPaddingTop,
+            paddingBottom: overlayPaddingBottom,
           }}
-          className={`fixed z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] ${
-            isFullScreen ? 'px-2' : 'px-3 py-2'
-          }`}
+          className="box-border fixed z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] px-2.5"
         >
           <div
             style={{
               height: isFullScreen ? '100%' : `${modalHeight}px`,
             }}
-            className={`w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-200 ${
+            className={`box-border w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-200 ${
               isFullScreen
                 ? 'max-w-none rounded-2xl border'
-                : 'max-w-97.5 sm:max-w-md rounded-3xl border'
+                : 'max-w-[390px] sm:max-w-md rounded-3xl border'
             } ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
@@ -426,13 +427,13 @@ export default function RibbitWidget({
 
             {/* Quick FAQ Chips */}
             <div
-              className={`shrink-0 px-3.5 py-2 border-b ${
+              className={`shrink-0 px-3 py-2 border-b ${
                 isDark
                   ? 'border-gray-800 bg-[#1a221e]'
                   : 'border-gray-100 bg-[#fbfcf9]'
               }`}
             >
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
                 Quick FAQ
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -442,7 +443,7 @@ export default function RibbitWidget({
                     type="button"
                     onClick={() => handleSelectFaq(faq)}
                     disabled={loadingChat || sendingEmail}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`px-2 py-1 rounded-full text-[10.5px] leading-none font-medium border transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                       isDark
                         ? 'bg-[#151c19] border-gray-700 text-emerald-300 hover:bg-[#225039]/60'
                         : 'bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50'
@@ -455,7 +456,7 @@ export default function RibbitWidget({
             </div>
 
             {/* Messages */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-2.5">
               {messages.map((msg) => (
                 <div
                   key={msg.id}
@@ -498,7 +499,7 @@ export default function RibbitWidget({
 
             {/* Escalation button (only shown when relevant) */}
             {canEscalate && (
-              <div className="shrink-0 px-3.5 pb-1.5">
+              <div className="shrink-0 px-3 pb-1.5">
                 <button
                   type="button"
                   onClick={handleEscalateToGmail}
@@ -521,10 +522,10 @@ export default function RibbitWidget({
               onSubmit={handleAskRibbit}
               style={{
                 paddingBottom: isFullScreen
-                  ? 'max(10px, env(safe-area-inset-bottom))'
+                  ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)'
                   : undefined,
               }}
-              className={`shrink-0 p-2.5 border-t flex items-center gap-2 ${
+              className={`box-border shrink-0 p-2.5 border-t flex items-center gap-2 ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
             >
