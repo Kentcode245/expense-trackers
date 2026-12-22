@@ -71,6 +71,7 @@ export default function RibbitWidget({
     left: 0,
     width: 390,
     height: 780,
+    keyboardOpen: false,
   })
 
   const draggingRef = useRef(false)
@@ -97,12 +98,14 @@ export default function RibbitWidget({
       const vpLeft = vv ? vv.offsetLeft : 0
       const vpWidth = vv ? vv.width : window.innerWidth
       const vpHeight = vv ? vv.height : window.innerHeight
+      const keyboardOpen = window.innerHeight - vpHeight - vpTop > 120
 
       setViewportBox({
         top: vpTop,
         left: vpLeft,
         width: vpWidth,
         height: vpHeight,
+        keyboardOpen,
       })
 
       const size = 58
@@ -145,7 +148,7 @@ export default function RibbitWidget({
     }
 
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isOpen, loadingChat])
+  }, [messages, isOpen, loadingChat, viewportBox.height])
 
   const handlePointerDown = (e) => {
     draggingRef.current = true
@@ -314,16 +317,9 @@ export default function RibbitWidget({
   }
 
   const modalHeight = Math.max(
-    280,
-    Math.min(540, Math.round(viewportBox.height - 48))
+    260,
+    Math.min(540, Math.round(viewportBox.height - 32))
   )
-
-  const overlayPaddingTop = isFullScreen
-    ? 'calc(env(safe-area-inset-top, 0px) + 44px)'
-    : '12px'
-  const overlayPaddingBottom = isFullScreen
-    ? 'calc(env(safe-area-inset-bottom, 0px) + 64px)'
-    : '12px'
 
   return (
     <>
@@ -356,28 +352,33 @@ export default function RibbitWidget({
             left: `${viewportBox.left}px`,
             width: `${viewportBox.width}px`,
             height: `${viewportBox.height}px`,
-            paddingTop: overlayPaddingTop,
-            paddingBottom: overlayPaddingBottom,
           }}
-          className="box-border fixed z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] px-2.5"
+          className={`box-border fixed z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] ${
+            isFullScreen ? 'p-0' : 'px-3 py-2'
+          }`}
         >
           <div
             style={{
               height: isFullScreen ? '100%' : `${modalHeight}px`,
             }}
-            className={`box-border w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-200 ${
+            className={`box-border w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-150 ${
               isFullScreen
-                ? 'max-w-none rounded-2xl border'
-                : 'max-w-[390px] sm:max-w-md rounded-3xl border'
+                ? 'max-w-none rounded-none border-0'
+                : 'max-w-97.5 sm:max-w-md rounded-3xl border'
             } ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
-            {/* Header */}
+            {/* Header (WhatsApp-style top bar with status-bar safe area) */}
             <div
-              className={`shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b ${
+              style={{
+                paddingTop: isFullScreen
+                  ? 'calc(env(safe-area-inset-top, 0px) + 10px)'
+                  : undefined,
+              }}
+              className={`box-border shrink-0 flex items-center justify-between gap-2 px-3 pb-2.5 pt-2.5 border-b ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
             >
@@ -517,15 +518,16 @@ export default function RibbitWidget({
               </div>
             )}
 
-            {/* Input Composer */}
+            {/* Input Composer (rides above keyboard when open, clears nav bar when closed) */}
             <form
               onSubmit={handleAskRibbit}
               style={{
-                paddingBottom: isFullScreen
-                  ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)'
-                  : undefined,
+                paddingBottom:
+                  isFullScreen && !viewportBox.keyboardOpen
+                    ? 'calc(env(safe-area-inset-bottom, 0px) + 10px)'
+                    : '10px',
               }}
-              className={`box-border shrink-0 p-2.5 border-t flex items-center gap-2 ${
+              className={`box-border shrink-0 px-2.5 pt-2.5 border-t flex items-center gap-2 ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-emerald-100 bg-white'
               }`}
             >
