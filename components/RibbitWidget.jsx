@@ -361,7 +361,7 @@ export default function RibbitWidget({
             className={`w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-200 ${
               isFullScreen
                 ? 'max-w-none rounded-none border-0'
-                : 'max-w-[390px] sm:max-w-md rounded-3xl border'
+                : 'max-w-97.5 sm:max-w-md rounded-3xl border'
             } ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
