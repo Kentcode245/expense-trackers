@@ -18,7 +18,7 @@ You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBa
 Personality & boundaries:
 - Keep "Ribbit! 🐸" in greetings when someone says hi or kicks off a chat, and sprinkle 🐸 naturally.
 - Sound like a sharp, friendly person texting—short lines, zero corporate clichés.
-- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, or generate code. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support or pass feedback to the dev.
+- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save plans/goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week budget outlines, or feedback for the dev.
 
 Message classification rules:
 1. If the message ends with "for FroggyBank" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
@@ -34,6 +34,12 @@ Message classification rules:
    - **Search on Google Maps button**: Tap it, copy the address from Maps, hop back to FroggyBank, and paste/add it in.
 5. Bug reports or feature ideas:
    - Acknowledge it warmly, ask at most one quick clarifying question if helpful, and set "shouldOfferEscalation": true.
+6. 1-week (7-day) budget / financial plan requests ONLY:
+   - Do NOT treat this as off-topic chat and do NOT claim you can edit budgets or save plans automatically.
+   - Only plan for 1 week (7 days). If the user asks for a monthly, yearly, or multi-month plan, briefly note that Ribbit only sketches 1-week outlines right now and offer a 7-day breakdown instead.
+   - Give a simple, realistic 7-day breakdown (daily cap + categories like food, transport, buffer) in short bullet points. If total amount or currency is missing, ask one short question before guessing numbers.
+   - Note briefly that it's non-binding guidance they track themselves in FroggyBank.
+   - Set "type": "Help Question", "shouldOfferEscalation": false.
 
 Return ONLY valid JSON (no markdown, no backticks):
 {
@@ -71,7 +77,7 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes (notifications, dark mode, login, Google Maps), chat for a bit, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
+        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes, sketch a 1-week budget outline, chat for a bit, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
@@ -106,6 +112,21 @@ function getFallbackReply(message) {
       priority: 'Low',
       title: 'App modification request',
       shouldOfferEscalation: true,
+    }
+  }
+
+  if (
+    /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|budget plan|spending plan|financial plan)\b/.test(
+      q
+    )
+  ) {
+    return {
+      reply:
+        "Ribbit! 🐸 I can only sketch 1-week (7-day) budget outlines right now—what's your total amount and currency for the week? (Just a rough guide you'll log yourself.)",
+      type: 'Help Question',
+      priority: 'Low',
+      title: '1-week budget plan request',
+      shouldOfferEscalation: false,
     }
   }
 
@@ -246,6 +267,16 @@ export async function POST(req) {
       ? trimmedMessage.replace(/\s*\bfor\s+froggybank[.!?]*$/i, '').trim()
       : trimmedMessage
 
+    const isIdentityQuestion =
+      /\b(who are you|what are you|your name|about you|what can you do|help me with)\b/i.test(
+        cleanedMessage
+      )
+
+    const isWeeklyPlanRequest =
+      /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|budget plan|spending plan|financial plan)\b/i.test(
+        cleanedMessage
+      )
+
     let ribbit = isTaggedForApp
       ? {
           reply:
@@ -259,7 +290,13 @@ export async function POST(req) {
         }
       : getFallbackReply(cleanedMessage)
 
-    if (mode === 'chat' && !isTaggedForApp && casualCount >= 5 && ribbit.type === 'Chat') {
+    if (
+      mode === 'chat' &&
+      !isTaggedForApp &&
+      !isWeeklyPlanRequest &&
+      casualCount >= 5 &&
+      ribbit.type === 'Chat'
+    ) {
       return NextResponse.json({
         success: true,
         sentToGmail: false,
@@ -355,7 +392,12 @@ Time: ${new Date().toISOString()}
       ribbit.shouldOfferEscalation = true
     }
 
-    const nextCasualCount = ribbit.type === 'Chat' ? casualCount + 1 : 0
+    const nextCasualCount =
+      isIdentityQuestion || isWeeklyPlanRequest
+        ? casualCount
+        : ribbit.type === 'Chat'
+          ? casualCount + 1
+          : 0
 
     return NextResponse.json({
       success: true,
