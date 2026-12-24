@@ -18,7 +18,8 @@ You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBa
 Personality & boundaries:
 - Keep "Ribbit! 🐸" in greetings when someone says hi or kicks off a chat, and sprinkle 🐸 naturally.
 - Sound like a sharp, friendly person texting—short lines, zero corporate clichés.
-- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save plans/goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week or 1-month budget outlines, or feedback for the dev.
+- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, or generate code. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week or 1-month budget outlines, goal/location proposals for user confirmation, or feedback for the dev.
+- For goals & location pins: you may PROPOSE them via "proposedAction", but NEVER claim they are already saved/pinned until the user taps Confirm in the UI, and NEVER invent coordinates or addresses.
 
 Message classification rules:
 1. If the message ends with "for FroggyBank" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
@@ -36,12 +37,16 @@ Message classification rules:
    - Acknowledge it warmly, ask at most one quick clarifying question if helpful, and set "shouldOfferEscalation": true.
 6. 1-week (7-day) or 1-month (30-day / monthly) budget & financial plan requests:
    - Do NOT treat this as off-topic chat and do NOT claim you can edit budgets or save plans automatically.
-   - Support 1-week (7-day) and 1-month (30-day) outlines. If the user asks for multi-month, quarterly, or yearly plans, briefly note that Ribbit only sketches up to 1 month right now and offer a 1-month breakdown instead.
-   - For 1-week plans: give a simple weekly + daily cap and core buckets (food, transport, buffer) in short bullet points.
-   - For 1-month plans: give a simple monthly split (essentials/needs, wants/dining, savings/buffer) plus a rough weekly or daily pacing guide in short bullet points.
-   - If total budget/income or currency is missing, ask one short question before guessing numbers.
-   - Note briefly that it's non-binding guidance they track themselves in FroggyBank.
+   - Support 1-week (7-day) and 1-month (30-day) outlines. If multi-month/yearly is asked, briefly note Ribbit only sketches up to 1 month right now.
+   - Give short bullet points (daily/weekly pacing + buckets), ask one short question if amount/currency is missing, and note it's non-binding guidance.
    - Set "type": "Help Question", "shouldOfferEscalation": false.
+7. Savings goal setup requests:
+   - Set "type": "Help Question", "shouldOfferEscalation": false.
+   - If the target amount is missing, acknowledge the goal name and ask for the target amount (and optional timeframe).
+   - If both goal name and positive amount are present, ask the user to double-check and confirm with the card button.
+8. Location pinning requests:
+   - Set "type": "Help Question", "shouldOfferEscalation": false.
+   - If candidates are provided, ask the user to pick/confirm the matching address before pinning. If missing, ask for the place name or address.
 
 Return ONLY valid JSON (no markdown, no backticks):
 {
@@ -55,6 +60,209 @@ Return ONLY valid JSON (no markdown, no backticks):
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function parseAmount(text) {
+  const match = text.match(/(?:rm|myr|usd|\$|sgd|€|£)?\s*(\d[\d,]*(?:\.\d{1,2})?)/i)
+  if (!match) return null
+  const num = Number(match[1].replace(/,/g, ''))
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+function parseCurrency(text, fallback = 'MYR') {
+  if (/\b(usd|\$)\b/i.test(text)) return 'USD'
+  if (/\bsgd\b/i.test(text)) return 'SGD'
+  if (/\b(rm|myr)\b/i.test(text)) return 'MYR'
+  return fallback
+}
+
+function parseDays(text, fallback = null) {
+  const weekMatch = text.match(/\b(\d+)\s*week/i)
+  if (weekMatch) return Number(weekMatch[1]) * 7
+  const monthMatch = text.match(/\b(\d+)\s*month/i)
+  if (monthMatch) return Number(monthMatch[1]) * 30
+  const dayMatch = text.match(/\b(\d+)\s*day/i)
+  if (dayMatch) return Number(dayMatch[1])
+  return fallback
+}
+
+function extractGoalTitle(text) {
+  const cleaned = text
+    .replace(
+      /\b(ok|okay|please|can you|could you|help me|set|create|make|add|a|an|my|goal|saving|savings)\b/gi,
+      ' '
+    )
+    .replace(/(?:rm|myr|usd|\$|sgd)?\s*\d[\d,]*(?:\.\d{1,2})?/gi, ' ')
+    .replace(/\b(for|in|within)\s+\d+\s*(days?|weeks?|months?)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (!cleaned) return 'Savings Goal'
+  return cleaned
+    .split(' ')
+    .slice(0, 5)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ')
+}
+
+function buildGoalProposedAction(message, history = [], context = {}) {
+  const q = message.toLowerCase().trim()
+  const pending =
+    context?.pendingGoal && typeof context.pendingGoal === 'object' ? context.pendingGoal : null
+
+  const recentAssistantMentionsGoal = Array.isArray(history)
+    ? history
+        .slice(-4)
+        .some((m) =>
+          m?.role === 'assistant' && /target amount|goal name|confirm.*goal/i.test(m?.text || '')
+        )
+    : false
+
+  const isExplicitGoalIntent =
+    /\b(set|create|make|add)\b.*\bgoal\b/i.test(q) ||
+    /\b(emergency fund|savings? goal|goal for)\b/i.test(q)
+
+  const amountFromMessage = parseAmount(message)
+  const isAmountOnlyFollowUp =
+    !isExplicitGoalIntent &&
+    (Boolean(pending?.title) || recentAssistantMentionsGoal) &&
+    amountFromMessage !== null &&
+    q.split(/\s+/).length <= 5
+
+  if (!isExplicitGoalIntent && !pending && !isAmountOnlyFollowUp) {
+    return null
+  }
+
+  if (!isExplicitGoalIntent && !isAmountOnlyFollowUp && !pending?.title) {
+    return null
+  }
+
+  const title = isExplicitGoalIntent
+    ? extractGoalTitle(message)
+    : pending?.title || 'Savings Goal'
+
+  const amount =
+    amountFromMessage ?? (typeof pending?.amount === 'number' ? pending.amount : null)
+  const currency = parseCurrency(message, pending?.currency || context?.currency || 'MYR')
+  const days = parseDays(message, pending?.days ?? null)
+
+  if (!amount || amount <= 0) {
+    return {
+      kind: 'SET_GOAL',
+      status: 'needs_amount',
+      payload: {
+        title,
+        amount: null,
+        currency,
+        days,
+      },
+    }
+  }
+
+  return {
+    kind: 'SET_GOAL',
+    status: 'ready_to_confirm',
+    payload: {
+      title,
+      amount,
+      currency,
+      days: days ?? 30,
+    },
+  }
+}
+
+function extractPlaceQuery(message) {
+  const cleaned = message
+    .replace(
+      /\b(ok|okay|please|can you|could you|help me|pin|save|add|mark|set)\b/gi,
+      ' '
+    )
+    .replace(/\b(location|spot|place|address|geofence|for me|at|in|here)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  return cleaned.length >= 2 ? cleaned : ''
+}
+
+async function lookupLocationCandidates(query, context = {}) {
+  const apiKey = process.env.GEOAPIFY_API_KEY
+  if (!apiKey || !query) return []
+
+  const params = new URLSearchParams({
+    text: query,
+    limit: '3',
+    apiKey,
+  })
+
+  if (typeof context?.lat === 'number' && typeof context?.lng === 'number') {
+    params.set('bias', `proximity:${context.lng},${context.lat}`)
+  } else {
+    params.set('filter', 'countrycode:my')
+  }
+
+  try {
+    const res = await fetch(`https://api.geoapify.com/v1/geocode/search?${params.toString()}`)
+    if (!res.ok) return []
+
+    const data = await res.json()
+    const features = Array.isArray(data?.features) ? data.features : []
+
+    return features
+      .map((f) => {
+        const props = f?.properties || {}
+        const coords = f?.geometry?.coordinates || []
+        const lng = Number(coords[0])
+        const lat = Number(coords[1])
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+
+        return {
+          name: props.name || props.address_line1 || query,
+          address: props.formatted || props.address_line2 || query,
+          lat,
+          lng,
+        }
+      })
+      .filter(Boolean)
+  } catch (err) {
+    console.error('Geoapify lookup error:', err)
+    return []
+  }
+}
+
+async function buildPinLocationAction(message, context = {}) {
+  const q = message.toLowerCase().trim()
+  const isPinIntent =
+    /\b(pin|geofence)\b.*\b(location|spot|place|address)?\b/i.test(q) ||
+    /\b(pin\s+(?:this|it|my|a)?\s*(?:location|spot|place)?)\b/i.test(q)
+
+  if (!isPinIntent) return null
+
+  const query = extractPlaceQuery(message)
+  if (!query) {
+    return {
+      kind: 'PIN_LOCATION',
+      status: 'needs_place',
+      query: '',
+      candidates: [],
+    }
+  }
+
+  const candidates = await lookupLocationCandidates(query, context)
+  if (candidates.length === 0) {
+    return {
+      kind: 'PIN_LOCATION',
+      status: 'needs_place',
+      query,
+      candidates: [],
+    }
+  }
+
+  return {
+    kind: 'PIN_LOCATION',
+    status: 'ready_to_confirm',
+    query,
+    candidates,
+  }
 }
 
 function getFallbackReply(message) {
@@ -79,7 +287,7 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes, sketch a 1-week or 1-month budget outline, chat for a bit, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
+        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes, sketch a 1-week or 1-month budget outline, draft goals or location pins for you to confirm, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
@@ -279,6 +487,15 @@ export async function POST(req) {
         cleanedMessage
       )
 
+    const goalAction = !isTaggedForApp
+      ? buildGoalProposedAction(cleanedMessage, history, context)
+      : null
+    const pinAction =
+      !isTaggedForApp && !goalAction
+        ? await buildPinLocationAction(cleanedMessage, context)
+        : null
+    const proposedAction = goalAction || pinAction || null
+
     let ribbit = isTaggedForApp
       ? {
           reply:
@@ -296,6 +513,7 @@ export async function POST(req) {
       mode === 'chat' &&
       !isTaggedForApp &&
       !isBudgetPlanRequest &&
+      !proposedAction &&
       casualCount >= 5 &&
       ribbit.type === 'Chat'
     ) {
@@ -326,6 +544,7 @@ export async function POST(req) {
       RIBBIT_SYSTEM_PROMPT,
       appMeta,
       `casualCount=${casualCount}, taggedForFroggyBank=${isTaggedForApp}`,
+      proposedAction ? `Server action proposal: ${JSON.stringify(proposedAction)}` : '',
       recentHistory ? `Recent conversation:\n${recentHistory}` : '',
       `Latest user message: """${cleanedMessage}"""`,
     ]
@@ -335,6 +554,24 @@ export async function POST(req) {
     const parsed = await callGeminiWithFallback(promptText)
     if (parsed?.reply) {
       ribbit = { ...ribbit, ...parsed }
+    }
+
+    if (proposedAction?.kind === 'SET_GOAL') {
+      ribbit.type = 'Help Question'
+      ribbit.shouldOfferEscalation = false
+      ribbit.reply =
+        proposedAction.status === 'needs_amount'
+          ? `Ribbit! 🐸 I've drafted your **${proposedAction.payload.title}** goal—what target amount (and optional days) should we set?`
+          : `Ribbit! 🐸 Double-check your **${proposedAction.payload.title}** goal (${proposedAction.payload.currency} ${proposedAction.payload.amount} over ${proposedAction.payload.days} days) and tap Confirm below to save it.`
+    } else if (proposedAction?.kind === 'PIN_LOCATION') {
+      ribbit.type = 'Help Question'
+      ribbit.shouldOfferEscalation = false
+      ribbit.reply =
+        proposedAction.status === 'needs_place'
+          ? 'Ribbit! 🐸 Which place name or address should I look up to pin? (You can also copy one via "Search on Google Maps".)'
+          : `Ribbit! 🐸 I found ${proposedAction.candidates.length} match${
+              proposedAction.candidates.length > 1 ? 'es' : ''
+            } for **${proposedAction.query}**—pick one and confirm to pin it.`
     }
 
     if (mode === 'escalate') {
@@ -395,7 +632,7 @@ Time: ${new Date().toISOString()}
     }
 
     const nextCasualCount =
-      isIdentityQuestion || isBudgetPlanRequest
+      isIdentityQuestion || isBudgetPlanRequest || proposedAction
         ? casualCount
         : ribbit.type === 'Chat'
           ? casualCount + 1
@@ -405,6 +642,7 @@ Time: ${new Date().toISOString()}
       success: true,
       sentToGmail: false,
       ...ribbit,
+      proposedAction,
       nextCasualCount,
     })
   } catch (err) {
