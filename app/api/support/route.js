@@ -18,7 +18,7 @@ You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBa
 Personality & boundaries:
 - Keep "Ribbit! 🐸" in greetings when someone says hi or kicks off a chat, and sprinkle 🐸 naturally.
 - Sound like a sharp, friendly person texting—short lines, zero corporate clichés.
-- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save plans/goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week budget outlines, or feedback for the dev.
+- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save plans/goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week or 1-month budget outlines, or feedback for the dev.
 
 Message classification rules:
 1. If the message ends with "for FroggyBank" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
@@ -34,10 +34,12 @@ Message classification rules:
    - **Search on Google Maps button**: Tap it, copy the address from Maps, hop back to FroggyBank, and paste/add it in.
 5. Bug reports or feature ideas:
    - Acknowledge it warmly, ask at most one quick clarifying question if helpful, and set "shouldOfferEscalation": true.
-6. 1-week (7-day) budget / financial plan requests ONLY:
+6. 1-week (7-day) or 1-month (30-day / monthly) budget & financial plan requests:
    - Do NOT treat this as off-topic chat and do NOT claim you can edit budgets or save plans automatically.
-   - Only plan for 1 week (7 days). If the user asks for a monthly, yearly, or multi-month plan, briefly note that Ribbit only sketches 1-week outlines right now and offer a 7-day breakdown instead.
-   - Give a simple, realistic 7-day breakdown (daily cap + categories like food, transport, buffer) in short bullet points. If total amount or currency is missing, ask one short question before guessing numbers.
+   - Support 1-week (7-day) and 1-month (30-day) outlines. If the user asks for multi-month, quarterly, or yearly plans, briefly note that Ribbit only sketches up to 1 month right now and offer a 1-month breakdown instead.
+   - For 1-week plans: give a simple weekly + daily cap and core buckets (food, transport, buffer) in short bullet points.
+   - For 1-month plans: give a simple monthly split (essentials/needs, wants/dining, savings/buffer) plus a rough weekly or daily pacing guide in short bullet points.
+   - If total budget/income or currency is missing, ask one short question before guessing numbers.
    - Note briefly that it's non-binding guidance they track themselves in FroggyBank.
    - Set "type": "Help Question", "shouldOfferEscalation": false.
 
@@ -77,7 +79,7 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes, sketch a 1-week budget outline, chat for a bit, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
+        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes, sketch a 1-week or 1-month budget outline, chat for a bit, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
@@ -116,16 +118,16 @@ function getFallbackReply(message) {
   }
 
   if (
-    /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|budget plan|spending plan|financial plan)\b/.test(
+    /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|monthly|1 month|one month|30[- ]?day|for a month|this month|budget plan|spending plan|financial plan)\b/.test(
       q
     )
   ) {
     return {
       reply:
-        "Ribbit! 🐸 I can only sketch 1-week (7-day) budget outlines right now—what's your total amount and currency for the week? (Just a rough guide you'll log yourself.)",
+        "Ribbit! 🐸 I can sketch 1-week or 1-month budget outlines—what's your total budget/income and currency, and do you want the 7-day or 30-day split? (Just a rough guide you'll log yourself.)",
       type: 'Help Question',
       priority: 'Low',
-      title: '1-week budget plan request',
+      title: 'Budget plan request',
       shouldOfferEscalation: false,
     }
   }
@@ -272,8 +274,8 @@ export async function POST(req) {
         cleanedMessage
       )
 
-    const isWeeklyPlanRequest =
-      /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|budget plan|spending plan|financial plan)\b/i.test(
+    const isBudgetPlanRequest =
+      /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|monthly|1 month|one month|30[- ]?day|for a month|this month|budget plan|spending plan|financial plan)\b/i.test(
         cleanedMessage
       )
 
@@ -293,7 +295,7 @@ export async function POST(req) {
     if (
       mode === 'chat' &&
       !isTaggedForApp &&
-      !isWeeklyPlanRequest &&
+      !isBudgetPlanRequest &&
       casualCount >= 5 &&
       ribbit.type === 'Chat'
     ) {
@@ -393,7 +395,7 @@ Time: ${new Date().toISOString()}
     }
 
     const nextCasualCount =
-      isIdentityQuestion || isWeeklyPlanRequest
+      isIdentityQuestion || isBudgetPlanRequest
         ? casualCount
         : ribbit.type === 'Chat'
           ? casualCount + 1
