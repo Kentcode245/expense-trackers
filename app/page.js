@@ -76,6 +76,15 @@ function getRoleKey(userId) {
 
 const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
 
+// Goal deadline helper: goals without a deadline are never marked missed
+function isGoalMissed(goal) {
+  if (!goal) return false
+  if (Number(goal.current || 0) >= Number(goal.target || 0)) return false
+  if (!goal.deadline) return false
+  const dueMs = new Date(goal.deadline).getTime()
+  return !Number.isNaN(dueMs) && dueMs < Date.now()
+}
+
 // Distance calculation utility (Haversine formula in meters)
 function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   const R = 6371e3
@@ -884,6 +893,7 @@ export default function Home() {
 
   const rawTotalCurrentSaved = goals.reduce((acc, g) => acc + Number(g.current || 0), 0)
   const rawTotalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
+  const missedGoalCount = goals.filter(isGoalMissed).length
 
   const totalCurrentSavedScaled = rawTotalCurrentSaved * currentRate
   const overallPercentage =
@@ -1320,9 +1330,13 @@ export default function Home() {
           <Link href="/goals" className="block">
             <div
               className={`animate-pulse-subtle px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${
-                isDark
-                  ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
-                  : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
+                missedGoalCount > 0
+                  ? isDark
+                    ? 'bg-rose-950/35 border-rose-500/70 text-white hover:bg-rose-950/50'
+                    : 'bg-rose-50/90 border-rose-400 text-[#1c2a23] hover:bg-rose-50'
+                  : isDark
+                    ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
+                    : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -1349,15 +1363,25 @@ export default function Home() {
                       isDark ? 'text-gray-300' : 'text-gray-500'
                     }`}
                   >
-                    {activeGoalTitles}
+                    {missedGoalCount > 0
+                      ? `${missedGoalCount} overdue · ${activeGoalTitles}`
+                      : activeGoalTitles}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
-                <span className="text-[11px] font-bold px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] border border-[#b2db2a] shadow-2xs flex items-center gap-1 whitespace-nowrap">
+                <span className="relative inline-flex text-[11px] font-bold px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] border border-[#b2db2a] shadow-2xs items-center gap-1 whitespace-nowrap">
                   <span>Goals</span>
                   <span>→</span>
+                  {missedGoalCount > 0 && (
+                    <span
+                      className="absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold text-white shadow-sm tabular-nums"
+                      aria-label={`${missedGoalCount} missed goals`}
+                    >
+                      {missedGoalCount}
+                    </span>
+                  )}
                 </span>
 
                 <div className="hidden sm:flex items-center gap-2 border-l border-stone-300/40 pl-2.5">
@@ -2177,6 +2201,21 @@ export default function Home() {
         currency={currency}
         isAndroid={isAndroidBridgeAvailable()}
         onToast={(msg, title) => showToast(msg, title)}
+        onPinLocation={async (candidate) => {
+          if (!user?.id) throw new Error('Please sign in first.')
+          const { error } = await supabase.from('saved_places').insert([
+         {
+            user_id: user.id,
+            place_name: candidate.name,
+           category: 'Food & drink',
+            latitude: candidate.lat,
+           longitude: candidate.lng,
+            radius_meters: 60,
+         },
+       ])
+          if (error) throw new Error(error.message)
+       await fetchSavedPlaces(user.id)
+        }}
       />
     </div>
   )

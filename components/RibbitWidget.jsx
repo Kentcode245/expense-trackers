@@ -46,12 +46,15 @@ export default function RibbitWidget({
   currency = 'MYR',
   isGpsEnabled = false,
   isPushEnabled = false,
+  onPinLocation,
+  onToast,
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [isFullScreen, setIsFullScreen] = useState(false)
   const [input, setInput] = useState('')
   const [loadingChat, setLoadingChat] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
+  const [pinningKey, setPinningKey] = useState(null)
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
   const [canEscalate, setCanEscalate] = useState(false)
@@ -249,9 +252,27 @@ export default function RibbitWidget({
         if (typeof data.nextCasualCount === 'number') {
           setCasualCount(data.nextCasualCount)
         }
+
+        const pinAction =
+          data.proposedAction?.kind === 'PIN_LOCATION' &&
+          data.proposedAction?.status === 'ready_to_confirm' &&
+          Array.isArray(data.proposedAction?.candidates) &&
+          data.proposedAction.candidates.length > 0
+            ? {
+                ...data.proposedAction,
+                state: 'pending', // 'pending' | 'pinned' | 'dismissed'
+                pinnedName: null,
+              }
+            : null
+
         setMessages((prev) => [
           ...prev,
-          { id: `r-${Date.now()}`, role: 'ribbit', text: data.reply },
+          {
+            id: `r-${Date.now()}`,
+            role: 'ribbit',
+            text: data.reply,
+            pinAction,
+          },
         ])
       }
     } catch {
@@ -267,6 +288,54 @@ export default function RibbitWidget({
     } finally {
       setLoadingChat(false)
     }
+  }
+
+  const handleConfirmPinCandidate = async (msgId, candidate, idx) => {
+    if (!candidate || pinningKey) return
+    const key = `${msgId}-${idx}`
+    setPinningKey(key)
+
+    try {
+      if (typeof onPinLocation === 'function') {
+        await onPinLocation(candidate)
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId && m.pinAction
+            ? {
+                ...m,
+                pinAction: {
+                  ...m.pinAction,
+                  state: 'pinned',
+                  pinnedName: candidate.name,
+                },
+              }
+            : m
+        )
+      )
+      onToast?.(`Pinned "${candidate.name}" for reminders.`, 'Location Pinned')
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `pin-err-${Date.now()}`,
+          role: 'ribbit',
+          text: err?.message || 'Could not pin that spot right now. Try again in Nearby.',
+        },
+      ])
+    } finally {
+      setPinningKey(null)
+    }
+  }
+
+  const handleDismissPinAction = (msgId) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.pinAction
+          ? { ...m, pinAction: { ...m.pinAction, state: 'dismissed' } }
+          : m
+      )
+    )
   }
 
   const handleEscalateToGmail = async () => {
@@ -371,7 +440,7 @@ export default function RibbitWidget({
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
-            {/* Header (WhatsApp-style top bar with status-bar safe area) */}
+            {/* Header */}
             <div
               style={{
                 paddingTop: isFullScreen
@@ -465,8 +534,8 @@ export default function RibbitWidget({
                     if (el) messageRefs.current[msg.id] = el
                     else delete messageRefs.current[msg.id]
                   }}
-                  className={`flex scroll-mt-2 ${
-                    msg.role === 'user' ? 'justify-end' : 'justify-start'
+                  className={`flex flex-col scroll-mt-2 ${
+                    msg.role === 'user' ? 'items-end' : 'items-start'
                   }`}
                 >
                   <div
@@ -480,8 +549,79 @@ export default function RibbitWidget({
                   >
                     {msg.text}
                   </div>
+
+                  {/* PIN_LOCATION Candidate Confirmation Card */}
+                  {msg.role === 'ribbit' && msg.pinAction && (
+                    <div
+                      className={`mt-1.5 w-full max-w-[92%] rounded-2xl p-2.5 border space-y-2 ${
+                        isDark
+                          ? 'bg-[#1b2420] border-emerald-900/70'
+                          : 'bg-white border-emerald-200 shadow-xs'
+                      }`}
+                    >
+                      {msg.pinAction.state === 'pinned' ? (
+                        <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
+                          Pinned {msg.pinAction.pinnedName} 🐸📍
+                        </p>
+                      ) : msg.pinAction.state === 'dismissed' ? (
+                        <p className="text-[11px] text-gray-400">Pin proposal dismissed.</p>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                              Confirm location pin
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDismissPinAction(msg.id)}
+                              className="text-[10px] font-semibold text-gray-400 hover:text-gray-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {msg.pinAction.candidates.map((cand, idx) => {
+                              const rowKey = `${msg.id}-${idx}`
+                              const busy = pinningKey === rowKey
+                              return (
+                                <div
+                                  key={rowKey}
+                                  className={`rounded-xl p-2 border flex items-center justify-between gap-2 ${
+                                    isDark
+                                      ? 'bg-[#151c19] border-gray-800'
+                                      : 'bg-[#f8faf5] border-emerald-100'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11.5px] font-bold truncate">
+                                      {cand.name}
+                                    </p>
+                                    <p className="text-[10px] text-gray-400 truncate">
+                                      {cand.address}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(pinningKey)}
+                                    onClick={() =>
+                                      handleConfirmPinCandidate(msg.id, cand, idx)
+                                    }
+                                    className="shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {busy ? 'Pinning...' : 'Pin'}
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
+
               {loadingChat && (
                 <div className="flex justify-start">
                   <div
@@ -498,7 +638,7 @@ export default function RibbitWidget({
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Escalation button (only shown when relevant) */}
+            {/* Escalation button */}
             {canEscalate && (
               <div className="shrink-0 px-3 pb-1.5">
                 <button
@@ -518,7 +658,7 @@ export default function RibbitWidget({
               </div>
             )}
 
-            {/* Input Composer (rides above keyboard when open, clears nav bar when closed) */}
+            {/* Input Composer */}
             <form
               onSubmit={handleAskRibbit}
               style={{

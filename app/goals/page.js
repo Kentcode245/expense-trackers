@@ -7,8 +7,53 @@ import { supabase } from '@/lib/supabase'
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
+const DURATION_PRESETS = [
+  { key: '7d', label: '7d', days: 7 },
+  { key: '30d', label: '30d', days: 30 },
+  { key: '90d', label: '90d', days: 90 },
+]
+
 function getThemeKey(userId) {
   return userId ? `app_theme_${userId}` : 'app_theme'
+}
+
+function addDaysToIso(days) {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  return d.toISOString()
+}
+
+function toDateInputValue(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function getGoalState(goal) {
+  const isCompleted = Number(goal.current || 0) >= Number(goal.target || 0)
+  if (isCompleted) return 'completed'
+  if (!goal.deadline) return 'active'
+  const dueTime = new Date(goal.deadline).getTime()
+  if (!Number.isNaN(dueTime) && dueTime < Date.now()) {
+    return 'missed'
+  }
+  return 'active'
+}
+
+function formatDeadlineLabel(deadline) {
+  if (!deadline) return 'No time limit'
+  const d = new Date(deadline)
+  if (Number.isNaN(d.getTime())) return 'No time limit'
+  const diffMs = d.getTime() - Date.now()
+  const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
+  const formatted = d.toLocaleDateString('en-MY', { day: 'numeric', month: 'short' })
+  if (diffDays < 0) return `Overdue · ${formatted}`
+  if (diffDays === 0) return `Due today (${formatted})`
+  return `${diffDays}d left · ${formatted}`
 }
 
 export default function GoalsPage() {
@@ -19,6 +64,7 @@ export default function GoalsPage() {
   const [isAddGoalOpen, setIsAddGoalOpen] = useState(false)
   const [isAllocateOpen, setIsAllocateOpen] = useState(false)
   const [selectedGoalId, setSelectedGoalId] = useState(null)
+  const [extendingGoalId, setExtendingGoalId] = useState(null)
 
   // Double-confirmation state for deleting a goal
   const [goalPendingDelete, setGoalPendingDelete] = useState(null)
@@ -33,6 +79,11 @@ export default function GoalsPage() {
   const [newTitle, setNewTitle] = useState('')
   const [newTarget, setNewTarget] = useState('')
   const [newIcon, setNewIcon] = useState('🎯')
+  const [hasTimeLimit, setHasTimeLimit] = useState(false)
+  const [durationMode, setDurationMode] = useState('30d') // '7d' | '30d' | '90d' | 'custom'
+  const [customDeadlineDate, setCustomDeadlineDate] = useState(() =>
+    toDateInputValue(addDaysToIso(30))
+  )
   const [allocateAmount, setAllocateAmount] = useState('')
 
   // In-App Toast Notification State
@@ -125,10 +176,22 @@ export default function GoalsPage() {
     setLoading(false)
   }
 
-  const getProgressBarColor = (percentage) => {
+  const getProgressBarColor = (percentage, isMissed) => {
+    if (isMissed) return 'bg-rose-500'
     if (percentage < 35) return 'bg-rose-500'
     if (percentage < 70) return 'bg-amber-400'
     return 'bg-[#ccf244]'
+  }
+
+  const resolveNewDeadlineIso = () => {
+    if (!hasTimeLimit) return null
+    if (durationMode === 'custom') {
+      if (!customDeadlineDate) return addDaysToIso(30)
+      const parsed = new Date(`${customDeadlineDate}T23:59:59`)
+      return Number.isNaN(parsed.getTime()) ? addDaysToIso(30) : parsed.toISOString()
+    }
+    const preset = DURATION_PRESETS.find((p) => p.key === durationMode)
+    return addDaysToIso(preset ? preset.days : 30)
   }
 
   const handleAddGoal = async (e) => {
@@ -137,19 +200,25 @@ export default function GoalsPage() {
 
     const createdTitle = newTitle.trim()
     const createdTargetNum = parseFloat(newTarget)
+    const deadlineIso = resolveNewDeadlineIso()
 
-    const { error } = await supabase
-      .from('goals')
-      .insert([
-        {
-          user_id: user.id,
-          title: createdTitle,
-          icon: newIcon || '🎯',
-          current: 0,
-          target: createdTargetNum,
-        },
-      ])
-      .select()
+    const payload = {
+      user_id: user.id,
+      title: createdTitle,
+      icon: newIcon || '🎯',
+      current: 0,
+      target: createdTargetNum,
+      deadline: deadlineIso,
+    }
+
+    let { error } = await supabase.from('goals').insert([payload]).select()
+
+    // Fallback if `deadline` column hasn't been added yet in Supabase
+    if (error && /deadline/i.test(error.message)) {
+      const { deadline: _omit, ...fallbackPayload } = payload
+      const retry = await supabase.from('goals').insert([fallbackPayload]).select()
+      error = retry.error
+    }
 
     if (error) {
       alert('Error adding goal: ' + error.message)
@@ -157,15 +226,64 @@ export default function GoalsPage() {
     }
 
     showToast(
-      `Set up "${createdTitle}" (Target: ${currencySymbol}${createdTargetNum.toFixed(2)}).`,
+      deadlineIso
+        ? `Set "${createdTitle}" (${currencySymbol}${createdTargetNum.toFixed(2)}) with a deadline.`
+        : `Set "${createdTitle}" (${currencySymbol}${createdTargetNum.toFixed(2)}) with no time limit.`,
       'Goal Created'
     )
 
     setNewTitle('')
     setNewTarget('')
     setNewIcon('🎯')
+    setHasTimeLimit(false)
+    setDurationMode('30d')
+    setCustomDeadlineDate(toDateInputValue(addDaysToIso(30)))
     setIsAddGoalOpen(false)
     await fetchGoals(user.id)
+  }
+
+  const handleExtendGoal = async (goal, daysToAdd) => {
+    if (!goal || !user) return
+    setExtendingGoalId(goal.id)
+
+    const baseDate = goal.deadline ? new Date(goal.deadline) : new Date()
+    const startMs = Math.max(Date.now(), Number.isNaN(baseDate.getTime()) ? Date.now() : baseDate.getTime())
+    const nextDeadline = new Date(startMs + daysToAdd * 24 * 60 * 60 * 1000).toISOString()
+
+    const { error } = await supabase
+      .from('goals')
+      .update({ deadline: nextDeadline })
+      .eq('id', goal.id)
+      .eq('user_id', user.id)
+
+    if (error) {
+      alert('Error extending goal: ' + error.message)
+    } else {
+      showToast(`Extended "${goal.title}" by +${daysToAdd}d.`, 'Deadline Extended')
+      await fetchGoals(user.id)
+    }
+
+    setExtendingGoalId(null)
+  }
+
+  const handleRemoveTimeLimit = async (goal) => {
+    if (!goal || !user) return
+    setExtendingGoalId(goal.id)
+
+    const { error } = await supabase
+      .from('goals')
+      .update({ deadline: null })
+      .eq('id', goal.id)
+      .eq('user_id', user.id)
+
+    if (error) {
+      alert('Error removing time limit: ' + error.message)
+    } else {
+      showToast(`"${goal.title}" is now open-ended.`, 'No Time Limit')
+      await fetchGoals(user.id)
+    }
+
+    setExtendingGoalId(null)
   }
 
   const activeAllocateGoal = goals.find((g) => g.id === selectedGoalId) || null
@@ -232,13 +350,11 @@ export default function GoalsPage() {
     }
   }
 
-  // Step 1 of double-confirm: opens confirmation prompt with goal details
   const requestDeleteGoal = (goal) => {
     if (!goal) return
     setGoalPendingDelete(goal)
   }
 
-  // Step 2 of double-confirm: executes deletion after explicit confirmation
   const confirmDeleteGoal = async () => {
     if (!user || !goalPendingDelete) return
 
@@ -340,6 +456,7 @@ export default function GoalsPage() {
 
   const totalSaved = goals.reduce((acc, g) => acc + Number(g.current || 0), 0)
   const totalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
+  const missedGoalCount = goals.filter((g) => getGoalState(g) === 'missed').length
   const overallPercentage =
     totalTarget > 0 ? Math.min(Math.round((totalSaved / totalTarget) * 100), 100) : 0
 
@@ -350,7 +467,7 @@ export default function GoalsPage() {
       }`}
     >
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <Link
             href="/"
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm transition-all ${
@@ -362,6 +479,13 @@ export default function GoalsPage() {
             <span>←</span>
             <span>Dashboard</span>
           </Link>
+
+          {missedGoalCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm">
+              <span>{missedGoalCount}</span>
+              <span>{missedGoalCount === 1 ? 'missed' : 'missed'}</span>
+            </span>
+          )}
         </div>
 
         <div className="flex justify-between items-start gap-3">
@@ -370,8 +494,8 @@ export default function GoalsPage() {
               Savings Goals
             </h1>
             <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-              {goals.length} active {goals.length === 1 ? 'goal' : 'goals'} · A little closer, every
-              day.
+              {goals.length} active {goals.length === 1 ? 'goal' : 'goals'}
+              {missedGoalCount > 0 ? ` · ${missedGoalCount} overdue` : ' · A little closer, every day.'}
             </p>
           </div>
 
@@ -441,7 +565,8 @@ export default function GoalsPage() {
             >
               <div
                 className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
-                  overallPercentage
+                  overallPercentage,
+                  false
                 )}`}
                 style={{ width: `${overallPercentage}%` }}
               />
@@ -481,28 +606,49 @@ export default function GoalsPage() {
               const rawPct = (Number(goal.current) / Number(goal.target)) * 100
               const percentage = Math.min(Math.round(rawPct), 100)
               const remaining = Math.max(Number(goal.target) - Number(goal.current), 0)
-              const barColorClass = getProgressBarColor(percentage)
-              const isCompleted = percentage >= 100
+              const goalState = getGoalState(goal)
+              const isMissed = goalState === 'missed'
+              const isCompleted = goalState === 'completed'
+              const barColorClass = getProgressBarColor(percentage, isMissed)
 
               return (
                 <div
                   key={goal.id}
-                  className={`rounded-3xl p-6 border shadow-sm space-y-4 transition-all duration-200 hover:shadow-md relative ${
-                    isDark
-                      ? 'bg-[#1e2723] border-gray-800 text-white'
-                      : 'bg-[#f7f4eb] border-[#ebe5d5] text-gray-900'
+                  className={`rounded-3xl p-5 sm:p-6 border shadow-sm space-y-3.5 transition-all duration-200 hover:shadow-md relative ${
+                    isMissed
+                      ? isDark
+                        ? 'bg-rose-950/35 border-rose-500/70 text-white'
+                        : 'bg-rose-50/90 border-rose-400 text-gray-900'
+                      : isDark
+                        ? 'bg-[#1e2723] border-gray-800 text-white'
+                        : 'bg-[#f7f4eb] border-[#ebe5d5] text-gray-900'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="text-2xl leading-none shrink-0">{goal.icon}</span>
-                      <h2
-                        className={`text-xl font-bold tracking-tight truncate ${
-                          isDark ? 'text-gray-100' : 'text-gray-800'
-                        }`}
-                      >
-                        {goal.title}
-                      </h2>
+                      <div className="min-w-0">
+                        <h2
+                          className={`text-lg sm:text-xl font-bold tracking-tight truncate ${
+                            isDark ? 'text-gray-100' : 'text-gray-800'
+                          }`}
+                        >
+                          {goal.title}
+                        </h2>
+                        <span
+                          className={`inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            isMissed
+                              ? 'bg-rose-600 text-white'
+                              : isCompleted
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                : isDark
+                                  ? 'bg-[#28342f] text-gray-300'
+                                  : 'bg-[#eae3d2] text-gray-700'
+                          }`}
+                        >
+                          {formatDeadlineLabel(goal.deadline)}
+                        </span>
+                      </div>
                     </div>
 
                     <button
@@ -515,6 +661,50 @@ export default function GoalsPage() {
                       ✕
                     </button>
                   </div>
+
+                  {isMissed && (
+                    <div
+                      className={`rounded-2xl p-3 border space-y-2 ${
+                        isDark
+                          ? 'bg-rose-950/60 border-rose-500/40 text-rose-100'
+                          : 'bg-white/90 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      <p className="text-[11px] font-semibold">
+                        Time limit passed — extend this goal?
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={extendingGoalId === goal.id}
+                          onClick={() => handleExtendGoal(goal, 7)}
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+                        >
+                          +7d
+                        </button>
+                        <button
+                          type="button"
+                          disabled={extendingGoalId === goal.id}
+                          onClick={() => handleExtendGoal(goal, 30)}
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-rose-700 text-white hover:bg-rose-800 cursor-pointer disabled:opacity-50"
+                        >
+                          +30d
+                        </button>
+                        <button
+                          type="button"
+                          disabled={extendingGoalId === goal.id}
+                          onClick={() => handleRemoveTimeLimit(goal)}
+                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                            isDark
+                              ? 'bg-[#28342f] text-gray-200 hover:bg-[#32423c]'
+                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          }`}
+                        >
+                          No limit
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div
                     className={`text-xs font-semibold tabular-nums ${
@@ -569,9 +759,11 @@ export default function GoalsPage() {
                         setIsAllocateOpen(true)
                       }}
                       className={`w-full py-3.5 rounded-2xl text-xs font-semibold shadow-md transition-all duration-200 hover:scale-[1.02] cursor-pointer ${
-                        isDark
-                          ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d] shadow-emerald-950/20'
-                          : 'bg-[#234232] text-white hover:bg-[#1a3327] shadow-emerald-950/10'
+                        isMissed
+                          ? 'bg-rose-600 text-white hover:bg-rose-700'
+                          : isDark
+                            ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d] shadow-emerald-950/20'
+                            : 'bg-[#234232] text-white hover:bg-[#1a3327] shadow-emerald-950/10'
                       }`}
                     >
                       Allocate / Add Funds
@@ -818,10 +1010,11 @@ export default function GoalsPage() {
         </div>
       )}
 
+      {/* Mobile-Friendly New Savings Goal Modal with Optional Time Limit */}
       {isAddGoalOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-4 ${
+            className={`w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-3xl p-5 sm:p-6 shadow-2xl border space-y-4 ${
               isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
@@ -840,23 +1033,23 @@ export default function GoalsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleAddGoal} className="space-y-4">
+            <form onSubmit={handleAddGoal} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-medium text-gray-400 mb-2">
                   Select Goal Icon
                 </label>
-                <div className="grid grid-cols-6 gap-2">
+                <div className="grid grid-cols-6 gap-1.5">
                   {GOAL_EMOJI_OPTIONS.map((emoji) => (
                     <button
                       key={emoji}
                       type="button"
                       onClick={() => setNewIcon(emoji)}
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center text-lg transition-all cursor-pointer ${
+                      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center text-lg transition-all cursor-pointer ${
                         newIcon === emoji
-                          ? 'bg-[#ccf244] text-black scale-110 shadow-md font-bold border-2 border-[#bce431]'
+                          ? 'bg-[#ccf244] text-black scale-105 shadow-md font-bold border-2 border-[#bce431]'
                           : isDark
-                          ? 'bg-[#151c19] hover:bg-[#28342f] text-white'
-                          : 'bg-[#f8f9f5] hover:bg-gray-200 text-gray-900'
+                            ? 'bg-[#151c19] hover:bg-[#28342f] text-white'
+                            : 'bg-[#f8f9f5] hover:bg-gray-200 text-gray-900'
                       }`}
                     >
                       {emoji}
@@ -897,7 +1090,89 @@ export default function GoalsPage() {
                 />
               </div>
 
-              <div className="pt-2">
+              {/* Optional Time Limit Toggle + Compact Mobile Chips */}
+              <div
+                className={`rounded-2xl p-3 border space-y-2.5 ${
+                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-[#ebe5d5]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold">Time limit (optional)</p>
+                    <p className="text-[10px] text-gray-400">
+                      Leave off for open-ended saving
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hasTimeLimit}
+                    onClick={() => setHasTimeLimit((prev) => !prev)}
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                      hasTimeLimit ? 'bg-[#234232]' : isDark ? 'bg-gray-700' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                        hasTimeLimit ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {hasTimeLimit && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {DURATION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          onClick={() => setDurationMode(preset.key)}
+                          className={`py-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                            durationMode === preset.key
+                              ? 'bg-[#ccf244] text-[#1a2e05]'
+                              : isDark
+                                ? 'bg-[#1e2723] text-gray-300'
+                                : 'bg-white text-gray-700 border border-gray-200'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setDurationMode('custom')}
+                        className={`py-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                          durationMode === 'custom'
+                            ? 'bg-[#ccf244] text-[#1a2e05]'
+                            : isDark
+                              ? 'bg-[#1e2723] text-gray-300'
+                              : 'bg-white text-gray-700 border border-gray-200'
+                        }`}
+                      >
+                        Custom
+                      </button>
+                    </div>
+
+                    {durationMode === 'custom' && (
+                      <input
+                        type="date"
+                        value={customDeadlineDate}
+                        min={toDateInputValue(new Date().toISOString())}
+                        onChange={(e) => setCustomDeadlineDate(e.target.value)}
+                        className={`w-full rounded-xl p-2.5 text-xs border focus:outline-none ${
+                          isDark
+                            ? 'bg-[#1e2723] border-gray-700 text-white'
+                            : 'bg-white border-gray-200 text-gray-900'
+                        }`}
+                        required
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-1">
                 <button
                   type="submit"
                   className={`w-full py-3.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
