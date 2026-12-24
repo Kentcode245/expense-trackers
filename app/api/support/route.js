@@ -185,13 +185,13 @@ function extractPlaceQuery(message) {
 }
 
 async function lookupLocationCandidates(query, context = {}) {
-  const apiKey = process.env.GEOAPIFY_API_KEY
+  const apiKey = process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
   if (!apiKey || !query) return []
 
   const params = new URLSearchParams({
     text: query,
     limit: '3',
-    apiKey,
+    apiKey, 
   })
 
   if (typeof context?.lat === 'number' && typeof context?.lng === 'number') {
