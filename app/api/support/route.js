@@ -61,13 +61,29 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371e3
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLon = ((lon2 - lon1) * Math.PI) / 180
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2)
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
 function extractPlaceQuery(message) {
   const cleaned = message
     .replace(
       /\b(ok|okay|please|can you|could you|help me|pin|save|add|mark|set)\b/gi,
       ' '
     )
-    .replace(/\b(location|spot|place|address|geofence|for me|at|in|here)\b/gi, ' ')
+    .replace(
+      /\b(location|spot|place|address|geofence|for me|near me|nearby|around me|at|in|here)\b/gi,
+      ' '
+    )
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -78,13 +94,19 @@ async function lookupLocationCandidates(query, context = {}) {
   const apiKey = process.env.GEOAPIFY_API_KEY || process.env.NEXT_PUBLIC_GEOAPIFY_API_KEY
   if (!apiKey || !query) return []
 
+  const hasUserCoords =
+    typeof context?.lat === 'number' &&
+    typeof context?.lng === 'number' &&
+    Number.isFinite(context.lat) &&
+    Number.isFinite(context.lng)
+
   const params = new URLSearchParams({
     text: query,
     limit: '5',
     apiKey,
   })
 
-  if (typeof context?.lat === 'number' && typeof context?.lng === 'number') {
+  if (hasUserCoords) {
     params.set('bias', `proximity:${context.lng},${context.lat}`)
   } else {
     params.set('filter', 'countrycode:my')
@@ -105,27 +127,39 @@ async function lookupLocationCandidates(query, context = {}) {
         const lat = Number(coords[1])
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
 
+        const distanceMeters = hasUserCoords
+          ? haversineMeters(context.lat, context.lng, lat, lng)
+          : null
+
         return {
           name: props.name || props.address_line1 || query,
           address: props.formatted || props.address_line2 || query,
           lat,
           lng,
+          distanceMeters,
         }
       })
       .filter(Boolean)
+      .sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity))
   } catch (err) {
     console.error('Geoapify lookup error:', err)
     return []
   }
 }
 
-async function buildPinLocationAction(message, context = {}) {
+async function buildPinLocationAction(message, context = {}, history = []) {
   const q = message.toLowerCase().trim()
   const isPinIntent =
     /\b(pin|geofence)\b.*\b(location|spot|place|address)?\b/i.test(q) ||
     /\b(pin\s+(?:this|it|my|a)?\s*(?:location|spot|place)?)\b/i.test(q)
 
-  if (!isPinIntent) return null
+  const lastRibbitMsg =
+    [...(Array.isArray(history) ? history : [])]
+      .reverse()
+      .find((m) => m?.role === 'ribbit')?.text || ''
+  const isFollowUpPlace = /which place name or address/i.test(lastRibbitMsg)
+
+  if (!isPinIntent && !isFollowUpPlace) return null
 
   const query = extractPlaceQuery(message)
   if (!query) {
@@ -396,7 +430,7 @@ export async function POST(req) {
       /\b(emergency fund|savings? goal)\b/i.test(cleanedMessage)
 
     const proposedAction = !isTaggedForApp
-      ? await buildPinLocationAction(cleanedMessage, context)
+      ? await buildPinLocationAction(cleanedMessage, context, history)
       : null
 
     let ribbit = isTaggedForApp
@@ -468,7 +502,7 @@ export async function POST(req) {
           ? 'Ribbit! 🐸 Which place name or address should I look up to pin? (You can also copy one via "Search on Google Maps".)'
           : `Ribbit! 🐸 I found ${proposedAction.candidates.length} match${
               proposedAction.candidates.length > 1 ? 'es' : ''
-            } for **${proposedAction.query}**—choose the address you want, tap **Pin** to confirm, or **Copy** to paste it yourself.`
+            } for ${proposedAction.query}—choose the address you want, tap Pin to confirm, or Copy to paste it yourself.`
     }
 
     if (mode === 'escalate') {

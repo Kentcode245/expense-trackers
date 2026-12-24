@@ -55,6 +55,8 @@ export default function RibbitWidget({
   const [loadingChat, setLoadingChat] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
   const [pinningKey, setPinningKey] = useState(null)
+  const [copiedKey, setCopiedKey] = useState(null)
+  const [userCoords, setUserCoords] = useState(null)
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
   const [canEscalate, setCanEscalate] = useState(false)
@@ -93,6 +95,18 @@ export default function RibbitWidget({
       y: Math.min(Math.max(8, y), maxY),
     }
   }
+
+  useEffect(() => {
+    if (!isGpsEnabled || typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setUserCoords(null)
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (p) => setUserCoords({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => setUserCoords(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    )
+  }, [isGpsEnabled, isOpen])
 
   useEffect(() => {
     const updateViewportAndBubble = () => {
@@ -194,7 +208,27 @@ export default function RibbitWidget({
     theme: isDark ? 'dark' : 'light',
     currency,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    ...(userCoords ? { lat: userCoords.lat, lng: userCoords.lng } : {}),
   })
+
+  const getDistanceLabel = (cand) => {
+    if (typeof cand.distanceMeters === 'number' && Number.isFinite(cand.distanceMeters)) {
+      return cand.distanceMeters < 1000
+        ? `${Math.round(cand.distanceMeters)} m away`
+        : `${(cand.distanceMeters / 1000).toFixed(1)} km away`
+    }
+    if (!userCoords || !Number.isFinite(cand.lat) || !Number.isFinite(cand.lng)) return null
+    const R = 6371e3
+    const dLat = ((cand.lat - userCoords.lat) * Math.PI) / 180
+    const dLon = ((cand.lng - userCoords.lng) * Math.PI) / 180
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((userCoords.lat * Math.PI) / 180) *
+        Math.cos((cand.lat * Math.PI) / 180) *
+        Math.sin(dLon / 2) ** 2
+    const meters = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    return meters < 1000 ? `${Math.round(meters)} m away` : `${(meters / 1000).toFixed(1)} km away`
+  }
 
   const handleSelectFaq = (faq) => {
     const now = Date.now()
@@ -260,7 +294,7 @@ export default function RibbitWidget({
           data.proposedAction.candidates.length > 0
             ? {
                 ...data.proposedAction,
-                state: 'pending', // 'pending' | 'pinned' | 'dismissed'
+                state: 'pending',
                 pinnedName: null,
               }
             : null
@@ -287,6 +321,29 @@ export default function RibbitWidget({
       setCanEscalate(true)
     } finally {
       setLoadingChat(false)
+    }
+  }
+
+  const handleCopyAddress = async (address, key) => {
+    if (!address) return
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(address)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = address
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      setCopiedKey(key)
+      onToast?.('Address copied. Paste it into the app or tap Pin.', 'Copied')
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800)
+    } catch {
+      onToast?.('Could not copy automatically—long-press the address.', 'Copy')
     }
   }
 
@@ -392,7 +449,6 @@ export default function RibbitWidget({
 
   return (
     <>
-      {/* Draggable Floating Ribbit Button */}
       {!isOpen && posReady && (
         <button
           type="button"
@@ -413,7 +469,6 @@ export default function RibbitWidget({
         </button>
       )}
 
-      {/* Chat Modal */}
       {isOpen && (
         <div
           style={{
@@ -440,7 +495,6 @@ export default function RibbitWidget({
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
-            {/* Header */}
             <div
               style={{
                 paddingTop: isFullScreen
@@ -495,7 +549,6 @@ export default function RibbitWidget({
               </div>
             </div>
 
-            {/* Quick FAQ Chips */}
             <div
               className={`shrink-0 px-3 py-2 border-b ${
                 isDark
@@ -525,7 +578,6 @@ export default function RibbitWidget({
               </div>
             </div>
 
-            {/* Messages */}
             <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-2.5">
               {messages.map((msg) => (
                 <div
@@ -550,7 +602,6 @@ export default function RibbitWidget({
                     {msg.text}
                   </div>
 
-                  {/* PIN_LOCATION Candidate Confirmation Card */}
                   {msg.role === 'ribbit' && msg.pinAction && (
                     <div
                       className={`mt-1.5 w-full max-w-[92%] rounded-2xl p-2.5 border space-y-2 ${
@@ -584,6 +635,7 @@ export default function RibbitWidget({
                             {msg.pinAction.candidates.map((cand, idx) => {
                               const rowKey = `${msg.id}-${idx}`
                               const busy = pinningKey === rowKey
+                              const distLabel = getDistanceLabel(cand)
                               return (
                                 <div
                                   key={rowKey}
@@ -593,24 +645,44 @@ export default function RibbitWidget({
                                       : 'bg-[#f8faf5] border-emerald-100'
                                   }`}
                                 >
-                                  <div className="min-w-0">
-                                    <p className="text-[11.5px] font-bold truncate">
-                                      {cand.name}
-                                    </p>
-                                    <p className="text-[10px] text-gray-400 truncate">
+                                  <div className="min-w-0 select-all">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <p className="text-[11.5px] font-bold truncate">
+                                        {cand.name}
+                                      </p>
+                                      {distLabel && (
+                                        <span className="shrink-0 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                          {distLabel}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[10px] text-gray-400 break-words">
                                       {cand.address}
                                     </p>
                                   </div>
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(pinningKey)}
-                                    onClick={() =>
-                                      handleConfirmPinCandidate(msg.id, cand, idx)
-                                    }
-                                    className="shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
-                                  >
-                                    {busy ? 'Pinning...' : 'Pin'}
-                                  </button>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyAddress(cand.address, rowKey)}
+                                      className={`px-2 py-1.5 rounded-lg text-[10.5px] font-semibold border cursor-pointer ${
+                                        isDark
+                                          ? 'bg-[#1e2723] border-gray-700 text-gray-200 hover:bg-[#28342f]'
+                                          : 'bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50'
+                                      }`}
+                                    >
+                                      {copiedKey === rowKey ? 'Copied!' : 'Copy'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(pinningKey)}
+                                      onClick={() =>
+                                        handleConfirmPinCandidate(msg.id, cand, idx)
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold bg-[#c4f24b] text-[#172814] hover:brightness-95 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {busy ? 'Pinning...' : 'Pin'}
+                                    </button>
+                                  </div>
                                 </div>
                               )
                             })}
@@ -638,7 +710,6 @@ export default function RibbitWidget({
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Escalation button */}
             {canEscalate && (
               <div className="shrink-0 px-3 pb-1.5">
                 <button
@@ -658,7 +729,6 @@ export default function RibbitWidget({
               </div>
             )}
 
-            {/* Input Composer */}
             <form
               onSubmit={handleAskRibbit}
               style={{
