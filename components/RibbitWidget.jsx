@@ -867,7 +867,7 @@ export default function RibbitWidget({
                                         </span>
                                       )}
                                     </div>
-                                    <p className="text-[10px] text-gray-400 break-words">
+                                    <p className="text-[10px] text-gray-400 wrap-break-word">
                                       {cand.address}
                                     </p>
                                   </div>
