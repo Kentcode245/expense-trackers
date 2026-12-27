@@ -10,6 +10,8 @@ import 'leaflet/dist/leaflet.css'
 const INITIAL_VISIBLE_SEARCH_RESULTS = 5
 const MAX_SEARCH_RESULTS = 10
 const INTERSECTION_STORAGE_PREFIX = 'frog_gps_intersecting_'
+const COOLDOWN_STORAGE_PREFIX = 'frog_gps_alert_cooldowns_'
+const ALERT_COOLDOWN_MS = 60_000
 const LAST_REAL_GPS_KEY = 'frog_last_real_gps'
 const TUTORIAL_TARGET_QUERY = 'IOI Mall Puchong'
 const TUTORIAL_PHASE_KEY = 'frog_tutorial_phase'
@@ -149,6 +151,34 @@ function writePersistedIntersectionMap(userId, mapObj) {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function readCooldownMap(userId) {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(`${COOLDOWN_STORAGE_PREFIX}${userId || 'guest'}`)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeCooldownMap(userId, mapObj) {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(
+      `${COOLDOWN_STORAGE_PREFIX}${userId || 'guest'}`,
+      JSON.stringify(mapObj)
+    )
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildLogExpenseUrl(spotName, category) {
+  return `/nearby?logExpense=1&spot=${encodeURIComponent(
+    spotName
+  )}&category=${encodeURIComponent(category || 'Food & drink')}`
 }
 
 function notifyAndroidGeofenceTransition(type, placeName, distanceMeters) {
@@ -469,6 +499,9 @@ function NearbyPlacesContent() {
   const [savingQuickExpense, setSavingQuickExpense] = useState(false)
 
   const intersectingStateRef = useRef({})
+  const cooldownMapRef = useRef({})
+  const lastAlertedTransitionRef = useRef({})
+  const consumedLaunchSpotRef = useRef(null)
   const nativeNotifiedInsideRef = useRef(new Set())
   const nativeNotifiedExitRef = useRef(new Set())
   const savedPlacesRef = useRef([])
@@ -503,6 +536,22 @@ function NearbyPlacesContent() {
   const step5FrameRef = useRef(null)
 
   const isCustomPinOpen = pinMode !== null
+
+  const canTriggerTransitionAlert = useCallback(
+    (key, type, { force = false } = {}) => {
+      const now = Date.now()
+      const cdKey = `${key}|${type}`
+      const lastMs = Number(cooldownMapRef.current[cdKey] || 0)
+      if (!force && now - lastMs < ALERT_COOLDOWN_MS) {
+        return false
+      }
+      cooldownMapRef.current[cdKey] = now
+      lastAlertedTransitionRef.current[key] = type
+      writeCooldownMap(user?.id, cooldownMapRef.current)
+      return true
+    },
+    [user?.id]
+  )
 
   useEffect(() => {
     tutorialActiveRef.current = tutorialActive
@@ -596,6 +645,10 @@ function NearbyPlacesContent() {
     const logFlag = searchParams.get('logExpense')
     if (logFlag || spotParam) {
       const cleanSpot = (spotParam || 'Pinned location').trim()
+      const launchKey = `${logFlag || ''}|${cleanSpot.toLowerCase()}`
+      if (consumedLaunchSpotRef.current === launchKey) return
+      consumedLaunchSpotRef.current = launchKey
+
       setQuickLogSpotName(cleanSpot)
       setQuickLogDesc(`Expense at ${cleanSpot}`)
       if (catParam) setQuickLogCategory(catParam)
@@ -604,6 +657,22 @@ function NearbyPlacesContent() {
       }
     }
   }, [searchParams])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handleOpenLog = (event) => {
+      const spot = String(event?.detail?.spot || 'Pinned location').trim()
+      const category = String(event?.detail?.category || 'Food & drink').trim()
+      consumedLaunchSpotRef.current = `1|${spot.toLowerCase()}`
+      setQuickLogSpotName(spot)
+      setQuickLogDesc(`Expense at ${spot}`)
+      setQuickLogCategory(category)
+      setQuickExpenseOpen(true)
+      smoothScrollToElement(quickExpenseFormRef.current, 'center')
+    }
+    window.addEventListener('frog-open-log', handleOpenLog)
+    return () => window.removeEventListener('frog-open-log', handleOpenLog)
+  }, [])
 
   useEffect(() => {
     savedPlacesRef.current = savedPlaces
@@ -761,20 +830,30 @@ function NearbyPlacesContent() {
         }
 
         if (firstMatchedPlace) {
+          const idStr = String(firstMatchedPlace.id)
           const spotName = firstMatchedPlace.place_name || 'pinned location'
+          const spotCat = firstMatchedPlace.category || 'Food & drink'
+          const sameAsLaunch =
+            consumedLaunchSpotRef.current &&
+            consumedLaunchSpotRef.current.endsWith(`|${spotName.toLowerCase()}`)
+          const alreadyEnter = lastAlertedTransitionRef.current[idStr] === 'enter'
+
           setQuickLogSpotName(spotName)
-          setQuickLogCategory(firstMatchedPlace.category || 'Food & drink')
+          setQuickLogCategory(spotCat)
           setQuickLogDesc(`Expense at ${spotName}`)
+
+          if (!sameAsLaunch && !alreadyEnter) {
+            canTriggerTransitionAlert(idStr, 'enter')
+          }
+
           setActivePrompt((prev) =>
-            prev?.type === 'enter' && String(prev?.place?.id) === String(firstMatchedPlace.id)
+            prev?.type === 'enter' && String(prev?.place?.id) === idStr
               ? prev
               : {
                   type: 'enter',
                   place: firstMatchedPlace,
                   distance: firstMatchedDist ?? 0,
-                  logUrl: `/nearby?logExpense=1&spot=${encodeURIComponent(
-                    spotName
-                  )}&category=${encodeURIComponent(firstMatchedPlace.category || 'Food & drink')}`,
+                  logUrl: buildLogExpenseUrl(spotName, spotCat),
                   timestamp: new Date().toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -786,7 +865,7 @@ function NearbyPlacesContent() {
         // Ignore bridge parse errors in browser
       }
     },
-    [user?.id, gpsEnabled]
+    [user?.id, gpsEnabled, canTriggerTransitionAlert]
   )
 
   const syncNativeExitedStates = useCallback(
@@ -837,16 +916,30 @@ function NearbyPlacesContent() {
         }
 
         if (firstExitedPlace) {
-          setQuickExpenseOpen(false)
-          setQuickLogSpotName('')
+          const idStr = String(firstExitedPlace.id)
+          const spotName = firstExitedPlace.place_name || 'pinned location'
+          const spotCat = firstExitedPlace.category || 'Food & drink'
+          const sameAsLaunch =
+            consumedLaunchSpotRef.current &&
+            consumedLaunchSpotRef.current.endsWith(`|${spotName.toLowerCase()}`)
+          const alreadyExit = lastAlertedTransitionRef.current[idStr] === 'exit'
+
+          setQuickLogSpotName(spotName)
+          setQuickLogCategory(spotCat)
+          setQuickLogDesc(`Expense at ${spotName}`)
+
+          if (!sameAsLaunch && !alreadyExit) {
+            canTriggerTransitionAlert(idStr, 'exit')
+          }
+
           setActivePrompt((prev) =>
-            prev?.type === 'exit' && String(prev?.place?.id) === String(firstExitedPlace.id)
+            prev?.type === 'exit' && String(prev?.place?.id) === idStr
               ? prev
               : {
                   type: 'exit',
                   place: firstExitedPlace,
                   distance: firstExitedDist,
-                  logUrl: null,
+                  logUrl: buildLogExpenseUrl(spotName, spotCat),
                   timestamp: new Date().toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -858,12 +951,13 @@ function NearbyPlacesContent() {
         // Ignore bridge parse errors in browser
       }
     },
-    [user?.id, gpsEnabled]
+    [user?.id, gpsEnabled, canTriggerTransitionAlert]
   )
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     intersectingStateRef.current = readPersistedIntersectionMap(user?.id)
+    cooldownMapRef.current = readCooldownMap(user?.id)
     const savedTheme =
       localStorage.getItem(getThemeKey(user?.id)) ||
       localStorage.getItem('app_theme') ||
@@ -879,6 +973,7 @@ function NearbyPlacesContent() {
     if (typeof window === 'undefined') return
     const syncPrefs = () => {
       intersectingStateRef.current = readPersistedIntersectionMap(user?.id)
+      cooldownMapRef.current = readCooldownMap(user?.id)
       setGpsEnabled(readGpsPreference(user?.id))
       setRadiusMeters(readGpsRadiusPreference(user?.id))
       setTheme(
@@ -1007,6 +1102,7 @@ function NearbyPlacesContent() {
       if (session) {
         setUser(session.user)
         intersectingStateRef.current = readPersistedIntersectionMap(session.user.id)
+        cooldownMapRef.current = readCooldownMap(session.user.id)
         const userTheme =
           localStorage.getItem(getThemeKey(session.user.id)) ||
           localStorage.getItem('app_theme') ||
@@ -1065,17 +1161,18 @@ function NearbyPlacesContent() {
 
         const wasIntersecting = Boolean(prevState)
         const spotName = place.place_name || 'pinned location'
+        const spotCat = place.category || 'Food & drink'
 
         if (intersecting && !wasIntersecting) {
           intersectingStateRef.current[key] = true
           nativeNotifiedExitRef.current.delete(key)
           changed = true
-          const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
-            spotName
-          )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
 
+          if (!canTriggerTransitionAlert(key, 'enter')) continue
+
+          const logUrl = buildLogExpenseUrl(spotName, spotCat)
           setQuickLogSpotName(spotName)
-          setQuickLogCategory(place.category || 'Food & drink')
+          setQuickLogCategory(spotCat)
           setQuickLogDesc(`Expense at ${spotName}`)
 
           setActivePrompt({
@@ -1087,23 +1184,31 @@ function NearbyPlacesContent() {
           })
 
           if (!nativeNotifiedInsideRef.current.has(key)) {
+            nativeNotifiedInsideRef.current.add(key)
             notifyAndroidGeofenceTransition('enter', spotName, distanceMeters)
           }
         } else if (!intersecting && wasIntersecting) {
           intersectingStateRef.current[key] = false
           nativeNotifiedInsideRef.current.delete(key)
           changed = true
-          setQuickExpenseOpen(false)
-          setQuickLogSpotName('')
+
+          if (!canTriggerTransitionAlert(key, 'exit')) continue
+
+          const logUrl = buildLogExpenseUrl(spotName, spotCat)
+          setQuickLogSpotName(spotName)
+          setQuickLogCategory(spotCat)
+          setQuickLogDesc(`Expense at ${spotName}`)
+
           setActivePrompt({
             type: 'exit',
             place,
             distance: distanceMeters,
-            logUrl: null,
+            logUrl,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           })
 
           if (!nativeNotifiedExitRef.current.has(key)) {
+            nativeNotifiedExitRef.current.add(key)
             notifyAndroidGeofenceTransition('exit', spotName, distanceMeters)
           }
         }
@@ -1120,7 +1225,7 @@ function NearbyPlacesContent() {
         writePersistedIntersectionMap(user?.id, intersectingStateRef.current)
       }
     },
-    [user?.id]
+    [user?.id, canTriggerTransitionAlert]
   )
 
   useEffect(() => {
@@ -1171,9 +1276,22 @@ function NearbyPlacesContent() {
       }
     }
 
+    const nativeFix = window.__frogNativeFix
+    if (nativeFix && Number.isFinite(nativeFix.lat) && Number.isFinite(nativeFix.lng)) {
+      applyPosition({ coords: { latitude: nativeFix.lat, longitude: nativeFix.lng } })
+    }
+
+    const onNativeGps = (event) => {
+      const detail = event?.detail
+      if (detail && Number.isFinite(detail.lat) && Number.isFinite(detail.lng)) {
+        applyPosition({ coords: { latitude: detail.lat, longitude: detail.lng } })
+      }
+    }
+    window.addEventListener('frog-native-gps', onNativeGps)
+
     navigator.geolocation.getCurrentPosition(applyPosition, handleGpsError, {
       enableHighAccuracy: true,
-      maximumAge: 0,
+      maximumAge: 3000,
       timeout: 10000,
     })
 
@@ -1184,6 +1302,7 @@ function NearbyPlacesContent() {
     })
 
     return () => {
+      window.removeEventListener('frog-native-gps', onNativeGps)
       navigator.geolocation.clearWatch(watchId)
     }
   }, [gpsEnabled, evaluateGeofences])
@@ -1702,19 +1821,21 @@ function NearbyPlacesContent() {
           longitude: spotLng,
           radius_meters: defaultRadius,
         }
+        const spotCat = place.category || 'Food & drink'
         setQuickLogSpotName(place.name)
-        setQuickLogCategory(place.category || 'Food & drink')
+        setQuickLogCategory(spotCat)
         setQuickLogDesc(`Expense at ${place.name}`)
         setActivePrompt({
           type: 'enter',
           place: insertedPlace,
           distance: distanceMeters,
-          logUrl: `/nearby?logExpense=1&spot=${encodeURIComponent(
-            place.name
-          )}&category=${encodeURIComponent(place.category || 'Food & drink')}`,
+          logUrl: buildLogExpenseUrl(place.name, spotCat),
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         })
-        notifyAndroidGeofenceTransition('enter', place.name, distanceMeters)
+        if (canTriggerTransitionAlert(key, 'enter')) {
+          nativeNotifiedInsideRef.current.add(key)
+          notifyAndroidGeofenceTransition('enter', place.name, distanceMeters)
+        }
       }
     }
 
@@ -1756,6 +1877,7 @@ function NearbyPlacesContent() {
     const nextActive = !isPlaceActive(place)
     const idKey = String(place.id)
     const spotName = place.place_name || 'pinned location'
+    const spotCat = place.category || 'Food & drink'
     const hasFix = gpsEnabled && hasGpsFixRef.current
     const refLat = Number(latestCoordsRef.current?.lat)
     const refLng = Number(latestCoordsRef.current?.lng)
@@ -1798,20 +1920,19 @@ function NearbyPlacesContent() {
       nativeNotifiedInsideRef.current.delete(idKey)
       writePersistedIntersectionMap(user.id, intersectingStateRef.current)
 
-      if (quickLogSpotName === spotName) {
-        setQuickExpenseOpen(false)
-        setQuickLogSpotName('')
-      }
-
       if (wasInside) {
+        setQuickLogSpotName(spotName)
+        setQuickLogCategory(spotCat)
+        setQuickLogDesc(`Expense at ${spotName}`)
         setActivePrompt({
           type: 'exit',
           place,
           distance: exitDist,
-          logUrl: null,
+          logUrl: buildLogExpenseUrl(spotName, spotCat),
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         })
-        if (!hasNativeBridge) {
+        if (!hasNativeBridge && canTriggerTransitionAlert(idKey, 'exit')) {
+          nativeNotifiedExitRef.current.add(idKey)
           notifyAndroidGeofenceTransition('exit', spotName, exitDist)
         }
       } else if (activePrompt?.place?.id === place.id) {
@@ -1824,20 +1945,18 @@ function NearbyPlacesContent() {
 
       if (intersecting) {
         nativeNotifiedExitRef.current.delete(idKey)
-        const logUrl = `/nearby?logExpense=1&spot=${encodeURIComponent(
-          spotName
-        )}&category=${encodeURIComponent(place.category || 'Food & drink')}`
         setQuickLogSpotName(spotName)
-        setQuickLogCategory(place.category || 'Food & drink')
+        setQuickLogCategory(spotCat)
         setQuickLogDesc(`Expense at ${spotName}`)
         setActivePrompt({
           type: 'enter',
           place,
           distance: distanceMeters,
-          logUrl,
+          logUrl: buildLogExpenseUrl(spotName, spotCat),
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         })
-        if (!hasNativeBridge) {
+        if (!hasNativeBridge && canTriggerTransitionAlert(idKey, 'enter')) {
+          nativeNotifiedInsideRef.current.add(idKey)
           notifyAndroidGeofenceTransition('enter', spotName, distanceMeters)
         }
       }
@@ -2086,9 +2205,13 @@ function NearbyPlacesContent() {
     if (!error) {
       const idStr = String(savedId)
       delete intersectingStateRef.current[idStr]
+      delete lastAlertedTransitionRef.current[idStr]
+      delete cooldownMapRef.current[`${idStr}|enter`]
+      delete cooldownMapRef.current[`${idStr}|exit`]
       nativeNotifiedInsideRef.current.delete(idStr)
       nativeNotifiedExitRef.current.delete(idStr)
       writePersistedIntersectionMap(user.id, intersectingStateRef.current)
+      writeCooldownMap(user.id, cooldownMapRef.current)
       setStatusMsg(`Removed "${placeName}" from pinned places`)
       await fetchSavedPlaces(user.id, user.email)
       if (tutorialActive && tutorialStep === 7) {
@@ -2392,24 +2515,24 @@ function NearbyPlacesContent() {
               <p className="text-sm font-bold wrap-break-words">
                 {activePrompt.type === 'enter'
                   ? `You are in ${activePrompt.place.place_name} (${activePrompt.distance} m) — remember to log your expense!`
-                  : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m).`}
+                  : `You left ${activePrompt.place.place_name} (${activePrompt.distance} m) — remember to log your expense!`}
               </p>
               <div className="flex gap-2">
-                {activePrompt.type === 'enter' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const spotName = activePrompt.place.place_name || 'pinned location'
-                      setQuickLogSpotName(spotName)
-                      setQuickLogCategory(activePrompt.place.category || 'Food & drink')
-                      setQuickLogDesc(`Expense at ${spotName}`)
-                      setQuickExpenseOpen(true)
-                    }}
-                    className="flex-1 text-center py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer whitespace-nowrap"
-                  >
-                    Log expense here
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const spotName = activePrompt.place.place_name || 'pinned location'
+                    const spotCat = activePrompt.place.category || 'Food & drink'
+                    setQuickLogSpotName(spotName)
+                    setQuickLogCategory(spotCat)
+                    setQuickLogDesc(`Expense at ${spotName}`)
+                    setQuickExpenseOpen(true)
+                    smoothScrollToElement(quickExpenseFormRef.current, 'center')
+                  }}
+                  className="flex-1 text-center py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1c2a23] text-[#ccf244] cursor-pointer whitespace-nowrap"
+                >
+                  Log expense here
+                </button>
                 <button
                   type="button"
                   onClick={() => setActivePrompt(null)}
