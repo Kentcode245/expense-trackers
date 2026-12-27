@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import FirstTimeTutorial from '@/components/FirstTimeTutorial'
 import 'leaflet/dist/leaflet.css'
+import 'maplibre-gl/dist/maplibre-gl.css'
 
 const INITIAL_VISIBLE_SEARCH_RESULTS = 5
 const MAX_SEARCH_RESULTS = 10
@@ -185,6 +186,8 @@ function notifyAndroidGeofenceTransition(type, placeName, distanceMeters) {
   if (typeof window === 'undefined') return
   const bridge = window.AndroidApp
   if (!bridge || typeof bridge.showNotification !== 'function') return
+  // Android already alerts (with the right account) when this account has notifications on
+  if (window.__frogEmail && bridge.isAccountNotificationsEnabled?.(window.__frogEmail)) return
   const distText = Number.isFinite(distanceMeters) ? ` (${distanceMeters}m)` : ''
   const message =
     type === 'enter'
@@ -532,6 +535,7 @@ function NearbyPlacesContent() {
   const mapInstanceRef = useRef(null)
   const layersGroupRef = useRef(null)
   const leafletRef = useRef(null)
+  const vectorLayerRef = useRef(null)
   const step4FrameRef = useRef(null)
   const step5FrameRef = useRef(null)
 
@@ -1094,6 +1098,44 @@ function NearbyPlacesContent() {
     [syncNativeInsideStates, syncNativeExitedStates]
   )
 
+  // Remember each account's session so a notification can switch to it
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      const email = session?.user?.email?.toLowerCase()
+      if (!email) return
+      window.__frogEmail = email
+      window.AndroidApp?.setActiveAccountEmail?.(email)
+      const saved = JSON.parse(localStorage.getItem('frog_saved_sessions') || '{}')
+      saved[email] = {
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+      }
+      localStorage.setItem('frog_saved_sessions', JSON.stringify(saved))
+    })
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  // Opened from a pin notification: switch to the account that owns the pin
+  useEffect(() => {
+    const target = searchParams.get('account')?.toLowerCase()
+    if (!target) return
+    async function switchAccount() {
+      const { data } = await supabase.auth.getSession()
+      if (data.session?.user?.email?.toLowerCase() === target) return
+      const saved = JSON.parse(localStorage.getItem('frog_saved_sessions') || '{}')[target]
+      if (saved) {
+        const { error } = await supabase.auth.setSession(saved)
+        if (!error) {
+          window.location.reload()
+          return
+        }
+      }
+      setQuickExpenseOpen(false)
+      window.alert(`This pin belongs to ${target}. Please log in to that account.`)
+    }
+    switchAccount()
+  }, [searchParams])
+
   useEffect(() => {
     async function initSession() {
       const {
@@ -1491,6 +1533,19 @@ function NearbyPlacesContent() {
 
       if (!leafletRef.current) {
         const L = (await import('leaflet')).default
+
+        // Vector basemap. If it fails to load, the raster tiles below are used.
+        try {
+          const { setWorkerUrl } = await import('maplibre-gl')
+          const { maplibreGL } = await import('@maplibre/maplibre-gl-leaflet')
+          setWorkerUrl(
+            new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).toString()
+          )
+          vectorLayerRef.current = maplibreGL
+        } catch (err) {
+          console.error('Vector map failed to load:', err)
+        }
+
         leafletRef.current = L
       }
 
@@ -1511,14 +1566,27 @@ function NearbyPlacesContent() {
           boxZoom: true,
           keyboard: true,
           zoomControl: true,
+          maxZoom: 20,
         }).setView([coords.lat, coords.lng], 16)
 
-        L.tileLayer(tileUrl, {
-          attribution: apiKey
-            ? 'Powered by <a href="https://www.geoapify.com/">Geoapify</a> | &copy; OpenStreetMap'
-            : '&copy; OpenStreetMap contributors',
-          maxZoom: 20,
-        }).addTo(mapInstanceRef.current)
+        // MapLibre v6 needs WebGL2; older devices keep the raster map
+        const hasWebGL2 = Boolean(document.createElement('canvas').getContext('webgl2'))
+
+        if (vectorLayerRef.current && hasWebGL2) {
+          vectorLayerRef
+            .current({ style: 'https://tiles.openfreemap.org/styles/liberty' })
+            .addTo(mapInstanceRef.current)
+          mapInstanceRef.current.attributionControl.addAttribution(
+            'Search and routing by <a href="https://www.geoapify.com/">Geoapify</a>'
+          )
+        } else {
+          L.tileLayer(tileUrl, {
+            attribution: apiKey
+              ? 'Powered by <a href="https://www.geoapify.com/">Geoapify</a> | &copy; OpenStreetMap'
+              : '&copy; OpenStreetMap contributors',
+            maxZoom: 20,
+          }).addTo(mapInstanceRef.current)
+        }
 
         mapInstanceRef.current.on('movestart', () => {
           userMovedMapRef.current = true
