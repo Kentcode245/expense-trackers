@@ -45,6 +45,20 @@ Once you flip these once, they usually stick across updates—and if anything st
   },
 ]
 
+function renderRibbitText(text = '') {
+  const parts = String(text).split(/(\*\*\*[^*\n]+\*\*\*)/g)
+  return parts.map((part, i) => {
+    if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
+      return (
+        <strong key={i} className="font-bold italic">
+          {part.slice(3, -3)}
+        </strong>
+      )
+    }
+    return <span key={i}>{part}</span>
+  })
+}
+
 export default function RibbitWidget({
   user,
   displayName = 'User',
@@ -704,7 +718,7 @@ export default function RibbitWidget({
                         : 'bg-white text-gray-800 border border-emerald-100 rounded-bl-md shadow-xs'
                     }`}
                   >
-                    {msg.text}
+                    {msg.role === 'ribbit' ? renderRibbitText(msg.text) : msg.text}
                   </div>
 
                   {msg.role === 'ribbit' && msg.goalAction && (

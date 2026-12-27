@@ -15,12 +15,12 @@ const REDIRECT_REPLY =
 
 const RIBBIT_COMMANDS_HELP = `Ribbit! 🐸 Here are the commands and features I can actually help you with:
 
-• /ribbit — Show this exact list of commands & features
-• Savings goal for <name> — Propose a savings goal card (asks for target amount & optional 7d/30d/90d/custom/no limit)
-• Pin <place name> — Look up top matches with distance so you can tap Pin or Copy (e.g. "Pin McDonald's Bandar Puteri")
-• 1-week / 1-month budget plan — Sketch a rough 7-day or 30-day spending outline (you log it yourself)
-• Quick FAQ fixes — Notifications, Light/Dark mode, Can't log in, and Google Maps search
-• Report a bug or suggestion to the developer: end your message with (for FroggyBank) — e.g. "Add CSV export (for FroggyBank)"
+• ***/ribbit*** — Show this exact list of commands & features
+• ***Savings goal for <name>*** — Propose a savings goal card (asks for target amount & optional 7d/30d/90d/custom/no limit)
+• ***Pin <place name>*** — Look up top matches with distance so you can tap Pin or Copy (e.g. "Pin McDonald's Bandar Puteri")
+• ***1-week / 1-month budget plan*** — Sketch a rough 7-day or 30-day spending outline (you log it yourself)
+• ***Quick FAQ fixes*** — Notifications, Light/Dark mode, Can't log in, and Google Maps search
+• ***Report a bug or suggestion to the developer***: end your message with (for FroggyBank) — e.g. "Add CSV export (for FroggyBank)"
 
 Note: I can't edit app code or change settings directly, and savings goals/pins only save after you tap confirm in the card.`
 
