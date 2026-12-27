@@ -286,10 +286,10 @@ function SpendingSummaryContent() {
     >
       <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
         <header className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
               href="/"
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm shrink-0 transition-all ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-semibold shadow-sm shrink-0 whitespace-nowrap transition-all ${
                 isDark
                   ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
                   : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
@@ -299,11 +299,11 @@ function SpendingSummaryContent() {
               <span>←</span>
               <span>Dashboard</span>
             </Link>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-semibold tracking-tight whitespace-nowrap">
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-sm sm:text-base font-bold tracking-tight truncate">
                 Monthly spending
               </h1>
-              <p className="text-xs text-gray-400 whitespace-nowrap">
+              <p className="text-[11px] text-gray-400 whitespace-nowrap">
                 {effectiveMonthLabel} · {currency}
               </p>
             </div>
@@ -313,7 +313,7 @@ function SpendingSummaryContent() {
             value={currency}
             onChange={(e) => setCurrency(e.target.value)}
             aria-label="Select display currency"
-            className={`px-3 py-2 rounded-2xl text-xs font-semibold border shadow-sm focus:outline-none cursor-pointer shrink-0 ${
+            className={`px-2.5 py-2 rounded-2xl text-xs font-semibold border shadow-sm focus:outline-none cursor-pointer shrink-0 ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-gray-200'
                 : 'bg-white border-gray-100 text-gray-700'

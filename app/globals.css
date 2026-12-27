@@ -39,3 +39,8 @@ body {
 .animate-pulse-subtle {
   animation: pulseSubtle 2.6s ease-in-out infinite;
 }
+
+.leaflet-container .leaflet-control-attribution {
+  font-size: 9px;
+  line-height: 1.2;
+}
