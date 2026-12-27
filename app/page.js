@@ -2204,17 +2204,36 @@ export default function Home() {
         onPinLocation={async (candidate) => {
           if (!user?.id) throw new Error('Please sign in first.')
           const { error } = await supabase.from('saved_places').insert([
-         {
-            user_id: user.id,
-            place_name: candidate.name,
-           category: 'Food & drink',
-            latitude: candidate.lat,
-           longitude: candidate.lng,
-            radius_meters: 60,
-         },
-       ])
+            {
+              user_id: user.id,
+              place_name: candidate.name,
+              category: 'Food & drink',
+              latitude: candidate.lat,
+              longitude: candidate.lng,
+              radius_meters: 60,
+            },
+          ])
           if (error) throw new Error(error.message)
-       await fetchSavedPlaces(user.id)
+          await fetchSavedPlaces(user.id)
+        }}
+        onCreateGoal={async ({ title, icon, target, deadline }) => {
+          if (!user?.id) throw new Error('Please sign in first.')
+          const payload = {
+            user_id: user.id,
+            title,
+            icon: icon || '🎯',
+            current: 0,
+            target,
+            deadline,
+          }
+          let { error } = await supabase.from('goals').insert([payload])
+          if (error && /deadline/i.test(error.message)) {
+            const { deadline: _omit, ...fallbackPayload } = payload
+            const retry = await supabase.from('goals').insert([fallbackPayload])
+            error = retry.error
+          }
+          if (error) throw new Error(error.message)
+          await fetchGoals(user.id)
         }}
       />
     </div>

@@ -6,6 +6,12 @@ const RIBBIT_AVATAR = '/frog_logo_512.png'
 
 const FAQ_ITEMS = [
   {
+    id: 'commands',
+    label: '/ribbit',
+    question: '/ribbit',
+    answer: null,
+  },
+  {
     id: 'notifications',
     label: 'No notifications',
     question: 'Why am I not getting notifications?',
@@ -47,6 +53,7 @@ export default function RibbitWidget({
   isGpsEnabled = false,
   isPushEnabled = false,
   onPinLocation,
+  onCreateGoal,
   onToast,
 }) {
   const [isOpen, setIsOpen] = useState(false)
@@ -56,6 +63,8 @@ export default function RibbitWidget({
   const [sendingEmail, setSendingEmail] = useState(false)
   const [pinningKey, setPinningKey] = useState(null)
   const [copiedKey, setCopiedKey] = useState(null)
+  const [goalDrafts, setGoalDrafts] = useState({})
+  const [creatingGoalMsgId, setCreatingGoalMsgId] = useState(null)
   const [userCoords, setUserCoords] = useState(null)
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
@@ -65,7 +74,7 @@ export default function RibbitWidget({
     {
       id: 'welcome',
       role: 'ribbit',
-      text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Tap a Quick FAQ above for instant fixes, or just chat with me! To report a bug or share an idea, end your message with "for FroggyBank".',
+      text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).',
     },
   ])
 
@@ -230,31 +239,10 @@ export default function RibbitWidget({
     return meters < 1000 ? `${Math.round(meters)} m away` : `${(meters / 1000).toFixed(1)} km away`
   }
 
-  const handleSelectFaq = (faq) => {
-    const now = Date.now()
-    const questionId = `faq-q-${now}`
-    pendingScrollIdRef.current = questionId
-    setMessages((prev) => [
-      ...prev,
-      { id: questionId, role: 'user', text: faq.question },
-      { id: `faq-a-${now + 1}`, role: 'ribbit', text: faq.answer },
-    ])
-    setLastMessage(faq.question)
-    setLastReply(faq.answer)
-    setCanEscalate(true)
-    setCasualCount(0)
-  }
-
-  const handleAskRibbit = async (e) => {
-    e.preventDefault()
-    const trimmed = input.trim()
-    if (!trimmed || loadingChat) return
-
+  const sendPrompt = async (trimmed, historySlice) => {
     const userMsg = { id: `u-${Date.now()}`, role: 'user', text: trimmed }
-    const historyToSend = messages.slice(-6)
     setMessages((prev) => [...prev, userMsg])
     setLastMessage(trimmed)
-    setInput('')
     setLoadingChat(true)
 
     try {
@@ -263,7 +251,7 @@ export default function RibbitWidget({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: trimmed,
-          history: historyToSend,
+          history: historySlice,
           mode: 'chat',
           userEmail: user?.email || '',
           userName: displayName,
@@ -299,6 +287,15 @@ export default function RibbitWidget({
               }
             : null
 
+        const goalAction =
+          data.proposedAction?.kind === 'CREATE_GOAL' &&
+          data.proposedAction?.status === 'ready_to_confirm'
+            ? {
+                ...data.proposedAction,
+                state: 'pending',
+              }
+            : null
+
         setMessages((prev) => [
           ...prev,
           {
@@ -306,6 +303,7 @@ export default function RibbitWidget({
             role: 'ribbit',
             text: data.reply,
             pinAction,
+            goalAction,
           },
         ])
       }
@@ -322,6 +320,113 @@ export default function RibbitWidget({
     } finally {
       setLoadingChat(false)
     }
+  }
+
+  const handleSelectFaq = async (faq) => {
+    if (faq.answer === null) {
+      await sendPrompt(faq.question, messages.slice(-6))
+      return
+    }
+    const now = Date.now()
+    const questionId = `faq-q-${now}`
+    pendingScrollIdRef.current = questionId
+    setMessages((prev) => [
+      ...prev,
+      { id: questionId, role: 'user', text: faq.question },
+      { id: `faq-a-${now + 1}`, role: 'ribbit', text: faq.answer },
+    ])
+    setLastMessage(faq.question)
+    setLastReply(faq.answer)
+    setCanEscalate(true)
+    setCasualCount(0)
+  }
+
+  const handleAskRibbit = async (e) => {
+    e.preventDefault()
+    const trimmed = input.trim()
+    if (!trimmed || loadingChat) return
+    const historyToSend = messages.slice(-6)
+    setInput('')
+    await sendPrompt(trimmed, historyToSend)
+  }
+
+  const getGoalDraft = (msg) =>
+    goalDrafts[msg.id] || {
+      title: msg.goalAction?.title || 'New Goal',
+      icon: msg.goalAction?.icon || '🎯',
+      target: msg.goalAction?.targetAmount ? String(msg.goalAction.targetAmount) : '',
+      hasTimeLimit: Boolean(msg.goalAction?.hasTimeLimit),
+      durationMode: msg.goalAction?.durationMode || '30d',
+      customDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+    }
+
+  const updateGoalDraft = (msgId, msg, patch) => {
+    setGoalDrafts((prev) => ({
+      ...prev,
+      [msgId]: { ...getGoalDraft(msg), ...patch },
+    }))
+  }
+
+  const handleConfirmCreateGoal = async (msg) => {
+    if (!msg?.goalAction || creatingGoalMsgId) return
+    const draft = getGoalDraft(msg)
+    const targetNum = parseFloat(draft.target)
+    if (!Number.isFinite(targetNum) || targetNum <= 0) {
+      onToast?.('Enter a target amount greater than 0.', 'Missing Amount')
+      return
+    }
+
+    let deadline = null
+    if (draft.hasTimeLimit) {
+      if (draft.durationMode === 'custom' && draft.customDate) {
+        deadline = new Date(`${draft.customDate}T23:59:59`).toISOString()
+      } else {
+        const days = draft.durationMode === '7d' ? 7 : draft.durationMode === '90d' ? 90 : 30
+        deadline = new Date(Date.now() + days * 86400000).toISOString()
+      }
+    }
+
+    setCreatingGoalMsgId(msg.id)
+    try {
+      if (typeof onCreateGoal === 'function') {
+        await onCreateGoal({
+          title: draft.title.trim() || msg.goalAction.title,
+          icon: draft.icon || '🎯',
+          target: targetNum,
+          deadline,
+        })
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id && m.goalAction
+            ? {
+                ...m,
+                goalAction: {
+                  ...m.goalAction,
+                  state: 'created',
+                  title: draft.title.trim() || m.goalAction.title,
+                  targetAmount: targetNum,
+                },
+              }
+            : m
+        )
+      )
+      onToast?.(`Created "${draft.title}" (${currency} ${targetNum.toFixed(2)}).`, 'Goal Created')
+    } catch (err) {
+      onToast?.(err?.message || 'Could not create goal.', 'Error')
+    } finally {
+      setCreatingGoalMsgId(null)
+    }
+  }
+
+  const handleDismissGoalAction = (msgId) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.goalAction
+          ? { ...m, goalAction: { ...m.goalAction, state: 'dismissed' } }
+          : m
+      )
+    )
   }
 
   const handleCopyAddress = async (address, key) => {
@@ -602,6 +707,112 @@ export default function RibbitWidget({
                     {msg.text}
                   </div>
 
+                  {msg.role === 'ribbit' && msg.goalAction && (
+                    <div
+                      className={`mt-1.5 w-full max-w-[92%] rounded-2xl p-2.5 border space-y-2 ${
+                        isDark
+                          ? 'bg-[#1b2420] border-emerald-900/70'
+                          : 'bg-white border-emerald-200 shadow-xs'
+                      }`}
+                    >
+                      {msg.goalAction.state === 'created' ? (
+                        <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
+                          Created {msg.goalAction.title} 🎯
+                        </p>
+                      ) : msg.goalAction.state === 'dismissed' ? (
+                        <p className="text-[11px] text-gray-400">Goal draft dismissed.</p>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                              Confirm goal · {msg.goalAction.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDismissGoalAction(msg.id)}
+                              className="text-[10px] font-semibold text-gray-400 hover:text-gray-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+
+                          <input
+                            type="number"
+                            min="1"
+                            step="0.01"
+                            placeholder={`Target amount (${currency})`}
+                            value={getGoalDraft(msg).target}
+                            onChange={(e) =>
+                              updateGoalDraft(msg.id, msg, { target: e.target.value })
+                            }
+                            className={`w-full rounded-xl px-2.5 py-1.5 text-xs border outline-none ${
+                              isDark
+                                ? 'bg-[#151c19] border-gray-700 text-white'
+                                : 'bg-[#f8faf5] border-emerald-200 text-gray-900'
+                            }`}
+                          />
+
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span>Time limit (optional)</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateGoalDraft(msg.id, msg, {
+                                  hasTimeLimit: !getGoalDraft(msg).hasTimeLimit,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-900 cursor-pointer"
+                            >
+                              {getGoalDraft(msg).hasTimeLimit ? 'Enabled' : 'No limit'}
+                            </button>
+                          </div>
+
+                          {getGoalDraft(msg).hasTimeLimit && (
+                            <div className="grid grid-cols-4 gap-1">
+                              {['7d', '30d', '90d', 'custom'].map((mode) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  onClick={() =>
+                                    updateGoalDraft(msg.id, msg, { durationMode: mode })
+                                  }
+                                  className={`py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                                    getGoalDraft(msg).durationMode === mode
+                                      ? 'bg-[#c4f24b] text-[#172814]'
+                                      : 'bg-gray-100 text-gray-700'
+                                  }`}
+                                >
+                                  {mode === 'custom' ? 'Custom' : mode}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {getGoalDraft(msg).hasTimeLimit &&
+                            getGoalDraft(msg).durationMode === 'custom' && (
+                              <input
+                                type="date"
+                                value={getGoalDraft(msg).customDate}
+                                onChange={(e) =>
+                                  updateGoalDraft(msg.id, msg, { customDate: e.target.value })
+                                }
+                                className="w-full rounded-xl px-2.5 py-1 text-xs border"
+                              />
+                            )}
+
+                          <button
+                            type="button"
+                            disabled={creatingGoalMsgId === msg.id}
+                            onClick={() => handleConfirmCreateGoal(msg)}
+                            className="w-full py-1.5 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer disabled:opacity-50"
+                          >
+                            {creatingGoalMsgId === msg.id ? 'Creating...' : 'Create Goal'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
                   {msg.role === 'ribbit' && msg.pinAction && (
                     <div
                       className={`mt-1.5 w-full max-w-[92%] rounded-2xl p-2.5 border space-y-2 ${
@@ -745,7 +956,7 @@ export default function RibbitWidget({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder='Report a bug/idea (end with "for FroggyBank")...'
+                placeholder='Type /ribbit or end with (for FroggyBank)...'
                 className={`flex-1 min-w-0 px-3 py-2 rounded-full text-[13px] outline-none border ${
                   isDark
                     ? 'bg-[#151c19] border-gray-700 text-gray-100 placeholder-gray-500 focus:border-[#a8e64d]'

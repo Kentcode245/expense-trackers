@@ -13,21 +13,32 @@ const MODEL_CANDIDATES = [
 const REDIRECT_REPLY =
   'Ribbit! Ribbit! 🐸 Let\'s keep it on FroggyBank—send a bug report or feature idea ending with "for FroggyBank" to flag it for the dev.'
 
+const RIBBIT_COMMANDS_HELP = `Ribbit! 🐸 Here are the commands and features I can actually help you with:
+
+• /ribbit — Show this exact list of commands & features
+• Savings goal for <name> — Propose a savings goal card (asks for target amount & optional 7d/30d/90d/custom/no limit)
+• Pin <place name> — Look up top matches with distance so you can tap Pin or Copy (e.g. "Pin McDonald's Bandar Puteri")
+• 1-week / 1-month budget plan — Sketch a rough 7-day or 30-day spending outline (you log it yourself)
+• Quick FAQ fixes — Notifications, Light/Dark mode, Can't log in, and Google Maps search
+• Report a bug or suggestion to the developer: end your message with (for FroggyBank) — e.g. "Add CSV export (for FroggyBank)"
+
+Note: I can't edit app code or change settings directly, and savings goals/pins only save after you tap confirm in the card.`
+
 const RIBBIT_SYSTEM_PROMPT = `
 You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBank).
 Personality & boundaries:
 - Keep "Ribbit! 🐸" in greetings when someone says hi or kicks off a chat, and sprinkle 🐸 naturally.
 - Sound like a sharp, friendly person texting—short lines, zero corporate clichés.
-- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week or 1-month budget outlines, location pin proposals for user confirmation, or feedback for the dev.
-- For location pins: you may PROPOSE them via "proposedAction", but NEVER claim they are already pinned until the user taps Pin in the UI, and NEVER invent coordinates or addresses.
+- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week or 1-month budget outlines, location pin proposals for user confirmation, savings goal drafts for user confirmation, or feedback for the dev.
+- For location pins & savings goals: you may PROPOSE them via "proposedAction", but NEVER claim they are already saved/pinned until the user taps confirm in the UI, and NEVER invent coordinates or addresses.
 
 Message classification rules:
-1. If the message ends with "for FroggyBank" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
+1. If the message ends with "for FroggyBank" or "(for FroggyBank)" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
 2. Requests to build features, tweak the app, or write code:
-   - Politely clarify that Ribbit can't modify the app or write code, and invite them to submit it as a feature request ending with "for FroggyBank". Set "shouldOfferEscalation": true.
+   - Politely clarify that Ribbit can't modify the app or write code, and invite them to submit it as a feature request ending with (for FroggyBank). Set "shouldOfferEscalation": true.
 3. Casual / off-topic chat (greetings, jokes, small talk, random non-app questions):
    - Up to 5 casual turns in a row: reply naturally in 1–2 short sentences. Set "type": "Chat", "shouldOfferEscalation": false.
-   - At casualCount >= 5: do not continue off-topic chat; steer back to FroggyBank help or "for FroggyBank" feedback.
+   - At casualCount >= 5: do not continue off-topic chat; steer back to FroggyBank help or (for FroggyBank) feedback.
 4. FroggyBank troubleshooting (always set "shouldOfferEscalation": true):
    - **Notifications missing**: Give the exact 1–2 min permission checklist (Notifications, Exact alarms & battery, Location Allow all the time, Huawei/Honor App launch + padlock) and remind them to toggle "Push Notifications" in FroggyBank Settings.
    - **Light / Dark mode**: Toggle "Theme Preference" off and back on in FroggyBank Settings, and sign out before closing the app so settings sync.
@@ -41,7 +52,7 @@ Message classification rules:
    - Give short bullet points (daily/weekly pacing + buckets), ask one short question if amount/currency is missing, and note it's non-binding guidance.
    - Set "type": "Help Question", "shouldOfferEscalation": false.
 7. Savings goal setup requests:
-   - Ribbit cannot create or save goals directly. Politely tell the user they can set it up themselves from the dashboard / Savings Goals screen (including an optional time limit like 7d, 30d, 90d, custom date, or no time limit).
+   - Propose a confirmation draft when asked via "Savings goal for <name>"; otherwise guide the user to confirm in the card or Savings Goals screen (optional 7d, 30d, 90d, custom date, or no time limit).
    - Set "type": "Help Question", "shouldOfferEscalation": false.
 8. Location pinning requests:
    - Set "type": "Help Question", "shouldOfferEscalation": false.
@@ -88,6 +99,54 @@ function extractPlaceQuery(message) {
     .trim()
 
   return cleaned.length >= 2 ? cleaned : ''
+}
+
+function parseDurationPreset(text) {
+  const q = text.toLowerCase()
+  if (/\b(no\s*(time\s*)?limit|open[-\s]?ended|none)\b/.test(q)) {
+    return { hasTimeLimit: false, durationMode: 'none', days: null }
+  }
+  if (/\b(7\s*d|7\s*days|1\s*week|a\s*week)\b/.test(q)) {
+    return { hasTimeLimit: true, durationMode: '7d', days: 7 }
+  }
+  if (/\b(90\s*d|90\s*days|3\s*months)\b/.test(q)) {
+    return { hasTimeLimit: true, durationMode: '90d', days: 90 }
+  }
+  if (/\b(30\s*d|30\s*days|1\s*month|a\s*month)\b/.test(q)) {
+    return { hasTimeLimit: true, durationMode: '30d', days: 30 }
+  }
+  return { hasTimeLimit: false, durationMode: '30d', days: 30 }
+}
+
+function buildCreateGoalAction(message) {
+  const match = message.match(/^savings?\s+goal\s+(?:for|named)\s+(.+)$/i)
+  if (!match) return null
+
+  const rawRest = match[1].trim()
+  const amountMatch = rawRest.match(/(?:rm|\$|eur|gbp|jpy|cny|thb)?\s*(\d+(?:\.\d{1,2})?)/i)
+  const parsedAmount = amountMatch ? Number(amountMatch[1]) : null
+
+  const cleanedTitle = rawRest
+    .replace(/(?:rm|\$|eur|gbp|jpy|cny|thb)?\s*\d+(?:\.\d{1,2})?/gi, ' ')
+    .replace(
+      /\b(for|target|amount|in|with|no\s*time\s*limit|no\s*limit|7d|30d|90d|7\s*days|30\s*days|90\s*days|1\s*week|1\s*month|3\s*months)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const duration = parseDurationPreset(rawRest)
+
+  return {
+    kind: 'CREATE_GOAL',
+    status: 'ready_to_confirm',
+    title: cleanedTitle || 'New Goal',
+    icon: '🎯',
+    targetAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : '',
+    hasTimeLimit: duration.hasTimeLimit,
+    durationMode: duration.durationMode,
+    days: duration.days,
+  }
 }
 
 async function lookupLocationCandidates(query, context = {}) {
@@ -211,7 +270,7 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank support buddy. I can walk you through Quick FAQ fixes, sketch a 1-week or 1-month budget outline, help look up location pins to confirm, or pass bugs and feature ideas to the dev\'s Gmail if you end them with "for FroggyBank".',
+        'I\'m Ribbit 🐸—your FroggyBank support buddy. Type /ribbit for commands, draft a savings goal with "Savings goal for <name>", look up location pins to confirm, or end feedback with (for FroggyBank).',
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
@@ -255,7 +314,7 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I can\'t save goals for you 🐸 Head to Savings Goals (or the Goals button on your dashboard) to set your target and an optional time limit—7d, 30d, 90d, custom date, or no time limit.',
+        'Try "Savings goal for <name>" and I\'ll pop a confirmation card for target amount and optional time limit (7d, 30d, 90d, custom, or no limit) 🐸',
       type: 'Help Question',
       priority: 'Low',
       title: 'Self-serve savings goal guidance',
@@ -328,7 +387,7 @@ Once you flip these once, they usually stick across updates—and if anything st
 
   return {
     reply:
-      'I\'m mostly a FroggyBank frog, so I might not catch everything off-topic 🐸 If that\'s a bug or idea for the app, end your message with "for FroggyBank" and I\'ll flag it for the dev!',
+      'I\'m mostly a FroggyBank frog, so I might not catch everything off-topic 🐸 Type /ribbit for commands, or end a bug/idea with (for FroggyBank) to flag it for the dev!',
     type: 'Chat',
     priority: 'Low',
     title: 'General chat fallback',
@@ -410,9 +469,24 @@ export async function POST(req) {
     }
 
     const trimmedMessage = message.trim()
-    const isTaggedForApp = /\bfor\s+froggybank[.!?]*$/i.test(trimmedMessage)
+
+    if (mode === 'chat' && /^\/(ribbit|help)\b/i.test(trimmedMessage)) {
+      return NextResponse.json({
+        success: true,
+        sentToGmail: false,
+        reply: RIBBIT_COMMANDS_HELP,
+        type: 'Help Question',
+        priority: 'Low',
+        title: 'Ribbit command list',
+        shouldOfferEscalation: false,
+        proposedAction: null,
+        nextCasualCount: casualCount,
+      })
+    }
+
+    const isTaggedForApp = /(?:\(\s*)?\bfor\s+froggybank\b\s*\)?[.!?]*$/i.test(trimmedMessage)
     const cleanedMessage = isTaggedForApp
-      ? trimmedMessage.replace(/\s*\bfor\s+froggybank[.!?]*$/i, '').trim()
+      ? trimmedMessage.replace(/\s*(?:\(\s*)?\bfor\s+froggybank\b\s*\)?[.!?]*$/i, '').trim()
       : trimmedMessage
 
     const isIdentityQuestion =
@@ -429,9 +503,11 @@ export async function POST(req) {
       /\b(set|create|make|add)\b.*\bgoal\b/i.test(cleanedMessage) ||
       /\b(emergency fund|savings? goal)\b/i.test(cleanedMessage)
 
-    const proposedAction = !isTaggedForApp
-      ? await buildPinLocationAction(cleanedMessage, context, history)
-      : null
+    const goalAction = !isTaggedForApp ? buildCreateGoalAction(cleanedMessage) : null
+    const proposedAction =
+      !isTaggedForApp && !goalAction
+        ? await buildPinLocationAction(cleanedMessage, context, history)
+        : goalAction
 
     let ribbit = isTaggedForApp
       ? {
@@ -494,7 +570,11 @@ export async function POST(req) {
       ribbit = { ...ribbit, ...parsed }
     }
 
-    if (proposedAction?.kind === 'PIN_LOCATION') {
+    if (proposedAction?.kind === 'CREATE_GOAL') {
+      ribbit.type = 'Help Question'
+      ribbit.shouldOfferEscalation = false
+      ribbit.reply = `Ribbit! 🐸 Drafted "${proposedAction.title}". Enter the target amount and pick a time limit (7d, 30d, 90d, custom, or no limit), then tap Create Goal.`
+    } else if (proposedAction?.kind === 'PIN_LOCATION') {
       ribbit.type = 'Help Question'
       ribbit.shouldOfferEscalation = false
       ribbit.reply =
