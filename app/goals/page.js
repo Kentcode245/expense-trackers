@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase'
 
 const GOAL_EMOJI_OPTIONS = ['🎯', '🛟', '🌴', '🪙', '🌱', '🏠', '💻', '🚗', '🫙', '🔑', '✈️', '🎓']
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
+const OVERDUE_ALERT_KEY_PREFIX = 'frog_goal_overdue_alerted_'
 
 const DURATION_PRESETS = [
   { key: '7d', label: '7d', days: 7 },
@@ -54,6 +55,20 @@ function formatDeadlineLabel(deadline) {
   if (diffDays < 0) return `Overdue · ${formatted}`
   if (diffDays === 0) return `Due today (${formatted})`
   return `${diffDays}d left · ${formatted}`
+}
+
+function serializeGoalsForAndroid(goalsList) {
+  return goalsList.map((g) => {
+    const dueMs = g.deadline ? new Date(g.deadline).getTime() : 0
+    return {
+      id: String(g.id),
+      title: String(g.title || 'Savings Goal'),
+      icon: String(g.icon || '🎯'),
+      current: Number(g.current || 0),
+      target: Number(g.target || 0),
+      deadlineMs: Number.isNaN(dueMs) ? 0 : dueMs,
+    }
+  })
 }
 
 export default function GoalsPage() {
@@ -133,7 +148,7 @@ export default function GoalsPage() {
         window.location.href = '/auth'
       } else {
         setUser(session.user)
-        fetchGoals(session.user.id)
+        fetchGoals(session.user.id, session.user.email || '')
       }
     }
 
@@ -145,7 +160,7 @@ export default function GoalsPage() {
         window.location.href = '/auth'
       } else {
         setUser(session.user)
-        fetchGoals(session.user.id)
+        fetchGoals(session.user.id, session.user.email || '')
       }
     })
 
@@ -154,7 +169,58 @@ export default function GoalsPage() {
     }
   }, [])
 
-  async function fetchGoals(userId) {
+  async function notifyOverdueGoalsOutsideApp(fetchedGoals, accountEmail) {
+    if (typeof window === 'undefined' || !Array.isArray(fetchedGoals)) return
+    const nowMs = Date.now()
+
+    const overdue = fetchedGoals.filter((g) => {
+      if (!g?.deadline) return false
+      const dueMs = new Date(g.deadline).getTime()
+      if (Number.isNaN(dueMs) || dueMs > nowMs) return false
+      return Number(g.current || 0) < Number(g.target || 0)
+    })
+
+    if (overdue.length === 0) return
+
+    const androidBridge = window.AndroidApp
+    if (androidBridge?.syncGoalsForAccount) {
+      androidBridge.syncGoalsForAccount(
+        accountEmail || '',
+        JSON.stringify(serializeGoalsForAndroid(fetchedGoals))
+      )
+      androidBridge.checkOverdueGoalsNow?.(accountEmail || '')
+      return
+    }
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession()
+    const accessToken = session?.access_token
+    if (!accessToken) return
+
+    for (const g of overdue) {
+      const dueMs = new Date(g.deadline).getTime()
+      const storageKey = `${OVERDUE_ALERT_KEY_PREFIX}${g.id}_${dueMs}`
+      if (localStorage.getItem(storageKey)) continue
+      localStorage.setItem(storageKey, '1')
+
+      await fetch('/api/send-push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          title: 'FroggyBank · Goal Overdue',
+          body: `Time limit passed for ${g.icon || '🎯'} ${g.title} — tap to extend or adjust.`,
+          url: '/goals',
+          tag: `goal-overdue-${g.id}-${dueMs}`,
+        }),
+      }).catch(() => {})
+    }
+  }
+
+  async function fetchGoals(userId, accountEmail = user?.email || '') {
     setLoading(true)
     const { data, error } = await supabase
       .from('goals')
@@ -167,6 +233,14 @@ export default function GoalsPage() {
     } else {
       const fetchedGoals = data || []
       setGoals(fetchedGoals)
+
+      if (typeof window !== 'undefined' && window.AndroidApp?.syncGoalsForAccount) {
+        window.AndroidApp.syncGoalsForAccount(
+          accountEmail,
+          JSON.stringify(serializeGoalsForAndroid(fetchedGoals))
+        )
+      }
+      await notifyOverdueGoalsOutsideApp(fetchedGoals, accountEmail)
 
       const finishedGoal = fetchedGoals.find((g) => Number(g.current) >= Number(g.target))
       if (finishedGoal && !completedGoal) {
@@ -239,7 +313,7 @@ export default function GoalsPage() {
     setDurationMode('30d')
     setCustomDeadlineDate(toDateInputValue(addDaysToIso(30)))
     setIsAddGoalOpen(false)
-    await fetchGoals(user.id)
+    await fetchGoals(user.id, user.email || '')
   }
 
   const handleExtendGoal = async (goal, daysToAdd) => {
@@ -260,7 +334,7 @@ export default function GoalsPage() {
       alert('Error extending goal: ' + error.message)
     } else {
       showToast(`Extended "${goal.title}" by +${daysToAdd}d.`, 'Deadline Extended')
-      await fetchGoals(user.id)
+      await fetchGoals(user.id, user.email || '')
     }
 
     setExtendingGoalId(null)
@@ -280,7 +354,7 @@ export default function GoalsPage() {
       alert('Error removing time limit: ' + error.message)
     } else {
       showToast(`"${goal.title}" is now open-ended.`, 'No Time Limit')
-      await fetchGoals(user.id)
+      await fetchGoals(user.id, user.email || '')
     }
 
     setExtendingGoalId(null)
@@ -342,7 +416,7 @@ export default function GoalsPage() {
       setAllocateAmount('')
       setSelectedGoalId(null)
       setIsAllocateOpen(false)
-      await fetchGoals(user.id)
+      await fetchGoals(user.id, user.email || '')
 
       if (finalCurrent >= targetAmount) {
         setCompletedGoal({ ...targetGoal, current: finalCurrent })
@@ -377,7 +451,7 @@ export default function GoalsPage() {
       }
       setGoalPendingDelete(null)
       showToast(`Deleted "${resolvedTitle}" from your savings goals.`, 'Goal Deleted')
-      await fetchGoals(user.id)
+      await fetchGoals(user.id, user.email || '')
     }
     setIsDeletingGoal(false)
   }
@@ -417,7 +491,7 @@ export default function GoalsPage() {
       setCompletedGoal(null)
       setIsExpandInputOpen(false)
       showToast(`Logged "${convertedTitle}" as a Savings Goals expense.`, 'Expense Logged')
-      fetchGoals(user.id)
+      fetchGoals(user.id, user.email || '')
     }
 
     setIsLoggingExpense(false)
@@ -450,7 +524,7 @@ export default function GoalsPage() {
         `Updated "${expandedTitle}" target to ${currencySymbol}${newTargetValue.toFixed(2)}.`,
         'Target Expanded'
       )
-      fetchGoals(user.id)
+      fetchGoals(user.id, user.email || '')
     }
   }
 

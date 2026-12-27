@@ -49,6 +49,14 @@ export async function POST(request) {
     const input = await request.json().catch(() => ({}))
     const title = String(input?.title || 'Expense Tracker Notification 🚀').slice(0, 100)
     const body = String(input?.body || 'You have a new update!').slice(0, 300)
+    const url =
+      typeof input?.url === 'string' && input.url.startsWith('/')
+        ? input.url.slice(0, 200)
+        : '/'
+    const tag =
+      typeof input?.tag === 'string' && input.tag.trim()
+        ? input.tag.trim().slice(0, 80)
+        : undefined
 
     const { data: subs, error } = await supabaseAdmin
       .from('push_subscriptions')
@@ -59,7 +67,7 @@ export async function POST(request) {
       return NextResponse.json({ success: false, error: 'No subscriptions found' }, { status: 404 })
     }
 
-    const payload = JSON.stringify({ title, body })
+    const payload = JSON.stringify({ title, body, url, tag })
 
     const results = await Promise.allSettled(
       subs.map(async (row) => {

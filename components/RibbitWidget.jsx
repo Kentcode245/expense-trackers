@@ -74,7 +74,7 @@ export default function RibbitWidget({
     {
       id: 'welcome',
       role: 'ribbit',
-      text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).',
+      text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).',
     },
   ])
 
