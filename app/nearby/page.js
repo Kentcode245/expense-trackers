@@ -3115,7 +3115,7 @@ function NearbyPlacesContent() {
                           : 'border-gray-300 text-gray-800 hover:bg-black/5 cursor-pointer'
                       }`}
                     >
-                      {fetchingCurrentAddress ? 'Filling...' : 'Use current address'}
+                      {fetchingCurrentAddress ? 'Filling...' : 'Pin current GPS'}
                     </button>
                   )}
                 </div>

@@ -261,8 +261,8 @@ export default function FirstTimeTutorial({
     5: {
       badge: 'FroggyBank · Step 5 of 7 · Current GPS Address',
       title: 'Use Current GPS Address',
-      body: 'Tap "Use current address" below to fill your current GPS address, then tap "Continue".',
-      status: 'Highlighted: Use current address button',
+      body: 'Tap "Pin current GPS" below to fill your current GPS address, then tap "Continue".',
+      status: 'Highlighted: Pin current GPS button',
       actionLabel: 'Continue',
       actionDisabled: false,
     },
