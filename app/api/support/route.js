@@ -6,7 +6,6 @@ const resend = new Resend(process.env.RESEND_API_KEY)
 const MODEL_CANDIDATES = [
   process.env.GEMINI_MODEL,
   'gemini-3.5-flash-lite',
-  'gemini-helium',
   'gemini-flash-lite-latest',
 ].filter(Boolean)
 
@@ -67,7 +66,7 @@ Message classification rules:
     - Ask the user to review the confirmation card and tap Log to save it.
     - Set "type": "Help Question", "shouldOfferEscalation": false.
 
-Also optionally return "suggestedChips": up to 3 short tappable follow-up suggestions as [{"label": "Short label", "prompt": "Message sent on tap"}].
+Also optionally return "suggestedChips": up to 4 short tappable follow-up suggestions as [{"label": "Short label", "prompt": "Message sent on tap"}].
 
 Return ONLY valid JSON (no markdown, no backticks):
 {
@@ -89,24 +88,17 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   const dLat = ((lat2 - lat1) * Math.PI) / 180
   const dLon = ((lon2 - lon1) * Math.PI) / 180
   const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.sin(dLat / 2) ** 2 +
     Math.cos((lat1 * Math.PI) / 180) *
       Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2)
+      Math.sin(dLon / 2) ** 2
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
 function extractPlaceQuery(message) {
   const cleaned = message
-    .replace(
-      /\b(ok|okay|please|can you|could you|help me|pin|save|add|mark|set)\b/gi,
-      ' '
-    )
-    .replace(
-      /\b(location|spot|place|address|geofence|for me|near me|nearby|around me|at|in|here)\b/gi,
-      ' '
-    )
+    .replace(/\b(ok|okay|please|can you|could you|help me|pin|save|add|mark|set)\b/gi, ' ')
+    .replace(/\b(location|spot|place|address|geofence|for me|near me|nearby|around me|at|in|here)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -133,30 +125,14 @@ function parseDurationPreset(text) {
 function inferCategory(text, txType) {
   const q = text.toLowerCase()
   if (txType === 'income') return 'Other'
-  if (/\b(lunch|dinner|breakfast|brunch|coffee|tea|drink|boba|mixue|beutea|food|meal|snack|mcd|kfc|eat|cafe|restaurant|kopitiam)\b/.test(q)) {
-    return 'Food & drink'
-  }
-  if (/\b(grocer|supermarket|mart|lotus|jaya|aeon|99\s*speedmart|village|veg|fruit|milk|eggs)\b/.test(q)) {
-    return 'Groceries'
-  }
-  if (/\b(grab|bolt|taxi|mrt|lrt|bus|train|petrol|fuel|gas|parking|toll|rapid|ride|uber)\b/.test(q)) {
-    return 'Transport'
-  }
-  if (/\b(rent|housing|condo|room|mortgage|airbnb|maintenance)\b/.test(q)) {
-    return 'Housing'
-  }
-  if (/\b(badminton|volleyball|gym|climb|boulder|sport|court|shoe|fitness)\b/.test(q)) {
-    return 'Sports'
-  }
-  if (/\b(electric|water|wifi|internet|bill|phone|utility|utilities|tnb|unifi|top\s*up)\b/.test(q)) {
-    return 'Utilities'
-  }
-  if (/\b(movie|cinema|game|steam|netflix|spotify|concert|entertainment|mlbb|fun|karaoke)\b/.test(q)) {
-    return 'Entertainment'
-  }
-  if (/\b(saving|goal|stash|emergency\s*fund)\b/.test(q)) {
-    return 'Savings Goals'
-  }
+  if (/\b(lunch|dinner|breakfast|brunch|coffee|tea|drink|boba|mixue|beutea|food|meal|snack|mcd|kfc|eat|cafe|restaurant|kopitiam)\b/.test(q)) return 'Food & drink'
+  if (/\b(grocer|supermarket|mart|lotus|jaya|aeon|99\s*speedmart|village|veg|fruit|milk|eggs)\b/.test(q)) return 'Groceries'
+  if (/\b(grab|bolt|taxi|mrt|lrt|bus|train|petrol|fuel|gas|parking|toll|rapid|ride|uber)\b/.test(q)) return 'Transport'
+  if (/\b(rent|housing|condo|room|mortgage|airbnb|maintenance)\b/.test(q)) return 'Housing'
+  if (/\b(badminton|volleyball|gym|climb|boulder|sport|court|shoe|fitness)\b/.test(q)) return 'Sports'
+  if (/\b(electric|water|wifi|internet|bill|phone|utility|utilities|tnb|unifi|top\s*up)\b/.test(q)) return 'Utilities'
+  if (/\b(movie|cinema|game|steam|netflix|spotify|concert|entertainment|mlbb|fun|karaoke)\b/.test(q)) return 'Entertainment'
+  if (/\b(saving|goal|stash|emergency\s*fund)\b/.test(q)) return 'Savings Goals'
   return 'Other'
 }
 
@@ -179,7 +155,6 @@ function buildLogTransactionAction(message, defaultCurrency = 'MYR') {
   else if (/฿|\bthb\b/i.test(trimmed)) currency = 'THB'
 
   const category = inferCategory(trimmed, type)
-
   const note = trimmed
     .replace(/^(?:spent|paid|bought|purchase[d]?|log\s+expense|expense|got|received|earned|log\s+income|income)\s+/i, '')
     .replace(/(?:myr|rm|usd|cny|jpy|gbp|thb|\$|¥|£|฿)?\s*\d+(?:\.\d{1,2})?\s*/i, '')
@@ -204,16 +179,11 @@ function buildCreateGoalAction(message) {
   const rawRest = match[1].trim()
   const amountMatch = rawRest.match(/(?:rm|\$|eur|gbp|jpy|cny|thb)?\s*(\d+(?:\.\d{1,2})?)/i)
   const parsedAmount = amountMatch ? Number(amountMatch[1]) : null
-
   const cleanedTitle = rawRest
     .replace(/(?:rm|\$|eur|gbp|jpy|cny|thb)?\s*\d+(?:\.\d{1,2})?/gi, ' ')
-    .replace(
-      /\b(for|target|amount|in|with|no\s*time\s*limit|no\s*limit|7d|30d|90d|7\s*days|30\s*days|90\s*days|1\s*week|1\s*month|3\s*months)\b/gi,
-      ' '
-    )
+    .replace(/\b(for|target|amount|in|with|no\s*time\s*limit|no\s*limit|7d|30d|90d|7\s*days|30\s*days|90\s*days|1\s*week|1\s*month|3\s*months)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-
   const duration = parseDurationPreset(rawRest)
 
   return {
@@ -238,22 +208,13 @@ async function lookupLocationCandidates(query, context = {}) {
     Number.isFinite(context.lat) &&
     Number.isFinite(context.lng)
 
-  const params = new URLSearchParams({
-    text: query,
-    limit: '5',
-    apiKey,
-  })
-
-  if (hasUserCoords) {
-    params.set('bias', `proximity:${context.lng},${context.lat}`)
-  } else {
-    params.set('filter', 'countrycode:my')
-  }
+  const params = new URLSearchParams({ text: query, limit: '5', apiKey })
+  if (hasUserCoords) params.set('bias', `proximity:${context.lng},${context.lat}`)
+  else params.set('filter', 'countrycode:my')
 
   try {
     const res = await fetch(`https://api.geoapify.com/v1/geocode/search?${params.toString()}`)
     if (!res.ok) return []
-
     const data = await res.json()
     const features = Array.isArray(data?.features) ? data.features : []
 
@@ -264,11 +225,7 @@ async function lookupLocationCandidates(query, context = {}) {
         const lng = Number(coords[0])
         const lat = Number(coords[1])
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-
-        const distanceMeters = hasUserCoords
-          ? haversineMeters(context.lat, context.lng, lat, lng)
-          : null
-
+        const distanceMeters = hasUserCoords ? haversineMeters(context.lat, context.lng, lat, lng) : null
         return {
           name: props.name || props.address_line1 || query,
           address: props.formatted || props.address_line2 || query,
@@ -292,39 +249,18 @@ async function buildPinLocationAction(message, context = {}, history = []) {
     /\b(pin\s+(?:this|it|my|a)?\s*(?:location|spot|place)?)\b/i.test(q)
 
   const lastRibbitMsg =
-    [...(Array.isArray(history) ? history : [])]
-      .reverse()
-      .find((m) => m?.role === 'ribbit')?.text || ''
+    [...(Array.isArray(history) ? history : [])].reverse().find((m) => m?.role === 'ribbit')?.text || ''
   const isFollowUpPlace = /which place name or address/i.test(lastRibbitMsg)
 
   if (!isPinIntent && !isFollowUpPlace) return null
 
   const query = extractPlaceQuery(message)
-  if (!query) {
-    return {
-      kind: 'PIN_LOCATION',
-      status: 'needs_place',
-      query: '',
-      candidates: [],
-    }
-  }
+  if (!query) return { kind: 'PIN_LOCATION', status: 'needs_place', query: '', candidates: [] }
 
   const candidates = await lookupLocationCandidates(query, context)
-  if (candidates.length === 0) {
-    return {
-      kind: 'PIN_LOCATION',
-      status: 'needs_place',
-      query,
-      candidates: [],
-    }
-  }
+  if (candidates.length === 0) return { kind: 'PIN_LOCATION', status: 'needs_place', query, candidates: [] }
 
-  return {
-    kind: 'PIN_LOCATION',
-    status: 'ready_to_confirm',
-    query,
-    candidates,
-  }
+  return { kind: 'PIN_LOCATION', status: 'ready_to_confirm', query, candidates }
 }
 
 function getDefaultChips(spendingSummary) {
@@ -332,8 +268,38 @@ function getDefaultChips(spendingSummary) {
   return [
     { label: `Check ${monthLabel} spending`, prompt: 'Where did my money go this month?' },
     { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+    { label: 'Pin location', prompt: '__PIN_PROMPT__' },
     { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
   ]
+}
+
+function ensureCapabilityChips(chips = [], replyText = '', spendingSummary = null) {
+  const base = Array.isArray(chips)
+    ? chips.filter((c) => c && typeof c.label === 'string' && typeof c.prompt === 'string')
+    : []
+  const text = String(replyText || '').toLowerCase()
+  const hasLabel = (lbl) => base.some((c) => c.label.toLowerCase() === lbl.toLowerCase())
+
+  if (/\b(pin|location|spot|geofence)\b/.test(text) && !hasLabel('Pin location')) {
+    base.push({ label: 'Pin location', prompt: '__PIN_PROMPT__' })
+  }
+  if (/\b(expense|log|spent)\b/.test(text) && !hasLabel('Log an expense')) {
+    base.push({ label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' })
+  }
+  if (/\b(budget|plan)\b/.test(text) && !hasLabel('Help with budget')) {
+    base.push({ label: 'Help with budget', prompt: 'Give me a 1-week budget outline' })
+  }
+  if (/\b(goal|saving)\b/.test(text) && !hasLabel('Draft a goal')) {
+    base.push({ label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' })
+  }
+  if (/\b(spending|summary|money go)\b/.test(text) && !hasLabel('Spending summary')) {
+    const label = spendingSummary?.monthLabel
+      ? `${spendingSummary.monthLabel} spending`
+      : 'Where did my money go?'
+    base.push({ label, prompt: 'Where did my money go this month?' })
+  }
+
+  return base.slice(0, 4)
 }
 
 function getFallbackSpendingReply(spendingSummary) {
@@ -343,34 +309,23 @@ function getFallbackSpendingReply(spendingSummary) {
 
   const curr = spendingSummary.currency || 'MYR'
   const total = Number(spendingSummary.totalSpent || 0).toFixed(2)
-  const top = Array.isArray(spendingSummary.top3Categories)
-    ? spendingSummary.top3Categories
-    : []
+  const top = Array.isArray(spendingSummary.top3Categories) ? spendingSummary.top3Categories : []
 
   if (total === '0.00' || top.length === 0) {
     return `Ribbit! 🐸 No expenses logged for ${spendingSummary.monthLabel} yet. Try "Spent RM15 on lunch" to log your first one!`
   }
 
   const lines = top.map(
-    (c, idx) => `${idx + 1}. ${c.name}: ${curr} ${Number(c.amount).toFixed(2)} (${Number(c.percentage).toFixed(1)}%)`
+    (c, idx) =>
+      `${idx + 1}. ${c.name}: ${curr} ${Number(c.amount).toFixed(2)} (${Number(c.percentage).toFixed(1)}%)`
   )
-  let momLine = ''
-  if (typeof spendingSummary.momDiffPct === 'number' && Number.isFinite(spendingSummary.momDiffPct)) {
-    const dir = spendingSummary.momDiffPct > 0 ? 'up' : 'down'
-    momLine = `\nCompared to last month: ${dir} ${Math.abs(spendingSummary.momDiffPct).toFixed(1)}%.`
-  }
-
-  return `Ribbit! 🐸 Here's your ${spendingSummary.monthLabel} breakdown (Total: ${curr} ${total}):\n${lines.join('\n')}${momLine}`
+  return `Ribbit! 🐸 Here's your ${spendingSummary.monthLabel} breakdown (Total: ${curr} ${total}):\n${lines.join('\n')}`
 }
 
 function getFallbackReply(message, spendingSummary) {
   const q = message.toLowerCase().trim()
 
-  if (
-    /\b(where did my money go|how much did i spend|spending summary|highest category|top category|spent this month|my spending)\b/.test(
-      q
-    )
-  ) {
+  if (/\b(where did my money go|how much did i spend|spending summary|highest category|top category|spent this month|my spending)\b/.test(q)) {
     return {
       reply: getFallbackSpendingReply(spendingSummary),
       type: 'Help Question',
@@ -379,8 +334,8 @@ function getFallbackReply(message, spendingSummary) {
       shouldOfferEscalation: false,
       suggestedChips: [
         { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+        { label: 'Pin location', prompt: '__PIN_PROMPT__' },
         { label: 'Draft a goal', prompt: 'Savings goal for Travel' },
-        { label: 'Pin a spot', prompt: 'Pin McDonald\'s Bandar Puteri' },
       ],
     }
   }
@@ -401,16 +356,22 @@ function getFallbackReply(message, spendingSummary) {
     q.includes('who are you') ||
     q.includes('your name') ||
     q.includes('what can you do') ||
-    q.includes('help me with')
+    q.includes('help me with') ||
+    q.includes('your job')
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank support buddy. Type /ribbit for commands, log quick expenses like "Spent RM18.50 on lunch", ask where your money went, draft a savings goal, or end feedback with (for FroggyBank).',
+        "Ribbit! 🐸 My job is to help you hop through FroggyBank! I can answer questions, give budgeting tips, log expenses, draft savings goals, or pin locations. What's on your mind?",
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
       shouldOfferEscalation: false,
-      suggestedChips: getDefaultChips(spendingSummary),
+      suggestedChips: [
+        { label: 'Help with budget', prompt: 'Give me a 1-week budget outline' },
+        { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+        { label: 'Pin location', prompt: '__PIN_PROMPT__' },
+        { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
+      ],
     }
   }
 
@@ -444,10 +405,7 @@ function getFallbackReply(message, spendingSummary) {
     }
   }
 
-  if (
-    /\b(set|create|make|add)\b.*\bgoal\b/i.test(q) ||
-    /\b(emergency fund|savings? goal)\b/i.test(q)
-  ) {
+  if (/\b(set|create|make|add)\b.*\bgoal\b/i.test(q) || /\b(emergency fund|savings? goal)\b/i.test(q)) {
     return {
       reply:
         'Try "Savings goal for <name>" and I\'ll pop a confirmation card for target amount and optional time limit (7d, 30d, 90d, custom, or no limit) 🐸',
@@ -458,11 +416,7 @@ function getFallbackReply(message, spendingSummary) {
     }
   }
 
-  if (
-    /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|monthly|1 month|one month|30[- ]?day|for a month|this month|budget plan|spending plan|financial plan)\b/.test(
-      q
-    )
-  ) {
+  if (/\b(weekly|7[- ]?day|for a week|this week|1 week|one week|monthly|1 month|one month|30[- ]?day|for a month|this month|budget plan|spending plan|financial plan)\b/.test(q)) {
     return {
       reply:
         "Ribbit! 🐸 I can sketch 1-week or 1-month budget outlines—what's your total budget/income and currency, and do you want the 7-day or 30-day split? (Just a rough guide you'll log yourself.)",
@@ -475,8 +429,7 @@ function getFallbackReply(message, spendingSummary) {
 
   if (q.includes('dark mode') || q.includes('light mode') || q.includes('theme')) {
     return {
-      reply:
-        'Flip "Theme Preference" off and back on in FroggyBank Settings, then sign out before closing the app so it sticks 🐸',
+      reply: 'Flip "Theme Preference" off and back on in FroggyBank Settings, then sign out before closing the app so it sticks 🐸',
       type: 'Help Question',
       priority: 'Low',
       title: 'Light or dark mode issue',
@@ -501,8 +454,7 @@ Once you flip these once, they usually stick across updates—and if anything st
 
   if (q.includes('log in') || q.includes('login') || q.includes('sign in') || q.includes('verify')) {
     return {
-      reply:
-        'Classic login snag—check your inbox (and spam/junk folder) for the verification link first 🐸',
+      reply: 'Classic login snag—check your inbox (and spam/junk folder) for the verification link first 🐸',
       type: 'Help Question',
       priority: 'Medium',
       title: 'Account login verification issue',
@@ -512,8 +464,7 @@ Once you flip these once, they usually stick across updates—and if anything st
 
   if (q.includes('google maps') || q.includes('maps button') || q.includes('search on')) {
     return {
-      reply:
-        'Tap "Search on Google Maps", grab the address there, hop back here, and paste/add it in 🐸',
+      reply: 'Tap "Search on Google Maps", grab the address there, hop back here, and paste/add it in 🐸',
       type: 'Help Question',
       priority: 'Low',
       title: 'How to use Google Maps search',
@@ -523,7 +474,7 @@ Once you flip these once, they usually stick across updates—and if anything st
 
   return {
     reply:
-      'I\'m mostly a FroggyBank frog, so I might not catch everything off-topic 🐸 Type /ribbit for commands, or end a bug/idea with (for FroggyBank) to flag it for the dev!',
+      "I'm mostly a FroggyBank frog, so I might not catch everything off-topic 🐸 Type /ribbit for commands, or end a bug/idea with (for FroggyBank) to flag it for the dev!",
     type: 'Chat',
     priority: 'Low',
     title: 'General chat fallback',
@@ -534,14 +485,11 @@ Once you flip these once, they usually stick across updates—and if anything st
 
 async function callGeminiWithFallback(promptText) {
   const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) {
-    console.error('GEMINI_API_KEY is missing.')
-    return null
-  }
+  if (!apiKey) return null
 
   for (const modelId of MODEL_CANDIDATES) {
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 6500)
+    const timeoutId = setTimeout(() => controller.abort(), 4500)
     let geminiRes
 
     try {
@@ -573,12 +521,8 @@ async function callGeminiWithFallback(promptText) {
     if (!geminiRes.ok) {
       const errBody = await geminiRes.text()
       console.error(`Gemini API error (${modelId}):`, geminiRes.status, errBody)
-      if (geminiRes.status !== 404 && geminiRes.status !== 429 && geminiRes.status !== 503) {
-        break
-      }
-      if (geminiRes.status === 503 || geminiRes.status === 429) {
-        await sleep(200)
-      }
+      if (geminiRes.status !== 404 && geminiRes.status !== 429 && geminiRes.status !== 503) break
+      if (geminiRes.status === 503 || geminiRes.status === 429) await sleep(200)
       continue
     }
 
@@ -587,9 +531,7 @@ async function callGeminiWithFallback(promptText) {
     try {
       const cleaned = rawText.replace(/```json|```/g, '').trim()
       const parsed = JSON.parse(cleaned)
-      if (parsed?.reply) {
-        return parsed
-      }
+      if (parsed?.reply) return parsed
     } catch (parseErr) {
       console.error('Ribbit JSON parse failed. Raw text:', rawText, parseErr)
       return null
@@ -642,22 +584,16 @@ export async function POST(req) {
       : trimmedMessage
 
     const isIdentityQuestion =
-      /\b(who are you|what are you|your name|about you|what can you do|help me with)\b/i.test(
-        cleanedMessage
-      )
+      /\b(who are you|what are you|your name|about you|what can you do|help me with|your job)\b/i.test(cleanedMessage)
 
     const isBudgetPlanRequest =
-      /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|monthly|1 month|one month|30[- ]?day|for a month|this month|budget plan|spending plan|financial plan)\b/i.test(
-        cleanedMessage
-      )
+      /\b(weekly|7[- ]?day|for a week|this week|1 week|one week|monthly|1 month|one month|30[- ]?day|for a month|this month|budget plan|spending plan|financial plan)\b/i.test(cleanedMessage)
 
     const isGoalRequest =
       /\b(set|create|make|add)\b.*\bgoal\b/i.test(cleanedMessage) ||
       /\b(emergency fund|savings? goal)\b/i.test(cleanedMessage)
 
-    const txAction = !isTaggedForApp
-      ? buildLogTransactionAction(cleanedMessage, context?.currency || 'MYR')
-      : null
+    const txAction = !isTaggedForApp ? buildLogTransactionAction(cleanedMessage, context?.currency || 'MYR') : null
     const goalAction = !isTaggedForApp && !txAction ? buildCreateGoalAction(cleanedMessage) : null
     const proposedAction =
       !isTaggedForApp && !txAction && !goalAction
@@ -666,11 +602,8 @@ export async function POST(req) {
 
     let ribbit = isTaggedForApp
       ? {
-          reply:
-            'Got it—flagged that for FroggyBank! 🐸 Tap the button below if you want to send it straight to the developer’s Gmail.',
-          type: /feature|idea|suggest|recommend|add\b/i.test(cleanedMessage)
-            ? 'Feature Suggestion'
-            : 'Bug Report',
+          reply: 'Got it—flagged that for FroggyBank! 🐸 Tap the button below if you want to send it straight to the developer’s Gmail.',
+          type: /feature|idea|suggest|recommend|add\b/i.test(cleanedMessage) ? 'Feature Suggestion' : 'Bug Report',
           priority: 'Medium',
           title: cleanedMessage.slice(0, 60) || 'FroggyBank Feedback',
           shouldOfferEscalation: true,
@@ -700,10 +633,7 @@ export async function POST(req) {
     }
 
     const recentHistory = Array.isArray(history)
-      ? history
-          .slice(-6)
-          .map((m) => `${m.role === 'user' ? 'User' : 'Ribbit'}: ${m.text}`)
-          .join('\n')
+      ? history.slice(-6).map((m) => `${m.role === 'user' ? 'User' : 'Ribbit'}: ${m.text}`).join('\n')
       : ''
 
     const appMeta = context
@@ -731,13 +661,9 @@ export async function POST(req) {
       .filter(Boolean)
       .join('\n\n')
 
-    const shouldSkipGemini =
-      proposedAction?.kind === 'LOG_TRANSACTION' || proposedAction?.kind === 'CREATE_GOAL'
-
+    const shouldSkipGemini = proposedAction?.kind === 'LOG_TRANSACTION' || proposedAction?.kind === 'CREATE_GOAL'
     const parsed = shouldSkipGemini ? null : await callGeminiWithFallback(promptText)
-    if (parsed?.reply) {
-      ribbit = { ...ribbit, ...parsed }
-    }
+    if (parsed?.reply) ribbit = { ...ribbit, ...parsed }
 
     if (proposedAction?.kind === 'LOG_TRANSACTION') {
       ribbit.type = 'Help Question'
@@ -766,14 +692,10 @@ export async function POST(req) {
 
     if (mode === 'escalate') {
       if (!process.env.RESEND_API_KEY || !process.env.SUPPORT_RECEIVER_EMAIL) {
-        return NextResponse.json(
-          { error: 'Email service is not configured on the server.' },
-          { status: 500 }
-        )
+        return NextResponse.json({ error: 'Email service is not configured on the server.' }, { status: 500 })
       }
 
       const emailSubject = `[FroggyBank ${ribbit.type}] (${ribbit.priority}) ${ribbit.title}`
-
       const { error: sendError } = await resend.emails.send({
         from: 'Ribbit · FroggyBank <onboarding@resend.dev>',
         to: [process.env.SUPPORT_RECEIVER_EMAIL],
@@ -814,8 +736,7 @@ Time: ${new Date().toISOString()}
         success: true,
         sentToGmail: true,
         type: ribbit.type,
-        reply:
-          "Ribbit! 🐸 Shipped that straight to the developer's Gmail. Appreciate you flagging it!",
+        reply: "Ribbit! 🐸 Shipped that straight to the developer's Gmail. Appreciate you flagging it!",
       })
     }
 
@@ -831,11 +752,9 @@ Time: ${new Date().toISOString()}
           ? casualCount + 1
           : 0
 
-    const suggestedChips = Array.isArray(ribbit.suggestedChips)
-      ? ribbit.suggestedChips
-          .filter((c) => c && typeof c.label === 'string' && typeof c.prompt === 'string')
-          .slice(0, 3)
-      : []
+    const suggestedChips = proposedAction
+      ? []
+      : ensureCapabilityChips(ribbit.suggestedChips, ribbit.reply, spendingSummary)
 
     return NextResponse.json({
       success: true,

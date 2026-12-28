@@ -96,9 +96,7 @@ function HistoryContent() {
   const [toast, setToast] = useState(null)
 
   const [theme, setTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('app_theme') || 'light'
-    }
+    if (typeof window !== 'undefined') return localStorage.getItem('app_theme') || 'light'
     return 'light'
   })
 
@@ -108,6 +106,16 @@ function HistoryContent() {
   const showToast = (message, title = 'Success') => {
     setToast({ title, message })
     setTimeout(() => setToast(null), 3000)
+  }
+
+  async function refreshTransactions(uid) {
+    if (!uid) return
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false })
+    if (!error) setTransactions(data || [])
   }
 
   useEffect(() => {
@@ -155,11 +163,8 @@ function HistoryContent() {
     init()
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        router.push('/auth')
-      } else {
-        setUser(session.user)
-      }
+      if (!session) router.push('/auth')
+      else setUser(session.user)
     })
 
     return () => {
@@ -168,8 +173,56 @@ function HistoryContent() {
     }
   }, [router])
 
+  useEffect(() => {
+    if (!user?.id) return
+    const channel = supabase
+      .channel(`history-tx-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
+        () => {
+          refreshTransactions(user.id)
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [user?.id])
+
   const isDark = theme === 'dark'
   const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
+
+  const spendingSummary = useMemo(() => {
+    const now = new Date()
+    const monthTx = transactions.filter((t) => {
+      if (t.type !== 'expense') return false
+      const d = new Date(t.created_at)
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
+    })
+    const totalSpent = monthTx.reduce((sum, t) => sum + Number(t.amount || 0) * currentRate, 0)
+    const totals = monthTx.reduce((acc, t) => {
+      const cat = t.category || 'Other'
+      acc[cat] = (acc[cat] || 0) + Number(t.amount || 0) * currentRate
+      return acc
+    }, {})
+    const top3Categories = Object.entries(totals)
+      .map(([name, amt]) => ({
+        name,
+        amount: amt,
+        percentage: totalSpent > 0 ? (amt / totalSpent) * 100 : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 3)
+
+    return {
+      monthLabel: now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+      currency,
+      totalSpent,
+      top3Categories,
+    }
+  }, [transactions, currentRate, currency])
 
   const previousFourDays = useMemo(() => {
     const base = new Date()
@@ -189,9 +242,7 @@ function HistoryContent() {
 
   const handleTimePresetChange = (nextPreset) => {
     setTimePreset(nextPreset)
-    if (nextPreset === 'daily') {
-      setSelectedDayKey(pickedDayKey || todayKey)
-    }
+    if (nextPreset === 'daily') setSelectedDayKey(pickedDayKey || todayKey)
   }
 
   const openCalendarPicker = () => {
@@ -203,9 +254,7 @@ function HistoryContent() {
       try {
         input.showPicker()
         return
-      } catch {
-        // Fallback for WebViews
-      }
+      } catch {}
     }
     input.focus()
     input.click()
@@ -215,28 +264,22 @@ function HistoryContent() {
     const now = new Date()
     const currentYear = now.getFullYear()
     const currentMonth = now.getMonth()
-
     const prevMonthDate = new Date(currentYear, currentMonth - 1, 1)
-    const prevMonthYear = prevMonthDate.getFullYear()
-    const prevMonthIdx = prevMonthDate.getMonth()
 
     return transactions.filter((t) => {
-      if (filterCategory !== 'all' && t.category !== filterCategory) {
-        return false
-      }
-
+      if (filterCategory !== 'all' && t.category !== filterCategory) return false
       const txDate = new Date(t.created_at)
       if (Number.isNaN(txDate.getTime())) return false
-
       if (timePreset === 'this_month') {
         return txDate.getFullYear() === currentYear && txDate.getMonth() === currentMonth
       }
       if (timePreset === 'last_month') {
-        return txDate.getFullYear() === prevMonthYear && txDate.getMonth() === prevMonthIdx
+        return (
+          txDate.getFullYear() === prevMonthDate.getFullYear() &&
+          txDate.getMonth() === prevMonthDate.getMonth()
+        )
       }
-      if (timePreset === 'daily') {
-        return toLocalDateKey(txDate) === selectedDayKey
-      }
+      if (timePreset === 'daily') return toLocalDateKey(txDate) === selectedDayKey
       return true
     })
   }, [transactions, filterCategory, timePreset, selectedDayKey])
@@ -258,7 +301,6 @@ function HistoryContent() {
       alert('Error deleting transaction: ' + error.message)
       return
     }
-
     setTransactions((prev) => prev.filter((item) => item.id !== id))
     if (selectedTransaction?.id === id) setSelectedTransaction(null)
     showToast('Transaction removed successfully.', 'Removed')
@@ -266,30 +308,28 @@ function HistoryContent() {
 
   const activeDayLabel = useMemo(() => {
     if (timePreset === 'daily') {
-      const d = parseLocalDateKey(selectedDayKey)
-      return d
+      return parseLocalDateKey(selectedDayKey)
         .toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
         .toUpperCase()
     }
     if (timePreset === 'this_month') {
-      return new Date()
-        .toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-        .toUpperCase()
+      return new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }).toUpperCase()
     }
     if (timePreset === 'last_month') {
       const d = new Date()
       d.setMonth(d.getMonth() - 1)
-      return d
-        .toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-        .toUpperCase()
+      return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }).toUpperCase()
     }
     return 'ALL TIME'
   }, [timePreset, selectedDayKey])
 
-  const stripMonthLabel = useMemo(() => {
-    const d = parseLocalDateKey(selectedDayKey)
-    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }).toUpperCase()
-  }, [selectedDayKey])
+  const stripMonthLabel = useMemo(
+    () =>
+      parseLocalDateKey(selectedDayKey)
+        .toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+        .toUpperCase(),
+    [selectedDayKey]
+  )
 
   const getCategoryIcon = (cat, itemType) => {
     if (itemType === 'income' || cat === 'Income') return '💼'
@@ -412,21 +452,11 @@ function HistoryContent() {
                         : 'bg-white border-gray-100 text-gray-800 hover:bg-[#f8f9f5]'
                     }`}
                   >
-                    <span
-                      className={`text-[9px] font-bold tracking-wide ${
-                        isSelected ? 'text-[#465a12]' : 'text-gray-400'
-                      }`}
-                    >
+                    <span className={`text-[9px] font-bold tracking-wide ${isSelected ? 'text-[#465a12]' : 'text-gray-400'}`}>
                       {day.weekday}
                     </span>
-                    <span className="text-sm font-bold tabular-nums leading-tight">
-                      {day.dayNum}
-                    </span>
-                    <span
-                      className={`text-[9px] font-medium ${
-                        isSelected ? 'text-[#465a12]' : 'text-gray-400'
-                      }`}
-                    >
+                    <span className="text-sm font-bold tabular-nums leading-tight">{day.dayNum}</span>
+                    <span className={`text-[9px] font-medium ${isSelected ? 'text-[#465a12]' : 'text-gray-400'}`}>
                       {day.monthShort}
                     </span>
                   </button>
@@ -446,12 +476,8 @@ function HistoryContent() {
                   }`}
                   title="Pick a specific date from calendar"
                 >
-                  <span className="text-[9px] font-extrabold tracking-wide text-[#465a12]">
-                    PICK
-                  </span>
-                  <span className="text-sm font-bold tabular-nums leading-tight">
-                    {pickedDateObj.getDate()}
-                  </span>
+                  <span className="text-[9px] font-extrabold tracking-wide text-[#465a12]">PICK</span>
+                  <span className="text-sm font-bold tabular-nums leading-tight">{pickedDateObj.getDate()}</span>
                   <span className="text-[8px] font-semibold text-[#465a12] whitespace-nowrap">
                     {pickedDateObj.toLocaleDateString('en-US', { month: 'short' })}
                     {isPickedToday ? ' · Today' : ''}
@@ -528,11 +554,7 @@ function HistoryContent() {
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs font-semibold truncate ${
-                              isDark ? 'text-gray-100' : 'text-gray-900'
-                            }`}
-                          >
+                          <p className={`text-xs font-semibold truncate ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>
                             {t.description}
                           </p>
                           <p className="text-[10px] text-gray-400 mt-0.5 truncate">
@@ -599,9 +621,7 @@ function HistoryContent() {
           <div
             onClick={(e) => e.stopPropagation()}
             className={`w-full max-w-sm rounded-3xl p-5 shadow-2xl border space-y-4 ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
+              isDark ? 'bg-[#1e2723] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
             }`}
           >
             <div className="flex items-start justify-between gap-3">
@@ -713,7 +733,61 @@ function HistoryContent() {
         theme={theme}
         currency={currency}
         isAndroid={isAndroidBridgeAvailable()}
+        spendingSummary={spendingSummary}
         onToast={(msg, title) => showToast(msg, title)}
+        onLogTransaction={async ({ type: txType, amount: txAmount, category: txCategory, note }) => {
+          if (!user?.id) throw new Error('Please sign in first.')
+          const normalizedType = txType === 'income' ? 'income' : 'expense'
+          const normalizedCategory = normalizedType === 'income' ? 'Income' : txCategory || 'Other'
+          const descriptionText = (note || normalizedCategory).trim()
+          const rawAmount = Number(txAmount) / (currentRate || 1)
+
+          const { error } = await supabase.from('transactions').insert([
+            {
+              user_id: user.id,
+              description: descriptionText,
+              amount: Number(rawAmount.toFixed(4)),
+              type: normalizedType,
+              category: normalizedCategory,
+              created_at: new Date().toISOString(),
+            },
+          ])
+          if (error) throw new Error(error.message)
+          await refreshTransactions(user.id)
+        }}
+        onPinLocation={async (candidate) => {
+          if (!user?.id) throw new Error('Please sign in first.')
+          const { error } = await supabase.from('saved_places').insert([
+            {
+              user_id: user.id,
+              place_name: candidate.name,
+              category: 'Food & drink',
+              latitude: candidate.lat,
+              longitude: candidate.lng,
+              radius_meters: 60,
+            },
+          ])
+          if (error) throw new Error(error.message)
+        }}
+        onCreateGoal={async ({ title, icon, target, deadline }) => {
+          if (!user?.id) throw new Error('Please sign in first.')
+          const rawTarget = Number(target) / (currentRate || 1)
+          const payload = {
+            user_id: user.id,
+            title,
+            icon: icon || '🎯',
+            current: 0,
+            target: Number(rawTarget.toFixed(4)),
+            deadline,
+          }
+          let { error } = await supabase.from('goals').insert([payload])
+          if (error && /deadline/i.test(error.message)) {
+            const { deadline: _omit, ...fallbackPayload } = payload
+            const retry = await supabase.from('goals').insert([fallbackPayload])
+            error = retry.error
+          }
+          if (error) throw new Error(error.message)
+        }}
       />
     </div>
   )

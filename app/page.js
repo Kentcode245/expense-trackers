@@ -2191,7 +2191,7 @@ export default function Home() {
         </div>
       )}
 
-            <RibbitWidget
+      <RibbitWidget
         user={user}
         displayName={displayName}
         isDark={isDark}
@@ -2218,15 +2218,15 @@ export default function Home() {
           if (!user?.id) throw new Error('Please sign in first.')
 
           const normalizedType = txType === 'income' ? 'income' : 'expense'
-          const normalizedCategory =
-            normalizedType === 'income' ? 'Income' : txCategory || 'Other'
+          const normalizedCategory = normalizedType === 'income' ? 'Income' : txCategory || 'Other'
           const descriptionText = (note || normalizedCategory).trim()
+          const rawAmount = Number(txAmount) / (currentRate || 1)
 
           const { error } = await supabase.from('transactions').insert([
             {
               user_id: user.id,
               description: descriptionText,
-              amount: Number(txAmount),
+              amount: Number(rawAmount.toFixed(4)),
               type: normalizedType,
               category: normalizedCategory,
               created_at: new Date().toISOString(),
@@ -2253,12 +2253,13 @@ export default function Home() {
         }}
         onCreateGoal={async ({ title, icon, target, deadline }) => {
           if (!user?.id) throw new Error('Please sign in first.')
+          const rawTarget = Number(target) / (currentRate || 1)
           const payload = {
             user_id: user.id,
             title,
             icon: icon || '🎯',
             current: 0,
-            target,
+            target: Number(rawTarget.toFixed(4)),
             deadline,
           }
           let { error } = await supabase.from('goals').insert([payload])

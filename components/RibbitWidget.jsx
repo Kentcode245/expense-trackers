@@ -17,12 +17,7 @@ const TX_CATEGORIES = [
 ]
 
 const FAQ_ITEMS = [
-  {
-    id: 'commands',
-    label: '/ribbit',
-    question: '/ribbit',
-    answer: null,
-  },
+  { id: 'commands', label: '/ribbit', question: '/ribbit', answer: null },
   {
     id: 'notifications',
     label: 'No notifications',
@@ -57,6 +52,13 @@ Once you flip these once, they usually stick across updates—and if anything st
   },
 ]
 
+const DEFAULT_WELCOME_CHIPS = [
+  { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+  { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+  { label: 'Pin location', prompt: '__PIN_PROMPT__' },
+  { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
+]
+
 function renderRibbitText(text = '') {
   const parts = String(text).split(/(\*\*\*[^*\n]+\*\*\*)/g)
   return parts.map((part, i) => {
@@ -73,7 +75,12 @@ function renderRibbitText(text = '') {
 
 function buildMemorySummary(msgs = []) {
   const relevant = msgs
-    .filter((m) => !String(m.id || '').startsWith('welcome') && typeof m.text === 'string' && m.text.trim())
+    .filter(
+      (m) =>
+        !String(m.id || '').startsWith('welcome') &&
+        typeof m.text === 'string' &&
+        m.text.trim()
+    )
     .slice(-6)
     .map((m) => {
       const tag = m.role === 'user' ? 'User' : 'Ribbit'
@@ -96,7 +103,8 @@ export default function RibbitWidget({
   onLogTransaction,
   onToast,
 }) {
-  const archiveStorageKey = `froggybank_ribbit_archive_${user?.id || user?.email || 'guest'}`
+  const archiveAccountId = user?.id || user?.email || 'guest'
+  const archiveStorageKey = `froggybank_ribbit_archive_${archiveAccountId}`
 
   const [isOpen, setIsOpen] = useState(false)
   const [isFullScreen, setIsFullScreen] = useState(false)
@@ -121,12 +129,8 @@ export default function RibbitWidget({
     {
       id: 'welcome',
       role: 'ribbit',
-      text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).',
-      chips: [
-        { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
-        { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
-        { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
-      ],
+      text: "Ribbit! 🐸 Hey there, I'm Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).",
+      chips: DEFAULT_WELCOME_CHIPS,
     },
   ])
 
@@ -147,8 +151,30 @@ export default function RibbitWidget({
   const messageRefs = useRef({})
   const pendingScrollIdRef = useRef(null)
   const chatAbortRef = useRef(null)
+  const activeAccountRef = useRef(archiveAccountId)
 
   useEffect(() => {
+    const accountChanged = activeAccountRef.current !== archiveAccountId
+    activeAccountRef.current = archiveAccountId
+
+    if (accountChanged) {
+      chatAbortRef.current?.abort()
+      setLoadingChat(false)
+      setShowArchivePanel(false)
+      setArchivedThreads([])
+      setMemorySummary('')
+      setCasualCount(0)
+      setCanEscalate(false)
+      setMessages([
+        {
+          id: 'welcome',
+          role: 'ribbit',
+          text: "Ribbit! 🐸 Hey there, I'm Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).",
+          chips: DEFAULT_WELCOME_CHIPS,
+        },
+      ])
+    }
+
     if (typeof window === 'undefined') return
     try {
       const raw = localStorage.getItem(archiveStorageKey)
@@ -161,7 +187,7 @@ export default function RibbitWidget({
         }
       }
     } catch {}
-  }, [archiveStorageKey])
+  }, [archiveAccountId, archiveStorageKey])
 
   useEffect(() => {
     return () => {
@@ -305,7 +331,14 @@ export default function RibbitWidget({
         messages: messages
           .filter((m) => !String(m.id || '').startsWith('welcome'))
           .slice(-20)
-          .map((m) => ({ id: m.id, role: m.role, text: m.text })),
+          .map((m) => ({
+            id: m.id,
+            role: m.role,
+            text: m.text,
+            txAction: m.txAction,
+            goalAction: m.goalAction,
+            pinAction: m.pinAction,
+          })),
       }
       setArchivedThreads((prev) => {
         const updated = [snapshot, ...prev].slice(0, 3)
@@ -329,12 +362,9 @@ export default function RibbitWidget({
               { label: 'Previous chat', prompt: '__OPEN_ARCHIVE__' },
               { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
               { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+              { label: 'Pin location', prompt: '__PIN_PROMPT__' },
             ]
-          : [
-              { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
-              { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
-              { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
-            ],
+          : DEFAULT_WELCOME_CHIPS,
       },
     ])
     onToast?.('Refreshed view; previous chat & memory kept.', 'Refreshed')
@@ -346,6 +376,22 @@ export default function RibbitWidget({
     setMessages(latest.messages)
     setShowArchivePanel(false)
     onToast?.('Restored previous chat thread.', 'Restored')
+  }
+
+  const openPinPromptChip = () => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `pin-ask-${Date.now()}`,
+        role: 'ribbit',
+        text: 'Ribbit! 🐸 Which place name or address should I look up to pin? (e.g. "Pin McDonald\'s Bandar Puteri")',
+        chips: [
+          { label: "Pin McDonald's", prompt: "Pin McDonald's Bandar Puteri" },
+          { label: 'Pin LRT station', prompt: 'Pin IOI Puchong Jaya LRT' },
+          { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+        ],
+      },
+    ])
   }
 
   const openDraftTransactionChip = (promptText = '') => {
@@ -374,9 +420,25 @@ export default function RibbitWidget({
     ])
   }
 
+  const handleChipAction = (chip) => {
+    if (!chip?.prompt) return
+    if (chip.prompt === '__OPEN_ARCHIVE__') {
+      setShowArchivePanel((prev) => !prev)
+      return
+    }
+    if (chip.prompt === '__PIN_PROMPT__') {
+      openPinPromptChip()
+      return
+    }
+    if (/^(?:spent|paid|bought|got|received|earned|log\s+(?:expense|income))\b/i.test(chip.prompt.trim())) {
+      openDraftTransactionChip(chip.prompt)
+      return
+    }
+    sendPrompt(chip.prompt, messages.slice(-6))
+  }
+
   const buildContext = () => ({
-    isAndroid:
-      typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent),
+    isAndroid: typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent),
     isGpsEnabled,
     isPushEnabled,
     theme: isDark ? 'dark' : 'light',
@@ -407,6 +469,10 @@ export default function RibbitWidget({
   const sendPrompt = async (trimmed, historySlice) => {
     if (trimmed === '__OPEN_ARCHIVE__') {
       setShowArchivePanel((prev) => !prev)
+      return
+    }
+    if (trimmed === '__PIN_PROMPT__') {
+      openPinPromptChip()
       return
     }
 
@@ -458,32 +524,22 @@ export default function RibbitWidget({
           data.proposedAction?.status === 'ready_to_confirm' &&
           Array.isArray(data.proposedAction?.candidates) &&
           data.proposedAction.candidates.length > 0
-            ? {
-                ...data.proposedAction,
-                state: 'pending',
-                pinnedName: null,
-              }
+            ? { ...data.proposedAction, state: 'pending', pinnedName: null }
             : null
 
         const goalAction =
           data.proposedAction?.kind === 'CREATE_GOAL' &&
           data.proposedAction?.status === 'ready_to_confirm'
-            ? {
-                ...data.proposedAction,
-                state: 'pending',
-              }
+            ? { ...data.proposedAction, state: 'pending' }
             : null
 
         const txAction =
           data.proposedAction?.kind === 'LOG_TRANSACTION' &&
           data.proposedAction?.status === 'ready_to_confirm'
-            ? {
-                ...data.proposedAction,
-                state: 'pending',
-              }
+            ? { ...data.proposedAction, state: 'pending' }
             : null
 
-        const chips = Array.isArray(data.suggestedChips) ? data.suggestedChips.slice(0, 3) : []
+        const chips = Array.isArray(data.suggestedChips) ? data.suggestedChips.slice(0, 4) : []
 
         setMessages((prev) => [
           ...prev,
@@ -820,10 +876,7 @@ export default function RibbitWidget({
     }
   }
 
-  const modalHeight = Math.max(
-    260,
-    Math.min(540, Math.round(viewportBox.height - 32))
-  )
+  const modalHeight = Math.max(260, Math.min(540, Math.round(viewportBox.height - 32)))
 
   return (
     <>
@@ -860,9 +913,7 @@ export default function RibbitWidget({
           }`}
         >
           <div
-            style={{
-              height: isFullScreen ? '100%' : `${modalHeight}px`,
-            }}
+            style={{ height: isFullScreen ? '100%' : `${modalHeight}px` }}
             className={`box-border w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-150 ${
               isFullScreen
                 ? 'max-w-none rounded-none border-0'
@@ -942,9 +993,7 @@ export default function RibbitWidget({
 
             <div
               className={`shrink-0 px-3 py-2 border-b ${
-                isDark
-                  ? 'border-gray-800 bg-[#1a221e]'
-                  : 'border-gray-100 bg-[#fbfcf9]'
+                isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-gray-100 bg-[#fbfcf9]'
               }`}
             >
               <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
@@ -1045,7 +1094,8 @@ export default function RibbitWidget({
                     >
                       {msg.txAction.state === 'logged' ? (
                         <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
-                          Logged {msg.txAction.type}: {msg.txAction.currency} {Number(msg.txAction.amount).toFixed(2)} ({msg.txAction.category}) ✅
+                          Logged {msg.txAction.type}: {msg.txAction.currency}{' '}
+                          {Number(msg.txAction.amount).toFixed(2)} ({msg.txAction.category}) ✅
                         </p>
                       ) : msg.txAction.state === 'dismissed' ? (
                         <p className="text-[11px] text-gray-400">Transaction draft dismissed.</p>
@@ -1330,26 +1380,12 @@ export default function RibbitWidget({
 
                   {msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[95%]">
-                      {msg.chips.slice(0, 3).map((chip) => (
+                      {msg.chips.slice(0, 4).map((chip) => (
                         <button
                           key={`${msg.id}-${chip.label}`}
                           type="button"
                           disabled={loadingChat || sendingEmail}
-                          onClick={() => {
-                            if (chip.prompt === '__OPEN_ARCHIVE__') {
-                              setShowArchivePanel((prev) => !prev)
-                              return
-                            }
-                            if (
-                              /^(?:spent|paid|bought|got|received|earned|log\s+(?:expense|income))\b/i.test(
-                                chip.prompt.trim()
-                              )
-                            ) {
-                              openDraftTransactionChip(chip.prompt)
-                              return
-                            }
-                            sendPrompt(chip.prompt, messages.slice(-6))
-                          }}
+                          onClick={() => handleChipAction(chip)}
                           className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                             isDark
                               ? 'bg-[#1a221e] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/60'
