@@ -4,44 +4,49 @@ import { createClient } from '@supabase/supabase-js'
 const MAX_ATTEMPTS = 5
 const LOCKOUT_MS = 60 * 1000 // 1 minute
 
-// In-memory store (replace with Redis/Upstash or a Supabase table for multi-instance prod)
+// Per-email in-memory store (replace with Redis/Upstash or a Supabase table for multi-instance prod)
 const loginAttempts = new Map()
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-)
+function getSupabaseClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!url || !anonKey) {
+    throw new Error('Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY')
+  }
+  return createClient(url, anonKey)
+}
 
-function getClientKey(request, email) {
-  const forwardedFor = request.headers.get('x-forwarded-for')
-  const ip = forwardedFor ? forwardedFor.split(',')[0].trim() : 'unknown'
-  return `${email.trim().toLowerCase()}:${ip}`
+function getEmailKey(email) {
+  return email.trim().toLowerCase()
 }
 
 export async function POST(request) {
   try {
-    const { email, password } = await request.json()
-    const cleanEmail = email?.trim()?.toLowerCase()
+    const body = await request.json()
+    const cleanEmail = body?.email?.trim()?.toLowerCase()
+    const password = body?.password
 
     if (!cleanEmail || !password) {
       return NextResponse.json(
-        { error: 'Please enter both email and password.' },
+        { error: 'Incorrect email or password.' },
         { status: 400 }
       )
     }
 
-    const key = getClientKey(request, cleanEmail)
+    const emailKey = getEmailKey(cleanEmail)
     const now = Date.now()
-    const record = loginAttempts.get(key)
+    const record = loginAttempts.get(emailKey)
 
-    // 1. Check if this email+IP is currently locked out
+    // 1. Check if this email address is currently locked
     if (record?.lockedUntil && record.lockedUntil > now) {
       const retryAfterSeconds = Math.ceil((record.lockedUntil - now) / 1000)
       return NextResponse.json(
         {
-          error: `Too many failed attempts. Please wait ${retryAfterSeconds}s before trying again.`,
+          error: `This email account has been locked due to failed attempts. Try again in ${retryAfterSeconds}s.`,
+          locked: true,
           lockedUntil: record.lockedUntil,
           retryAfterSeconds,
+          attemptsRemaining: 0,
         },
         {
           status: 429,
@@ -51,12 +56,13 @@ export async function POST(request) {
     }
 
     // 2. Attempt sign-in with Supabase
+    const supabase = getSupabaseClient()
     const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
       password,
     })
 
-    // 3. On failure, increment counter and lock after 5 attempts
+    // 3. On failure, increment per-email counter and lock after 5 attempts
     if (error) {
       const previousCount =
         record?.lockedUntil && record.lockedUntil <= now ? 0 : record?.count || 0
@@ -64,10 +70,12 @@ export async function POST(request) {
 
       if (newCount >= MAX_ATTEMPTS) {
         const lockedUntil = now + LOCKOUT_MS
-        loginAttempts.set(key, { count: newCount, lockedUntil })
+        loginAttempts.set(emailKey, { count: newCount, lockedUntil })
+
         return NextResponse.json(
           {
-            error: 'Too many failed attempts. This email is temporarily locked for 60 seconds.',
+            error: 'This email account has been locked due to failed attempts. Try again in 60s.',
+            locked: true,
             lockedUntil,
             retryAfterSeconds: 60,
             attemptsRemaining: 0,
@@ -79,31 +87,40 @@ export async function POST(request) {
         )
       }
 
-      loginAttempts.set(key, { count: newCount, lockedUntil: null })
-      const remaining = MAX_ATTEMPTS - newCount
+      loginAttempts.set(emailKey, { count: newCount, lockedUntil: null })
+      const attemptsRemaining = MAX_ATTEMPTS - newCount
 
       return NextResponse.json(
         {
-          error: error.message,
-          attemptsRemaining: remaining,
+          error: error.message || 'Invalid login credentials',
+          locked: false,
+          attemptsRemaining,
         },
         { status: 401 }
       )
     }
 
-    // 4. On success, clear the failure counter and return the session tokens
-    loginAttempts.delete(key)
+    // 4. On success, clear per-email counter
+    loginAttempts.delete(emailKey)
 
     return NextResponse.json({
       user: data.user,
-      session: {
-        access_token: data.session.access_token,
-        refresh_token: data.session.refresh_token,
-      },
+      session: data.session
+        ? {
+            access_token: data.session.access_token,
+            refresh_token: data.session.refresh_token,
+          }
+        : null,
     })
-  } catch {
+  } catch (err) {
+    console.error('POST /api/auth/login error:', err)
     return NextResponse.json(
-      { error: 'Unable to sign in right now. Please try again.' },
+      {
+        error:
+          process.env.NODE_ENV === 'development'
+            ? err?.message || 'Unable to sign in right now. Please try again.'
+            : 'Unable to sign in right now. Please try again.',
+      },
       { status: 500 }
     )
   }
