@@ -186,7 +186,6 @@ function notifyAndroidGeofenceTransition(type, placeName, distanceMeters) {
   if (typeof window === 'undefined') return
   const bridge = window.AndroidApp
   if (!bridge || typeof bridge.showNotification !== 'function') return
-  // Android already alerts (with the right account) when this account has notifications on
   if (window.__frogEmail && bridge.isAccountNotificationsEnabled?.(window.__frogEmail)) return
   const distText = Number.isFinite(distanceMeters) ? ` (${distanceMeters}m)` : ''
   const message =
@@ -623,6 +622,7 @@ function NearbyPlacesContent() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const pendingStep = Number(localStorage.getItem('frog_tutorial_pending_step') || '0')
+    const savedPhase = localStorage.getItem(TUTORIAL_PHASE_KEY)
     const savedStep = user?.id
       ? Number(localStorage.getItem(getTutorialStepKey(user.id)) || '0')
       : 0
@@ -633,13 +633,23 @@ function NearbyPlacesContent() {
     if (queryTutorial === '1' && queryStep >= 1 && queryStep <= MAX_TUTORIAL_STEPS) {
       setTutorialActive(true)
       setTutorialStep(queryStep)
-      if (queryStep === 2) setStep2SubPhase('pin')
+      if (queryStep === 2) {
+        setStep2SubPhase(
+          savedPhase === 'preview' || savedPhase === 'confirm' ? savedPhase : 'pin'
+        )
+      }
     } else if (!done && savedStep >= 1 && savedStep <= MAX_TUTORIAL_STEPS) {
       setTutorialActive(true)
       setTutorialStep(savedStep)
+      if (savedStep === 2 && (savedPhase === 'preview' || savedPhase === 'confirm')) {
+        setStep2SubPhase(savedPhase)
+      }
     } else if (!done && pendingStep >= 1 && pendingStep <= MAX_TUTORIAL_STEPS) {
       setTutorialActive(true)
       setTutorialStep(pendingStep)
+      if (pendingStep === 2 && (savedPhase === 'preview' || savedPhase === 'confirm')) {
+        setStep2SubPhase(savedPhase)
+      }
     }
   }, [queryTutorial, queryStep, user?.id])
 
@@ -1063,6 +1073,7 @@ function NearbyPlacesContent() {
 
     if (tutorialActive && tutorialStep === 2) {
       setStep2SubPhase('preview')
+      persistTutorialStepKeys(user?.id, 2, 'preview')
     }
   }
 
@@ -1098,7 +1109,6 @@ function NearbyPlacesContent() {
     [syncNativeInsideStates, syncNativeExitedStates]
   )
 
-  // Remember each account's session so a notification can switch to it
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       const email = session?.user?.email?.toLowerCase()
@@ -1115,7 +1125,6 @@ function NearbyPlacesContent() {
     return () => data.subscription.unsubscribe()
   }, [])
 
-  // Opened from a pin notification: switch to the account that owns the pin
   useEffect(() => {
     const target = searchParams.get('account')?.toLowerCase()
     if (!target) return
@@ -1534,7 +1543,6 @@ function NearbyPlacesContent() {
       if (!leafletRef.current) {
         const L = (await import('leaflet')).default
 
-        // Vector basemap. If it fails to load, the raster tiles below are used.
         try {
           const { setWorkerUrl } = await import('maplibre-gl')
           const { maplibreGL } = await import('@maplibre/maplibre-gl-leaflet')
@@ -1569,7 +1577,6 @@ function NearbyPlacesContent() {
           maxZoom: 20,
         }).setView([coords.lat, coords.lng], 16)
 
-        // MapLibre v6 needs WebGL2; older devices keep the raster map
         const hasWebGL2 = Boolean(document.createElement('canvas').getContext('webgl2'))
 
         if (vectorLayerRef.current && hasWebGL2) {
@@ -2306,6 +2313,7 @@ function NearbyPlacesContent() {
     setIsSearchListOpen(false)
     if (tutorialActive && tutorialStep === 2 && advanceToConfirm) {
       setStep2SubPhase('confirm')
+      persistTutorialStepKeys(user?.id, 2, 'confirm')
     }
     if (shouldScroll) {
       scrollToLiveMap()
@@ -2314,6 +2322,7 @@ function NearbyPlacesContent() {
 
   const handleContinueFromMapPreview = () => {
     setStep2SubPhase('confirm')
+    persistTutorialStepKeys(user?.id, 2, 'confirm')
     smoothScrollToElement(categoryDrawerRef.current, 'center')
   }
 
