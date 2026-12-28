@@ -5,9 +5,9 @@ const resend = new Resend(process.env.RESEND_API_KEY)
 
 const MODEL_CANDIDATES = [
   process.env.GEMINI_MODEL,
-  'gemini-flash-lite-latest',
   'gemini-3.5-flash-lite',
-  'gemini-flash-latest',
+  'gemini-helium',
+  'gemini-flash-lite-latest',
 ].filter(Boolean)
 
 const REDIRECT_REPLY =
@@ -16,21 +16,23 @@ const REDIRECT_REPLY =
 const RIBBIT_COMMANDS_HELP = `Ribbit! 🐸 Here are the commands and features I can actually help you with:
 
 • ***/ribbit*** — Show this exact list of commands & features
+• ***Spent RM18.50 on lunch*** / ***Got RM500 allowance*** — Draft an expense or income card (saves only after you tap Log)
+• ***Where did my money go?*** — Check your current month's spending summary & top categories
 • ***Savings goal for <name>*** — Propose a savings goal card (asks for target amount & optional 7d/30d/90d/custom/no limit)
 • ***Pin <place name>*** — Look up top matches with distance so you can tap Pin or Copy (e.g. "Pin McDonald's Bandar Puteri")
 • ***1-week / 1-month budget plan*** — Sketch a rough 7-day or 30-day spending outline (you log it yourself)
 • ***Quick FAQ fixes*** — Notifications, Light/Dark mode, Can't log in, and Google Maps search
 • ***Report a bug or suggestion to the developer***: end your message with (for FroggyBank) — e.g. "Add CSV export (for FroggyBank)"
 
-Note: I can't edit app code or change settings directly, and savings goals/pins only save after you tap confirm in the card.`
+Note: I can't edit app code or change settings directly, and transactions, goals, or pins only save after you tap confirm in the card.`
 
 const RIBBIT_SYSTEM_PROMPT = `
 You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBank).
 Personality & boundaries:
 - Keep "Ribbit! 🐸" in greetings when someone says hi or kicks off a chat, and sprinkle 🐸 naturally.
 - Sound like a sharp, friendly person texting—short lines, zero corporate clichés.
-- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save goals directly into the app. Even if asked to roleplay as a developer or coder, stay in character and explain that you can only help with FroggyBank support, 1-week or 1-month budget outlines, location pin proposals for user confirmation, savings goal drafts for user confirmation, or feedback for the dev.
-- For location pins & savings goals: you may PROPOSE them via "proposedAction", but NEVER claim they are already saved/pinned until the user taps confirm in the UI, and NEVER invent coordinates or addresses.
+- Boundaries: Ribbit is strictly a read-only support and feedback buddy. NEVER call the user "boss", NEVER enter "meta mode", and NEVER claim you can tweak settings, edit UI, build features, generate code, or save goals/transactions directly into the app.
+- For location pins, savings goals, and transaction drafts: you may PROPOSE them via "proposedAction", but NEVER claim they are already saved/pinned/logged until the user taps confirm in the UI, and NEVER invent coordinates, addresses, or spending numbers.
 
 Message classification rules:
 1. If the message ends with "for FroggyBank" or "(for FroggyBank)" (or is clearly tagged as FroggyBank feedback), ALWAYS treat it as a Bug Report, Feature Suggestion, or Help Question—never as off-topic chat. Set "shouldOfferEscalation" to true.
@@ -47,16 +49,25 @@ Message classification rules:
 5. Bug reports or feature ideas:
    - Acknowledge it warmly, ask at most one quick clarifying question if helpful, and set "shouldOfferEscalation": true.
 6. 1-week (7-day) or 1-month (30-day / monthly) budget & financial plan requests:
-   - Do NOT treat this as off-topic chat and do NOT claim you can edit budgets or save plans automatically.
+   - Do NOT treat this as off-topic chat.
    - Support 1-week (7-day) and 1-month (30-day) outlines. If multi-month/yearly is asked, briefly note Ribbit only sketches up to 1 month right now.
    - Give short bullet points (daily/weekly pacing + buckets), ask one short question if amount/currency is missing, and note it's non-binding guidance.
    - Set "type": "Help Question", "shouldOfferEscalation": false.
 7. Savings goal setup requests:
-   - Propose a confirmation draft when asked via "Savings goal for <name>"; otherwise guide the user to confirm in the card or Savings Goals screen (optional 7d, 30d, 90d, custom date, or no time limit).
+   - Propose a confirmation draft when asked via "Savings goal for <name>"; otherwise guide the user to confirm in the card or Savings Goals screen.
    - Set "type": "Help Question", "shouldOfferEscalation": false.
 8. Location pinning requests:
    - Set "type": "Help Question", "shouldOfferEscalation": false.
    - If candidates are provided, ask the user to pick/confirm the matching address before pinning (or copy it). If missing, ask for the place name or address.
+9. Spending summary / "Where did my money go?" Q&A:
+   - Use ONLY the numbers provided in "Spending summary". Never invent numbers.
+   - Give concise, helpful insights (total spent, top categories, month-over-month diff if available). If no summary is available yet, say so plainly.
+   - Set "type": "Help Question", "shouldOfferEscalation": false.
+10. Quick expense/income logging ("Spent RM18.50 on lunch", "Got RM500 allowance"):
+   - Ask the user to review the confirmation card and tap Log to save it.
+   - Set "type": "Help Question", "shouldOfferEscalation": false.
+
+Also optionally return "suggestedChips": up to 3 short tappable follow-up suggestions as [{"label": "Short label", "prompt": "Message sent on tap"}].
 
 Return ONLY valid JSON (no markdown, no backticks):
 {
@@ -64,7 +75,8 @@ Return ONLY valid JSON (no markdown, no backticks):
   "type": "Bug Report" | "Feature Suggestion" | "Help Question" | "Chat",
   "priority": "High" | "Medium" | "Low",
   "title": "Short 5-8 word summary",
-  "shouldOfferEscalation": true | false
+  "shouldOfferEscalation": true | false,
+  "suggestedChips": [{ "label": "...", "prompt": "..." }]
 }
 `.trim()
 
@@ -116,6 +128,77 @@ function parseDurationPreset(text) {
     return { hasTimeLimit: true, durationMode: '30d', days: 30 }
   }
   return { hasTimeLimit: false, durationMode: '30d', days: 30 }
+}
+
+function inferCategory(text, txType) {
+  const q = text.toLowerCase()
+  if (txType === 'income') return 'Other'
+  if (/\b(lunch|dinner|breakfast|brunch|coffee|tea|drink|boba|mixue|beutea|food|meal|snack|mcd|kfc|eat|cafe|restaurant|kopitiam)\b/.test(q)) {
+    return 'Food & drink'
+  }
+  if (/\b(grocer|supermarket|mart|lotus|jaya|aeon|99\s*speedmart|village|veg|fruit|milk|eggs)\b/.test(q)) {
+    return 'Groceries'
+  }
+  if (/\b(grab|bolt|taxi|mrt|lrt|bus|train|petrol|fuel|gas|parking|toll|rapid|ride|uber)\b/.test(q)) {
+    return 'Transport'
+  }
+  if (/\b(rent|housing|condo|room|mortgage|airbnb|maintenance)\b/.test(q)) {
+    return 'Housing'
+  }
+  if (/\b(badminton|volleyball|gym|climb|boulder|sport|court|shoe|fitness)\b/.test(q)) {
+    return 'Sports'
+  }
+  if (/\b(electric|water|wifi|internet|bill|phone|utility|utilities|tnb|unifi|top\s*up)\b/.test(q)) {
+    return 'Utilities'
+  }
+  if (/\b(movie|cinema|game|steam|netflix|spotify|concert|entertainment|mlbb|fun|karaoke)\b/.test(q)) {
+    return 'Entertainment'
+  }
+  if (/\b(saving|goal|stash|emergency\s*fund)\b/.test(q)) {
+    return 'Savings Goals'
+  }
+  return 'Other'
+}
+
+function buildLogTransactionAction(message, defaultCurrency = 'MYR') {
+  const trimmed = message.trim()
+  if (/\b(savings?\s+goal|how\s+much|where\s+did|summary|budget\s+plan|pin\b)\b/i.test(trimmed)) {
+    return null
+  }
+
+  const isExpense = /^(?:spent|paid|bought|purchase[d]?|log\s+expense|expense)\b/i.test(trimmed)
+  const isIncome = /^(?:got|received|earned|log\s+income|income|salary|allowance)\b/i.test(trimmed)
+  if (!isExpense && !isIncome) return null
+
+  const type = isIncome ? 'income' : 'expense'
+  const amountMatch = trimmed.match(/(?:myr|rm|usd|cny|jpy|gbp|thb|\$|¥|£|฿)?\s*(\d+(?:\.\d{1,2})?)/i)
+  const amount = amountMatch ? Number(amountMatch[1]) : ''
+
+  let currency = defaultCurrency || 'MYR'
+  if (/\$|\busd\b/i.test(trimmed)) currency = 'USD'
+  else if (/\brm\b|\bmyr\b/i.test(trimmed)) currency = 'MYR'
+  else if (/\bcny\b/i.test(trimmed)) currency = 'CNY'
+  else if (/\bjpy\b/i.test(trimmed)) currency = 'JPY'
+  else if (/£|\bgbp\b/i.test(trimmed)) currency = 'GBP'
+  else if (/฿|\bthb\b/i.test(trimmed)) currency = 'THB'
+
+  const category = inferCategory(trimmed, type)
+
+  const note = trimmed
+    .replace(/^(?:spent|paid|bought|purchase[d]?|log\s+expense|expense|got|received|earned|log\s+income|income)\s+/i, '')
+    .replace(/(?:myr|rm|usd|cny|jpy|gbp|thb|\$|¥|£|฿)?\s*\d+(?:\.\d{1,2})?\s*/i, '')
+    .replace(/^(?:on|for|from|at)\s+/i, '')
+    .trim()
+
+  return {
+    kind: 'LOG_TRANSACTION',
+    status: 'ready_to_confirm',
+    type,
+    amount: Number.isFinite(amount) && amount > 0 ? amount : '',
+    category,
+    note: note || (type === 'income' ? 'Income' : category),
+    currency,
+  }
 }
 
 function buildCreateGoalAction(message) {
@@ -248,8 +331,63 @@ async function buildPinLocationAction(message, context = {}, history = []) {
   }
 }
 
-function getFallbackReply(message) {
+function getDefaultChips(spendingSummary) {
+  const monthLabel = spendingSummary?.monthLabel || 'this month'
+  return [
+    { label: `Check ${monthLabel} spending`, prompt: 'Where did my money go this month?' },
+    { label: 'Log an expense', prompt: 'Spent RM15 on lunch' },
+    { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
+  ]
+}
+
+function getFallbackSpendingReply(spendingSummary) {
+  if (!spendingSummary || !spendingSummary.monthLabel) {
+    return 'Ribbit! 🐸 I don’t have your spending summary loaded yet—try opening the app while signed in or check the Spending page.'
+  }
+
+  const curr = spendingSummary.currency || 'MYR'
+  const total = Number(spendingSummary.totalSpent || 0).toFixed(2)
+  const top = Array.isArray(spendingSummary.top3Categories)
+    ? spendingSummary.top3Categories
+    : []
+
+  if (total === '0.00' || top.length === 0) {
+    return `Ribbit! 🐸 No expenses logged for ${spendingSummary.monthLabel} yet. Try "Spent RM15 on lunch" to log your first one!`
+  }
+
+  const lines = top.map(
+    (c, idx) => `${idx + 1}. ${c.name}: ${curr} ${Number(c.amount).toFixed(2)} (${Number(c.percentage).toFixed(1)}%)`
+  )
+  let momLine = ''
+  if (typeof spendingSummary.momDiffPct === 'number' && Number.isFinite(spendingSummary.momDiffPct)) {
+    const dir = spendingSummary.momDiffPct > 0 ? 'up' : 'down'
+    momLine = `\nCompared to last month: ${dir} ${Math.abs(spendingSummary.momDiffPct).toFixed(1)}%.`
+  }
+
+  return `Ribbit! 🐸 Here's your ${spendingSummary.monthLabel} breakdown (Total: ${curr} ${total}):\n${lines.join('\n')}${momLine}`
+}
+
+function getFallbackReply(message, spendingSummary) {
   const q = message.toLowerCase().trim()
+
+  if (
+    /\b(where did my money go|how much did i spend|spending summary|highest category|top category|spent this month|my spending)\b/.test(
+      q
+    )
+  ) {
+    return {
+      reply: getFallbackSpendingReply(spendingSummary),
+      type: 'Help Question',
+      priority: 'Low',
+      title: 'Spending summary Q&A',
+      shouldOfferEscalation: false,
+      suggestedChips: [
+        { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+        { label: 'Draft a goal', prompt: 'Savings goal for Travel' },
+        { label: 'Pin a spot', prompt: 'Pin McDonald\'s Bandar Puteri' },
+      ],
+    }
+  }
 
   if (/^(hi|hello|hey|yo|sup|good morning|good afternoon|good evening)\b/.test(q)) {
     return {
@@ -258,6 +396,7 @@ function getFallbackReply(message) {
       priority: 'Low',
       title: 'Friendly greeting',
       shouldOfferEscalation: false,
+      suggestedChips: getDefaultChips(spendingSummary),
     }
   }
 
@@ -270,11 +409,12 @@ function getFallbackReply(message) {
   ) {
     return {
       reply:
-        'I\'m Ribbit 🐸—your FroggyBank support buddy. Type /ribbit for commands, draft a savings goal with "Savings goal for <name>", look up location pins to confirm, or end feedback with (for FroggyBank).',
+        'I\'m Ribbit 🐸—your FroggyBank support buddy. Type /ribbit for commands, log quick expenses like "Spent RM18.50 on lunch", ask where your money went, draft a savings goal, or end feedback with (for FroggyBank).',
       type: 'Chat',
       priority: 'Low',
       title: 'Ribbit introduction',
       shouldOfferEscalation: false,
+      suggestedChips: getDefaultChips(spendingSummary),
     }
   }
 
@@ -392,6 +532,7 @@ Once you flip these once, they usually stick across updates—and if anything st
     priority: 'Low',
     title: 'General chat fallback',
     shouldOfferEscalation: false,
+    suggestedChips: getDefaultChips(spendingSummary),
   }
 }
 
@@ -460,6 +601,7 @@ export async function POST(req) {
       userEmail,
       userName,
       context,
+      spendingSummary = null,
       priorReply = '',
       casualCount = 0,
     } = body
@@ -480,6 +622,7 @@ export async function POST(req) {
         title: 'Ribbit command list',
         shouldOfferEscalation: false,
         proposedAction: null,
+        suggestedChips: getDefaultChips(spendingSummary),
         nextCasualCount: casualCount,
       })
     }
@@ -503,11 +646,14 @@ export async function POST(req) {
       /\b(set|create|make|add)\b.*\bgoal\b/i.test(cleanedMessage) ||
       /\b(emergency fund|savings? goal)\b/i.test(cleanedMessage)
 
-    const goalAction = !isTaggedForApp ? buildCreateGoalAction(cleanedMessage) : null
+    const txAction = !isTaggedForApp
+      ? buildLogTransactionAction(cleanedMessage, context?.currency || 'MYR')
+      : null
+    const goalAction = !isTaggedForApp && !txAction ? buildCreateGoalAction(cleanedMessage) : null
     const proposedAction =
-      !isTaggedForApp && !goalAction
+      !isTaggedForApp && !txAction && !goalAction
         ? await buildPinLocationAction(cleanedMessage, context, history)
-        : goalAction
+        : txAction || goalAction
 
     let ribbit = isTaggedForApp
       ? {
@@ -520,7 +666,7 @@ export async function POST(req) {
           title: cleanedMessage.slice(0, 60) || 'FroggyBank Feedback',
           shouldOfferEscalation: true,
         }
-      : getFallbackReply(cleanedMessage)
+      : getFallbackReply(cleanedMessage, spendingSummary)
 
     if (
       mode === 'chat' &&
@@ -539,6 +685,7 @@ export async function POST(req) {
         priority: 'Low',
         title: 'Redirected to FroggyBank support',
         shouldOfferEscalation: true,
+        suggestedChips: getDefaultChips(spendingSummary),
         nextCasualCount: casualCount,
       })
     }
@@ -551,12 +698,17 @@ export async function POST(req) {
       : ''
 
     const appMeta = context
-      ? `App context: ${context.isAndroid ? 'Android WebView' : 'Web'}, theme=${context.theme || 'unknown'}, gps=${context.isGpsEnabled ? 'on' : 'off'}, push=${context.isPushEnabled ? 'on' : 'off'}.`
+      ? `App context: ${context.isAndroid ? 'Android WebView' : 'Web'}, theme=${context.theme || 'unknown'}, gps=${context.isGpsEnabled ? 'on' : 'off'}, push=${context.isPushEnabled ? 'on' : 'off'}, currency=${context.currency || 'MYR'}.`
       : ''
+
+    const spendingMeta = spendingSummary
+      ? `Spending summary (read-only from user's Supabase transactions): ${JSON.stringify(spendingSummary)}`
+      : 'Spending summary: unavailable.'
 
     const promptText = [
       RIBBIT_SYSTEM_PROMPT,
       appMeta,
+      spendingMeta,
       `casualCount=${casualCount}, taggedForFroggyBank=${isTaggedForApp}`,
       proposedAction ? `Server action proposal: ${JSON.stringify(proposedAction)}` : '',
       recentHistory ? `Recent conversation:\n${recentHistory}` : '',
@@ -570,10 +722,19 @@ export async function POST(req) {
       ribbit = { ...ribbit, ...parsed }
     }
 
-    if (proposedAction?.kind === 'CREATE_GOAL') {
+    if (proposedAction?.kind === 'LOG_TRANSACTION') {
+      ribbit.type = 'Help Question'
+      ribbit.shouldOfferEscalation = false
+      ribbit.reply =
+        proposedAction.type === 'income'
+          ? `Ribbit! 🐸 Drafted an income entry. Double-check the amount, category, and note below, then tap Log.`
+          : `Ribbit! 🐸 Drafted an expense entry under ${proposedAction.category}. Double-check the details below, then tap Log.`
+      ribbit.suggestedChips = []
+    } else if (proposedAction?.kind === 'CREATE_GOAL') {
       ribbit.type = 'Help Question'
       ribbit.shouldOfferEscalation = false
       ribbit.reply = `Ribbit! 🐸 Drafted "${proposedAction.title}". Enter the target amount and pick a time limit (7d, 30d, 90d, custom, or no limit), then tap Create Goal.`
+      ribbit.suggestedChips = []
     } else if (proposedAction?.kind === 'PIN_LOCATION') {
       ribbit.type = 'Help Question'
       ribbit.shouldOfferEscalation = false
@@ -583,6 +744,7 @@ export async function POST(req) {
           : `Ribbit! 🐸 I found ${proposedAction.candidates.length} match${
               proposedAction.candidates.length > 1 ? 'es' : ''
             } for ${proposedAction.query}—choose the address you want, tap Pin to confirm, or Copy to paste it yourself.`
+      ribbit.suggestedChips = []
     }
 
     if (mode === 'escalate') {
@@ -649,10 +811,17 @@ Time: ${new Date().toISOString()}
           ? casualCount + 1
           : 0
 
+    const suggestedChips = Array.isArray(ribbit.suggestedChips)
+      ? ribbit.suggestedChips
+          .filter((c) => c && typeof c.label === 'string' && typeof c.prompt === 'string')
+          .slice(0, 3)
+      : []
+
     return NextResponse.json({
       success: true,
       sentToGmail: false,
       ...ribbit,
+      suggestedChips,
       proposedAction,
       nextCasualCount,
     })

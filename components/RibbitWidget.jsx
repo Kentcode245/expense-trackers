@@ -4,6 +4,18 @@ import { useState, useRef, useEffect } from 'react'
 
 const RIBBIT_AVATAR = '/frog_logo_512.png'
 
+const TX_CATEGORIES = [
+  'Food & drink',
+  'Groceries',
+  'Transport',
+  'Housing',
+  'Sports',
+  'Utilities',
+  'Entertainment',
+  'Savings Goals',
+  'Other',
+]
+
 const FAQ_ITEMS = [
   {
     id: 'commands',
@@ -66,8 +78,10 @@ export default function RibbitWidget({
   currency = 'MYR',
   isGpsEnabled = false,
   isPushEnabled = false,
+  spendingSummary = null,
   onPinLocation,
   onCreateGoal,
+  onLogTransaction,
   onToast,
 }) {
   const [isOpen, setIsOpen] = useState(false)
@@ -79,6 +93,8 @@ export default function RibbitWidget({
   const [copiedKey, setCopiedKey] = useState(null)
   const [goalDrafts, setGoalDrafts] = useState({})
   const [creatingGoalMsgId, setCreatingGoalMsgId] = useState(null)
+  const [txDrafts, setTxDrafts] = useState({})
+  const [loggingTxMsgId, setLoggingTxMsgId] = useState(null)
   const [userCoords, setUserCoords] = useState(null)
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
@@ -89,6 +105,11 @@ export default function RibbitWidget({
       id: 'welcome',
       role: 'ribbit',
       text: 'Ribbit! 🐸 Hey there, I\'m Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank).',
+      chips: [
+        { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+        { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+        { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
+      ],
     },
   ])
 
@@ -270,6 +291,7 @@ export default function RibbitWidget({
           userEmail: user?.email || '',
           userName: displayName,
           context: buildContext(),
+          spendingSummary,
           casualCount,
         }),
       })
@@ -310,6 +332,17 @@ export default function RibbitWidget({
               }
             : null
 
+        const txAction =
+          data.proposedAction?.kind === 'LOG_TRANSACTION' &&
+          data.proposedAction?.status === 'ready_to_confirm'
+            ? {
+                ...data.proposedAction,
+                state: 'pending',
+              }
+            : null
+
+        const chips = Array.isArray(data.suggestedChips) ? data.suggestedChips.slice(0, 3) : []
+
         setMessages((prev) => [
           ...prev,
           {
@@ -318,6 +351,8 @@ export default function RibbitWidget({
             text: data.reply,
             pinAction,
             goalAction,
+            txAction,
+            chips,
           },
         ])
       }
@@ -438,6 +473,80 @@ export default function RibbitWidget({
       prev.map((m) =>
         m.id === msgId && m.goalAction
           ? { ...m, goalAction: { ...m.goalAction, state: 'dismissed' } }
+          : m
+      )
+    )
+  }
+
+  const getTxDraft = (msg) =>
+    txDrafts[msg.id] || {
+      type: msg.txAction?.type || 'expense',
+      amount: msg.txAction?.amount ? String(msg.txAction.amount) : '',
+      category: msg.txAction?.category || 'Other',
+      note: msg.txAction?.note || '',
+      currency: msg.txAction?.currency || currency,
+    }
+
+  const updateTxDraft = (msgId, msg, patch) => {
+    setTxDrafts((prev) => ({
+      ...prev,
+      [msgId]: { ...getTxDraft(msg), ...patch },
+    }))
+  }
+
+  const handleConfirmLogTx = async (msg) => {
+    if (!msg?.txAction || loggingTxMsgId) return
+    const draft = getTxDraft(msg)
+    const amountNum = parseFloat(draft.amount)
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      onToast?.('Enter an amount greater than 0.', 'Missing Amount')
+      return
+    }
+
+    setLoggingTxMsgId(msg.id)
+    try {
+      if (typeof onLogTransaction === 'function') {
+        await onLogTransaction({
+          type: draft.type,
+          amount: amountNum,
+          category: draft.category,
+          note: draft.note.trim() || draft.category,
+          currency: draft.currency || currency,
+        })
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id && m.txAction
+            ? {
+                ...m,
+                txAction: {
+                  ...m.txAction,
+                  state: 'logged',
+                  type: draft.type,
+                  amount: amountNum,
+                  category: draft.category,
+                  currency: draft.currency || currency,
+                },
+              }
+            : m
+        )
+      )
+      onToast?.(
+        `Logged ${draft.type}: ${draft.currency || currency} ${amountNum.toFixed(2)} (${draft.category}).`,
+        'Transaction Logged'
+      )
+    } catch (err) {
+      onToast?.(err?.message || 'Could not log transaction.', 'Error')
+    } finally {
+      setLoggingTxMsgId(null)
+    }
+  }
+
+  const handleDismissTxAction = (msgId) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.txAction
+          ? { ...m, txAction: { ...m.txAction, state: 'dismissed' } }
           : m
       )
     )
@@ -721,6 +830,103 @@ export default function RibbitWidget({
                     {msg.role === 'ribbit' ? renderRibbitText(msg.text) : msg.text}
                   </div>
 
+                  {msg.role === 'ribbit' && msg.txAction && (
+                    <div
+                      className={`mt-1.5 w-full max-w-[92%] rounded-2xl p-2.5 border space-y-2 ${
+                        isDark
+                          ? 'bg-[#1b2420] border-emerald-900/70'
+                          : 'bg-white border-emerald-200 shadow-xs'
+                      }`}
+                    >
+                      {msg.txAction.state === 'logged' ? (
+                        <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
+                          Logged {msg.txAction.type}: {msg.txAction.currency} {Number(msg.txAction.amount).toFixed(2)} ({msg.txAction.category}) ✅
+                        </p>
+                      ) : msg.txAction.state === 'dismissed' ? (
+                        <p className="text-[11px] text-gray-400">Transaction draft dismissed.</p>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                                getTxDraft(msg).type === 'income'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                  : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                              }`}
+                            >
+                              {getTxDraft(msg).type === 'income' ? 'Income Draft' : 'Expense Draft'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDismissTxAction(msg.id)}
+                              className="text-[10px] font-semibold text-gray-400 hover:text-gray-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              placeholder={`Amount (${getTxDraft(msg).currency})`}
+                              value={getTxDraft(msg).amount}
+                              onChange={(e) =>
+                                updateTxDraft(msg.id, msg, { amount: e.target.value })
+                              }
+                              className={`w-full rounded-xl px-2.5 py-1.5 text-xs border outline-none ${
+                                isDark
+                                  ? 'bg-[#151c19] border-gray-700 text-white'
+                                  : 'bg-[#f8faf5] border-emerald-200 text-gray-900'
+                              }`}
+                            />
+                            <select
+                              value={getTxDraft(msg).category}
+                              onChange={(e) =>
+                                updateTxDraft(msg.id, msg, { category: e.target.value })
+                              }
+                              className={`w-full rounded-xl px-2 py-1.5 text-xs border outline-none ${
+                                isDark
+                                  ? 'bg-[#151c19] border-gray-700 text-white'
+                                  : 'bg-[#f8faf5] border-emerald-200 text-gray-900'
+                              }`}
+                            >
+                              {TX_CATEGORIES.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <input
+                            type="text"
+                            placeholder="Note (optional)"
+                            value={getTxDraft(msg).note}
+                            onChange={(e) =>
+                              updateTxDraft(msg.id, msg, { note: e.target.value })
+                            }
+                            className={`w-full rounded-xl px-2.5 py-1.5 text-xs border outline-none ${
+                              isDark
+                                ? 'bg-[#151c19] border-gray-700 text-white'
+                                : 'bg-[#f8faf5] border-emerald-200 text-gray-900'
+                            }`}
+                          />
+
+                          <button
+                            type="button"
+                            disabled={loggingTxMsgId === msg.id}
+                            onClick={() => handleConfirmLogTx(msg)}
+                            className="w-full py-1.5 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer disabled:opacity-50"
+                          >
+                            {loggingTxMsgId === msg.id ? 'Logging...' : 'Log'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
                   {msg.role === 'ribbit' && msg.goalAction && (
                     <div
                       className={`mt-1.5 w-full max-w-[92%] rounded-2xl p-2.5 border space-y-2 ${
@@ -916,6 +1122,26 @@ export default function RibbitWidget({
                       )}
                     </div>
                   )}
+
+                  {msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[95%]">
+                      {msg.chips.slice(0, 3).map((chip) => (
+                        <button
+                          key={`${msg.id}-${chip.label}`}
+                          type="button"
+                          disabled={loadingChat || sendingEmail}
+                          onClick={() => sendPrompt(chip.prompt, messages.slice(-6))}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                            isDark
+                              ? 'bg-[#1a221e] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/60'
+                              : 'bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
 
@@ -970,7 +1196,7 @@ export default function RibbitWidget({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder='Type /ribbit or end with (for FroggyBank)...'
+                placeholder='Type /ribbit or "Spent RM18 on lunch"...'
                 className={`flex-1 min-w-0 px-3 py-2 rounded-full text-[13px] outline-none border ${
                   isDark
                     ? 'bg-[#151c19] border-gray-700 text-gray-100 placeholder-gray-500 focus:border-[#a8e64d]'
