@@ -64,8 +64,8 @@ Message classification rules:
    - Give concise, helpful insights (total spent, top categories, month-over-month diff if available). If no summary is available yet, say so plainly.
    - Set "type": "Help Question", "shouldOfferEscalation": false.
 10. Quick expense/income logging ("Spent RM18.50 on lunch", "Got RM500 allowance"):
-   - Ask the user to review the confirmation card and tap Log to save it.
-   - Set "type": "Help Question", "shouldOfferEscalation": false.
+    - Ask the user to review the confirmation card and tap Log to save it.
+    - Set "type": "Help Question", "shouldOfferEscalation": false.
 
 Also optionally return "suggestedChips": up to 3 short tappable follow-up suggestions as [{"label": "Short label", "prompt": "Message sent on tap"}].
 
@@ -162,10 +162,6 @@ function inferCategory(text, txType) {
 
 function buildLogTransactionAction(message, defaultCurrency = 'MYR') {
   const trimmed = message.trim()
-  if (/\b(savings?\s+goal|how\s+much|where\s+did|summary|budget\s+plan|pin\b)\b/i.test(trimmed)) {
-    return null
-  }
-
   const isExpense = /^(?:spent|paid|bought|purchase[d]?|log\s+expense|expense)\b/i.test(trimmed)
   const isIncome = /^(?:got|received|earned|log\s+income|income|salary|allowance)\b/i.test(trimmed)
   if (!isExpense && !isIncome) return null
@@ -335,7 +331,7 @@ function getDefaultChips(spendingSummary) {
   const monthLabel = spendingSummary?.monthLabel || 'this month'
   return [
     { label: `Check ${monthLabel} spending`, prompt: 'Where did my money go this month?' },
-    { label: 'Log an expense', prompt: 'Spent RM15 on lunch' },
+    { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
     { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
   ]
 }
@@ -544,23 +540,35 @@ async function callGeminiWithFallback(promptText) {
   }
 
   for (const modelId of MODEL_CANDIDATES) {
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        modelId
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 600,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    )
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 6500)
+    let geminiRes
+
+    try {
+      geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          modelId
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 600,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      )
+    } catch (err) {
+      console.error(`Gemini timeout/error (${modelId}):`, err?.name || err)
+      continue
+    } finally {
+      clearTimeout(timeoutId)
+    }
 
     if (!geminiRes.ok) {
       const errBody = await geminiRes.text()
@@ -569,7 +577,7 @@ async function callGeminiWithFallback(promptText) {
         break
       }
       if (geminiRes.status === 503 || geminiRes.status === 429) {
-        await sleep(350)
+        await sleep(200)
       }
       continue
     }
@@ -597,6 +605,7 @@ export async function POST(req) {
     const {
       message,
       history = [],
+      memorySummary = '',
       mode = 'chat',
       userEmail,
       userName,
@@ -705,10 +714,15 @@ export async function POST(req) {
       ? `Spending summary (read-only from user's Supabase transactions): ${JSON.stringify(spendingSummary)}`
       : 'Spending summary: unavailable.'
 
+    const memoryMeta = memorySummary
+      ? `Previous session memory (read-only context): ${String(memorySummary).slice(0, 450)}`
+      : ''
+
     const promptText = [
       RIBBIT_SYSTEM_PROMPT,
       appMeta,
       spendingMeta,
+      memoryMeta,
       `casualCount=${casualCount}, taggedForFroggyBank=${isTaggedForApp}`,
       proposedAction ? `Server action proposal: ${JSON.stringify(proposedAction)}` : '',
       recentHistory ? `Recent conversation:\n${recentHistory}` : '',
@@ -717,7 +731,10 @@ export async function POST(req) {
       .filter(Boolean)
       .join('\n\n')
 
-    const parsed = await callGeminiWithFallback(promptText)
+    const shouldSkipGemini =
+      proposedAction?.kind === 'LOG_TRANSACTION' || proposedAction?.kind === 'CREATE_GOAL'
+
+    const parsed = shouldSkipGemini ? null : await callGeminiWithFallback(promptText)
     if (parsed?.reply) {
       ribbit = { ...ribbit, ...parsed }
     }
@@ -727,7 +744,7 @@ export async function POST(req) {
       ribbit.shouldOfferEscalation = false
       ribbit.reply =
         proposedAction.type === 'income'
-          ? `Ribbit! 🐸 Drafted an income entry. Double-check the amount, category, and note below, then tap Log.`
+          ? 'Ribbit! 🐸 Drafted an income entry. Double-check the amount, category, and note below, then tap Log.'
           : `Ribbit! 🐸 Drafted an expense entry under ${proposedAction.category}. Double-check the details below, then tap Log.`
       ribbit.suggestedChips = []
     } else if (proposedAction?.kind === 'CREATE_GOAL') {
@@ -772,6 +789,9 @@ ${trimmedMessage}
 
 Ribbit's Reply:
 ${priorReply || ribbit.reply}
+
+Previous Session Memory:
+${memorySummary || 'None'}
 
 ---
 Device & App Context:

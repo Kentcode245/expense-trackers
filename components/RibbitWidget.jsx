@@ -71,6 +71,18 @@ function renderRibbitText(text = '') {
   })
 }
 
+function buildMemorySummary(msgs = []) {
+  const relevant = msgs
+    .filter((m) => !String(m.id || '').startsWith('welcome') && typeof m.text === 'string' && m.text.trim())
+    .slice(-6)
+    .map((m) => {
+      const tag = m.role === 'user' ? 'User' : 'Ribbit'
+      const compact = m.text.replace(/\s+/g, ' ').trim().slice(0, 90)
+      return `${tag}: ${compact}`
+    })
+  return relevant.join(' | ').slice(0, 450)
+}
+
 export default function RibbitWidget({
   user,
   displayName = 'User',
@@ -84,6 +96,8 @@ export default function RibbitWidget({
   onLogTransaction,
   onToast,
 }) {
+  const archiveStorageKey = `froggybank_ribbit_archive_${user?.id || user?.email || 'guest'}`
+
   const [isOpen, setIsOpen] = useState(false)
   const [isFullScreen, setIsFullScreen] = useState(false)
   const [input, setInput] = useState('')
@@ -100,6 +114,9 @@ export default function RibbitWidget({
   const [lastReply, setLastReply] = useState('')
   const [canEscalate, setCanEscalate] = useState(false)
   const [casualCount, setCasualCount] = useState(0)
+  const [archivedThreads, setArchivedThreads] = useState([])
+  const [memorySummary, setMemorySummary] = useState('')
+  const [showArchivePanel, setShowArchivePanel] = useState(false)
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
@@ -129,6 +146,28 @@ export default function RibbitWidget({
   const messagesEndRef = useRef(null)
   const messageRefs = useRef({})
   const pendingScrollIdRef = useRef(null)
+  const chatAbortRef = useRef(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const raw = localStorage.getItem(archiveStorageKey)
+      if (!raw) return
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        setArchivedThreads(parsed.slice(0, 3))
+        if (parsed[0]?.summary) {
+          setMemorySummary(String(parsed[0].summary).slice(0, 450))
+        }
+      }
+    } catch {}
+  }, [archiveStorageKey])
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort()
+    }
+  }, [])
 
   const clampPos = (x, y) => {
     const size = 58
@@ -244,6 +283,97 @@ export default function RibbitWidget({
     setIsFullScreen(false)
   }
 
+  const handleResetChat = () => {
+    chatAbortRef.current?.abort()
+    chatAbortRef.current = null
+    setLoadingChat(false)
+    setSendingEmail(false)
+    setCanEscalate(false)
+    setCasualCount(0)
+    setShowArchivePanel(false)
+
+    const hasHistory = messages.some((m) => !String(m.id || '').startsWith('welcome'))
+    let nextSummary = memorySummary
+
+    if (hasHistory) {
+      const summary = buildMemorySummary(messages)
+      nextSummary = summary || memorySummary
+      const snapshot = {
+        id: `arch-${Date.now()}`,
+        refreshedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        summary: nextSummary,
+        messages: messages
+          .filter((m) => !String(m.id || '').startsWith('welcome'))
+          .slice(-20)
+          .map((m) => ({ id: m.id, role: m.role, text: m.text })),
+      }
+      setArchivedThreads((prev) => {
+        const updated = [snapshot, ...prev].slice(0, 3)
+        try {
+          localStorage.setItem(archiveStorageKey, JSON.stringify(updated))
+        } catch {}
+        return updated
+      })
+      setMemorySummary(nextSummary)
+    }
+
+    setMessages([
+      {
+        id: `welcome-${Date.now()}`,
+        role: 'ribbit',
+        text: hasHistory
+          ? 'Ribbit! 🐸 Fresh view—I kept your previous chat memory. Tap "Previous chat" anytime to read or restore it.'
+          : 'Ribbit! 🐸 Fresh lily pad—chat with me anytime, type /ribbit for commands, or end feedback with (for FroggyBank).',
+        chips: hasHistory
+          ? [
+              { label: 'Previous chat', prompt: '__OPEN_ARCHIVE__' },
+              { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+              { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+            ]
+          : [
+              { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+              { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+              { label: 'Draft a goal', prompt: 'Savings goal for Emergency Fund' },
+            ],
+      },
+    ])
+    onToast?.('Refreshed view; previous chat & memory kept.', 'Refreshed')
+  }
+
+  const handleRestoreLatestArchive = () => {
+    const latest = archivedThreads[0]
+    if (!latest?.messages?.length) return
+    setMessages(latest.messages)
+    setShowArchivePanel(false)
+    onToast?.('Restored previous chat thread.', 'Restored')
+  }
+
+  const openDraftTransactionChip = (promptText = '') => {
+    const isIncome = /^(?:got|received|earned|log\s+income|income)\b/i.test(promptText.trim())
+    const amountMatch = promptText.match(/(?:myr|rm|usd|\$|¥|£|฿)?\s*(\d+(?:\.\d{1,2})?)/i)
+    const noteMatch = promptText.match(/\b(?:on|for)\s+(.+)$/i)
+    const id = `r-draft-${Date.now()}`
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id,
+        role: 'ribbit',
+        text: 'Ribbit! 🐸 Fill in the amount, description, and category, then tap Log.',
+        txAction: {
+          kind: 'LOG_TRANSACTION',
+          status: 'ready_to_confirm',
+          type: isIncome ? 'income' : 'expense',
+          amount: amountMatch ? Number(amountMatch[1]) : '',
+          category: isIncome ? 'Other' : 'Food & drink',
+          note: noteMatch ? noteMatch[1].trim() : '',
+          currency,
+          state: 'pending',
+        },
+      },
+    ])
+  }
+
   const buildContext = () => ({
     isAndroid:
       typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent),
@@ -275,18 +405,30 @@ export default function RibbitWidget({
   }
 
   const sendPrompt = async (trimmed, historySlice) => {
+    if (trimmed === '__OPEN_ARCHIVE__') {
+      setShowArchivePanel((prev) => !prev)
+      return
+    }
+
     const userMsg = { id: `u-${Date.now()}`, role: 'user', text: trimmed }
     setMessages((prev) => [...prev, userMsg])
     setLastMessage(trimmed)
     setLoadingChat(true)
 
+    chatAbortRef.current?.abort()
+    const controller = new AbortController()
+    chatAbortRef.current = controller
+    const timeoutId = setTimeout(() => controller.abort(), 14000)
+
     try {
       const res = await fetch('/api/support', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: trimmed,
           history: historySlice,
+          memorySummary,
           mode: 'chat',
           userEmail: user?.email || '',
           userName: displayName,
@@ -356,17 +498,24 @@ export default function RibbitWidget({
           },
         ])
       }
-    } catch {
+    } catch (err) {
+      const timedOut = err?.name === 'AbortError'
       setMessages((prev) => [
         ...prev,
         {
           id: `n-${Date.now()}`,
           role: 'ribbit',
-          text: 'Network hiccup! You can still send your message to the developer below.',
+          text: timedOut
+            ? 'Ribbit took too long to respond 🐸—try again or tap Refresh above.'
+            : 'Network hiccup! You can still send your message to the developer below.',
         },
       ])
       setCanEscalate(true)
     } finally {
+      clearTimeout(timeoutId)
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null
+      }
       setLoadingChat(false)
     }
   }
@@ -633,6 +782,7 @@ export default function RibbitWidget({
         body: JSON.stringify({
           message: lastMessage,
           priorReply: lastReply,
+          memorySummary,
           mode: 'escalate',
           userEmail: user?.email || '',
           userName: displayName,
@@ -751,6 +901,19 @@ export default function RibbitWidget({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  onClick={handleResetChat}
+                  aria-label="Refresh Ribbit chat"
+                  title="Refresh view (keeps memory)"
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs sm:text-sm font-semibold cursor-pointer ${
+                    isDark
+                      ? 'hover:bg-gray-800 text-gray-300'
+                      : 'hover:bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  ↻
+                </button>
+                <button
+                  type="button"
                   onClick={() => setIsFullScreen((prev) => !prev)}
                   aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
                   title={isFullScreen ? 'Exit full screen' : 'Full screen'}
@@ -807,6 +970,48 @@ export default function RibbitWidget({
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-2.5">
+              {showArchivePanel && archivedThreads[0] && (
+                <div
+                  className={`rounded-2xl p-2.5 border space-y-2 ${
+                    isDark
+                      ? 'bg-[#1b2420] border-emerald-900/70'
+                      : 'bg-white border-emerald-200 shadow-xs'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-bold text-emerald-600 dark:text-emerald-300">
+                      Previous chat · {archivedThreads[0].refreshedAt}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRestoreLatestArchive}
+                        className="text-[10.5px] font-bold text-[#172814] bg-[#c4f24b] px-2 py-0.5 rounded-full cursor-pointer"
+                      >
+                        Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowArchivePanel(false)}
+                        className="text-[10.5px] font-semibold text-gray-400 cursor-pointer"
+                      >
+                        Hide
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 text-[11.5px]">
+                    {archivedThreads[0].messages.map((m) => (
+                      <div key={m.id} className="leading-snug">
+                        <span className="font-bold text-gray-400">
+                          {m.role === 'user' ? 'You: ' : 'Ribbit: '}
+                        </span>
+                        <span>{m.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {messages.map((msg) => (
                 <div
                   key={msg.id}
@@ -886,7 +1091,7 @@ export default function RibbitWidget({
                               onChange={(e) =>
                                 updateTxDraft(msg.id, msg, { category: e.target.value })
                               }
-                              className={`w-full rounded-xl px-2 py-1.5 text-xs border outline-none ${
+                              className={`w-full rounded-xl px-2.5 py-1.5 text-xs border outline-none ${
                                 isDark
                                   ? 'bg-[#151c19] border-gray-700 text-white'
                                   : 'bg-[#f8faf5] border-emerald-200 text-gray-900'
@@ -1130,7 +1335,21 @@ export default function RibbitWidget({
                           key={`${msg.id}-${chip.label}`}
                           type="button"
                           disabled={loadingChat || sendingEmail}
-                          onClick={() => sendPrompt(chip.prompt, messages.slice(-6))}
+                          onClick={() => {
+                            if (chip.prompt === '__OPEN_ARCHIVE__') {
+                              setShowArchivePanel((prev) => !prev)
+                              return
+                            }
+                            if (
+                              /^(?:spent|paid|bought|got|received|earned|log\s+(?:expense|income))\b/i.test(
+                                chip.prompt.trim()
+                              )
+                            ) {
+                              openDraftTransactionChip(chip.prompt)
+                              return
+                            }
+                            sendPrompt(chip.prompt, messages.slice(-6))
+                          }}
                           className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                             isDark
                               ? 'bg-[#1a221e] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/60'

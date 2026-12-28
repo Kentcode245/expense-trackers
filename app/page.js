@@ -2191,7 +2191,7 @@ export default function Home() {
         </div>
       )}
 
-      <RibbitWidget
+            <RibbitWidget
         user={user}
         displayName={displayName}
         isDark={isDark}
@@ -2200,7 +2200,42 @@ export default function Home() {
         theme={theme}
         currency={currency}
         isAndroid={isAndroidBridgeAvailable()}
+        spendingSummary={{
+          monthLabel: new Date().toLocaleDateString('en-US', {
+            month: 'short',
+            year: 'numeric',
+          }),
+          currency,
+          totalSpent: totalExpense,
+          top3Categories: categoryBreakdown.slice(0, 3).map((c) => ({
+            name: c.name,
+            amount: c.amount,
+            percentage: c.percentage,
+          })),
+        }}
         onToast={(msg, title) => showToast(msg, title)}
+        onLogTransaction={async ({ type: txType, amount: txAmount, category: txCategory, note }) => {
+          if (!user?.id) throw new Error('Please sign in first.')
+
+          const normalizedType = txType === 'income' ? 'income' : 'expense'
+          const normalizedCategory =
+            normalizedType === 'income' ? 'Income' : txCategory || 'Other'
+          const descriptionText = (note || normalizedCategory).trim()
+
+          const { error } = await supabase.from('transactions').insert([
+            {
+              user_id: user.id,
+              description: descriptionText,
+              amount: Number(txAmount),
+              type: normalizedType,
+              category: normalizedCategory,
+              created_at: new Date().toISOString(),
+            },
+          ])
+
+          if (error) throw new Error(error.message)
+          await fetchAllTransactions(user.id)
+        }}
         onPinLocation={async (candidate) => {
           if (!user?.id) throw new Error('Please sign in first.')
           const { error } = await supabase.from('saved_places').insert([
