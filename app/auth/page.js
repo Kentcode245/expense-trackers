@@ -14,7 +14,7 @@ const formatAuthError = (message = '') => {
   if (normalized.includes('email not confirmed')) {
     return 'Please check your inbox (and spam folder) to verify your account before logging in.'
   }
-  return message || 'Unable to sign in right now. Please try again.'
+  return message || 'Incorrect email or password. Please try again.'
 }
 
 export default function AuthPage() {
@@ -51,6 +51,12 @@ export default function AuthPage() {
   const activeLockUntil = lockedEmails[normalizedEmail] || 0
   const lockSecondsLeft = Math.max(0, Math.ceil((activeLockUntil - nowTs) / 1000))
   const isEmailLocked = lockSecondsLeft > 0
+
+  // Red box message: live countdown when locked, otherwise latest errorMsg
+  const displayedError =
+    mode === 'login' && isEmailLocked
+      ? `This email account has been locked due to failed attempts. Try again in ${lockSecondsLeft}s.`
+      : errorMsg
 
   useEffect(() => {
     savedAccountsRef.current = savedAccounts
@@ -161,7 +167,12 @@ export default function AuthPage() {
         setNowTs(Date.now())
         setLockedEmails((prev) => ({ ...prev, [cleanEmail]: payload.lockedUntil }))
       }
-      return { error: payload }
+      return {
+        error: {
+          ...payload,
+          status: res.status,
+        },
+      }
     }
 
     if (payload.session?.access_token && payload.session?.refresh_token) {
@@ -198,8 +209,7 @@ export default function AuthPage() {
     const cleanAccountEmail = account.email.trim().toLowerCase()
     const accountLockUntil = lockedEmails[cleanAccountEmail] || 0
     if (accountLockUntil > Date.now()) {
-      const secs = Math.ceil((accountLockUntil - Date.now()) / 1000)
-      setErrorMsg(`Too many failed attempts. Please wait ${secs}s before trying again.`)
+      setNowTs(Date.now())
       return
     }
 
@@ -210,13 +220,17 @@ export default function AuthPage() {
         const { data, error } = await loginWithRateLimit(account.email, decodedPassword)
 
         if (error) {
-          setErrorMsg(
-            error.lockedUntil
-              ? `Too many failed attempts. This email is temporarily locked for ${
-                  error.retryAfterSeconds || 60
-                }s.`
-              : 'Saved password expired. Enter your password or send a magic sign-in link.'
-          )
+          if (!error.lockedUntil) {
+            const remainingText =
+              typeof error.attemptsRemaining === 'number'
+                ? ` (${error.attemptsRemaining} ${
+                    error.attemptsRemaining === 1 ? 'attempt' : 'attempts'
+                  } left before lock)`
+                : ''
+            setErrorMsg(
+              `Saved password is incorrect or expired.${remainingText} Enter your password or send a magic sign-in link.`
+            )
+          }
           setPassword('')
           setLoading(false)
           return
@@ -298,7 +312,6 @@ export default function AuthPage() {
       router.push('/')
     } else if (mode === 'login') {
       if (isEmailLocked) {
-        setErrorMsg(`Too many failed attempts. Please wait ${lockSecondsLeft}s before trying again.`)
         setLoading(false)
         return
       }
@@ -306,19 +319,13 @@ export default function AuthPage() {
       const { data, error: signInError } = await loginWithRateLimit(email, password)
 
       if (signInError) {
-        if (signInError.lockedUntil) {
-          setErrorMsg(
-            `Too many failed attempts. This email is temporarily locked for ${
-              signInError.retryAfterSeconds || 60
-            }s.`
-          )
-        } else {
+        if (!signInError.lockedUntil) {
           const baseMsg = formatAuthError(signInError.error)
           const remainingText =
             typeof signInError.attemptsRemaining === 'number'
               ? ` (${signInError.attemptsRemaining} ${
                   signInError.attemptsRemaining === 1 ? 'attempt' : 'attempts'
-                } left before a 1-minute lockout)`
+                } left before lock)`
               : ''
           setErrorMsg(`${baseMsg}${remainingText}`)
         }
@@ -397,9 +404,9 @@ export default function AuthPage() {
           </p>
         </div>
 
-        {errorMsg && (
+        {displayedError && (
           <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs text-center font-medium">
-            {errorMsg}
+            {displayedError}
           </div>
         )}
 
@@ -655,7 +662,7 @@ export default function AuthPage() {
               {loading
                 ? 'Processing...'
                 : mode === 'login' && isEmailLocked
-                ? `Try again in ${lockSecondsLeft}s`
+                ? `Locked (${lockSecondsLeft}s)`
                 : mode === 'signup'
                 ? 'Sign Up'
                 : 'Log In'}
