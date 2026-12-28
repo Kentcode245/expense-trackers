@@ -37,15 +37,35 @@ export default function AuthPage() {
   const [showAccountDropdown, setShowAccountDropdown] = useState(false)
   const emailBoxRef = useRef(null)
 
+  // Per-email server-reported lockout state
+  const [lockedEmails, setLockedEmails] = useState({})
+  const [nowTs, setNowTs] = useState(() => Date.now())
+
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [infoMsg, setInfoMsg] = useState('')
 
   const router = useRouter()
 
+  const normalizedEmail = email.trim().toLowerCase()
+  const activeLockUntil = lockedEmails[normalizedEmail] || 0
+  const lockSecondsLeft = Math.max(0, Math.ceil((activeLockUntil - nowTs) / 1000))
+  const isEmailLocked = lockSecondsLeft > 0
+
   useEffect(() => {
     savedAccountsRef.current = savedAccounts
   }, [savedAccounts])
+
+  useEffect(() => {
+    const hasActiveLock = Object.values(lockedEmails).some((ts) => ts > Date.now())
+    if (!hasActiveLock) return
+
+    const timer = setInterval(() => {
+      setNowTs(Date.now())
+    }, 1000)
+
+    return () => clearInterval(timer)
+  }, [lockedEmails])
 
   const syncAndroidActiveAccount = useCallback((userEmail, userName = '') => {
     const cleanEmail = userEmail?.trim()?.toLowerCase()
@@ -126,6 +146,41 @@ export default function AuthPage() {
     }
   }, [router, persistSavedAccount, syncAndroidActiveAccount])
 
+  const loginWithRateLimit = async (targetEmail, targetPassword) => {
+    const cleanEmail = targetEmail.trim().toLowerCase()
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, password: targetPassword }),
+    })
+
+    const payload = await res.json().catch(() => ({}))
+
+    if (!res.ok) {
+      if (res.status === 429 && payload.lockedUntil) {
+        setNowTs(Date.now())
+        setLockedEmails((prev) => ({ ...prev, [cleanEmail]: payload.lockedUntil }))
+      }
+      return { error: payload }
+    }
+
+    if (payload.session?.access_token && payload.session?.refresh_token) {
+      await supabase.auth.setSession({
+        access_token: payload.session.access_token,
+        refresh_token: payload.session.refresh_token,
+      })
+    }
+
+    setLockedEmails((prev) => {
+      if (!prev[cleanEmail]) return prev
+      const next = { ...prev }
+      delete next[cleanEmail]
+      return next
+    })
+
+    return { data: payload }
+  }
+
   const removeSavedAccount = (e, targetEmail) => {
     e.stopPropagation()
     const updated = savedAccounts.filter((acc) => acc.email !== targetEmail)
@@ -140,17 +195,28 @@ export default function AuthPage() {
     setInfoMsg('')
     setEmail(account.email)
 
+    const cleanAccountEmail = account.email.trim().toLowerCase()
+    const accountLockUntil = lockedEmails[cleanAccountEmail] || 0
+    if (accountLockUntil > Date.now()) {
+      const secs = Math.ceil((accountLockUntil - Date.now()) / 1000)
+      setErrorMsg(`Too many failed attempts. Please wait ${secs}s before trying again.`)
+      return
+    }
+
     if (account.token) {
       setLoading(true)
       try {
         const decodedPassword = atob(account.token)
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: account.email,
-          password: decodedPassword,
-        })
+        const { data, error } = await loginWithRateLimit(account.email, decodedPassword)
 
         if (error) {
-          setErrorMsg('Saved password expired. Enter your password or send a magic sign-in link.')
+          setErrorMsg(
+            error.lockedUntil
+              ? `Too many failed attempts. This email is temporarily locked for ${
+                  error.retryAfterSeconds || 60
+                }s.`
+              : 'Saved password expired. Enter your password or send a magic sign-in link.'
+          )
           setPassword('')
           setLoading(false)
           return
@@ -231,13 +297,31 @@ export default function AuthPage() {
       alert('Account created successfully!')
       router.push('/')
     } else if (mode === 'login') {
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      })
+      if (isEmailLocked) {
+        setErrorMsg(`Too many failed attempts. Please wait ${lockSecondsLeft}s before trying again.`)
+        setLoading(false)
+        return
+      }
+
+      const { data, error: signInError } = await loginWithRateLimit(email, password)
 
       if (signInError) {
-        setErrorMsg(formatAuthError(signInError.message))
+        if (signInError.lockedUntil) {
+          setErrorMsg(
+            `Too many failed attempts. This email is temporarily locked for ${
+              signInError.retryAfterSeconds || 60
+            }s.`
+          )
+        } else {
+          const baseMsg = formatAuthError(signInError.error)
+          const remainingText =
+            typeof signInError.attemptsRemaining === 'number'
+              ? ` (${signInError.attemptsRemaining} ${
+                  signInError.attemptsRemaining === 1 ? 'attempt' : 'attempts'
+                } left before a 1-minute lockout)`
+              : ''
+          setErrorMsg(`${baseMsg}${remainingText}`)
+        }
       } else {
         const resolvedName = data?.user?.user_metadata?.display_name || ''
         if (saveForFastLogin) {
@@ -565,11 +649,13 @@ export default function AuthPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || (mode === 'login' && isEmailLocked)}
               className="w-full bg-[#ccf244] text-[#1a2e05] py-3.5 rounded-2xl text-xs font-bold hover:bg-[#bce431] transition-all cursor-pointer shadow-md disabled:opacity-50"
             >
               {loading
                 ? 'Processing...'
+                : mode === 'login' && isEmailLocked
+                ? `Try again in ${lockSecondsLeft}s`
                 : mode === 'signup'
                 ? 'Sign Up'
                 : 'Log In'}
