@@ -35,7 +35,9 @@ const ALL_CATEGORIES = [
   'Other',
 ]
 
-const DEFAULT_WEIGHTS = {
+const DEFAULT_CATEGORIES = ['Food & drink', 'Transport', 'Groceries', 'Savings Goals']
+
+const CATEGORY_WEIGHTS = {
   'Food & drink': 0.45,
   Transport: 0.25,
   Groceries: 0.2,
@@ -60,16 +62,32 @@ function toLocalDateKey(dateObj) {
 function formatShortDate(dateKey) {
   const [y, m, d] = String(dateKey || '').split('-').map(Number)
   if (!y || !m || !d) return dateKey
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+  return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
   })
 }
 
-function buildOutlineRows(horizonDays = 7, totalBudget = 350, categories = ['Food & drink', 'Transport', 'Groceries', 'Savings Goals']) {
-  const activeCats = categories.length > 0 ? categories : ['Food & drink', 'Transport', 'Groceries', 'Savings Goals']
-  const weightSum = activeCats.reduce((s, c) => s + (DEFAULT_WEIGHTS[c] || 0.15), 0) || 1
+function normalizeAllocations(row, fallbackCategories = DEFAULT_CATEGORIES) {
+  if (Array.isArray(row?.allocations) && row.allocations.length > 0) {
+    return row.allocations.map((a) => ({
+      category: a.category,
+      planned: Number(a.planned || 0),
+    }))
+  }
+  const cats = fallbackCategories.length > 0 ? fallbackCategories : DEFAULT_CATEGORIES
+  const totalRowPlanned = Number(row?.planned || 0)
+  const weightSum = cats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
+  return cats.map((category) => ({
+    category,
+    planned: Number(((totalRowPlanned * (CATEGORY_WEIGHTS[category] || 0.15)) / weightSum).toFixed(4)),
+  }))
+}
+
+function buildOutlineRows(horizonDays = 7, totalBudget = 350, categories = DEFAULT_CATEGORIES) {
+  const activeCats = categories.length > 0 ? categories : DEFAULT_CATEGORIES
+  const weightSum = activeCats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
   const isMonthly = horizonDays === 30
   const periodCount = isMonthly ? 4 : 7
   const start = new Date()
@@ -87,7 +105,7 @@ function buildOutlineRows(horizonDays = 7, totalBudget = 350, categories = ['Foo
 
     const allocations = activeCats.map((category) => ({
       category,
-      planned: Number(((periodBudget * (DEFAULT_WEIGHTS[category] || 0.15)) / weightSum).toFixed(4)),
+      planned: Number(((periodBudget * (CATEGORY_WEIGHTS[category] || 0.15)) / weightSum).toFixed(4)),
     }))
 
     return {
@@ -125,19 +143,15 @@ function ScheduleContent() {
   const [activeScheduleId, setActiveScheduleId] = useState(null)
   const [transactions, setTransactions] = useState([])
   const [pendingDraft, setPendingDraft] = useState(null)
+  const [viewMode, setViewMode] = useState('schedule') // 'schedule' | 'matrix'
 
-  // Intake / builder sheet
+  // Intake / builder bottom sheet
   const [showBuilder, setShowBuilder] = useState(false)
   const [incomeInput, setIncomeInput] = useState('1500')
   const [horizonDays, setHorizonDays] = useState(7)
-  const [selectedCategories, setSelectedCategories] = useState([
-    'Food & drink',
-    'Transport',
-    'Groceries',
-    'Savings Goals',
-  ])
+  const [selectedCategories, setSelectedCategories] = useState(DEFAULT_CATEGORIES)
 
-  // Bottom-sheet period editor
+  // Period editor bottom sheet
   const [editingPeriod, setEditingPeriod] = useState(null)
   const [draftAllocations, setDraftAllocations] = useState([])
   const [newCategoryName, setNewCategoryName] = useState('Entertainment')
@@ -146,7 +160,12 @@ function ScheduleContent() {
 
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [statusNote, setStatusNote] = useState('')
+  const [toast, setToast] = useState(null)
+
+  const showToast = (msg) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 2800)
+  }
 
   useEffect(() => {
     let active = true
@@ -183,7 +202,16 @@ function ScheduleContent() {
           const parsedDraft = JSON.parse(rawDraft)
           if (parsedDraft?.rows?.length) {
             const h = parsedDraft.horizon_days === 30 ? 30 : 7
-            setPendingDraft({ ...parsedDraft, horizon_days: h })
+            setPendingDraft({
+              ...parsedDraft,
+              horizon_days: h,
+              rows: parsedDraft.rows.map((r, idx) => ({
+                ...r,
+                allocations: normalizeAllocations(r, DEFAULT_CATEGORIES),
+                periodLabel: r.periodLabel || (h === 30 ? `Week ${idx + 1}` : `Day ${idx + 1}`),
+                rangeLabel: r.rangeLabel || formatShortDate(r.dateKey),
+              })),
+            })
             setHorizonDays(h)
           }
         }
@@ -226,11 +254,10 @@ function ScheduleContent() {
 
   const computedPeriods = useMemo(() => {
     if (!activeSchedule?.rows) return []
+    const isMonthly = activeSchedule.horizon_days === 30
+
     return activeSchedule.rows.map((row, idx) => {
-      const baseAllocations =
-        Array.isArray(row.allocations) && row.allocations.length > 0
-          ? row.allocations
-          : [{ category: row.category || 'Food & drink', planned: Number(row.planned || 0) }]
+      const baseAllocations = normalizeAllocations(row, DEFAULT_CATEGORIES)
 
       const allocations = baseAllocations.map((alloc) => {
         const matchedExpense = transactions
@@ -239,7 +266,7 @@ function ScheduleContent() {
             const txDate = new Date(tx.created_at)
             if (Number.isNaN(txDate.getTime())) return false
             const key = toLocalDateKey(txDate)
-            if (activeSchedule.horizon_days === 30) {
+            if (isMonthly) {
               const [y, m, d] = String(row.dateKey || '').split('-').map(Number)
               const start = new Date(y, (m || 1) - 1, d || 1)
               const end = new Date(start)
@@ -269,7 +296,8 @@ function ScheduleContent() {
 
       return {
         ...row,
-        periodLabel: row.periodLabel || (activeSchedule.horizon_days === 30 ? `Week ${idx + 1}` : `Day ${idx + 1}`),
+        id: row.id || `period-${idx}-${row.dateKey}`,
+        periodLabel: row.periodLabel || (isMonthly ? `Week ${idx + 1}` : `Day ${idx + 1}`),
         rangeLabel: row.rangeLabel || formatShortDate(row.dateKey),
         allocations,
         plannedDisplay: plannedTotal,
@@ -280,24 +308,38 @@ function ScheduleContent() {
     })
   }, [activeSchedule, transactions, rate])
 
+  const activeCategories = useMemo(() => {
+    const set = new Set(DEFAULT_CATEGORIES)
+    for (const p of computedPeriods) {
+      for (const a of p.allocations) set.add(a.category)
+    }
+    return Array.from(set)
+  }, [computedPeriods])
+
   const totals = useMemo(() => {
     const planned = computedPeriods.reduce((s, p) => s + p.plannedDisplay, 0)
     const actual = computedPeriods.reduce((s, p) => s + p.actualDisplay, 0)
     return { planned, actual, remaining: planned - actual }
   }, [computedPeriods])
 
-  const persistSchedule = async (scheduleObj) => {
+  const persistSchedule = async (scheduleObj, toastPrefix = 'Saved') => {
     if (!user?.id) return
     setSaving(true)
-    setStatusNote('')
+
+    const normalizedHorizon = scheduleObj.horizon_days === 30 ? 30 : 7
+    const normalizedRows = (scheduleObj.rows || []).map((r, idx) => ({
+      ...r,
+      id: r.id || `period-${idx}-${r.dateKey}`,
+      allocations: normalizeAllocations(r, DEFAULT_CATEGORIES),
+    }))
 
     const record = {
       id: scheduleObj.id,
       user_id: user.id,
       title: scheduleObj.title,
-      horizon_days: scheduleObj.horizon_days === 30 ? 30 : 7,
+      horizon_days: normalizedHorizon,
       currency: scheduleObj.currency || currency,
-      rows: scheduleObj.rows,
+      rows: normalizedRows,
       updated_at: new Date().toISOString(),
     }
 
@@ -311,33 +353,48 @@ function ScheduleContent() {
 
     const { error } = await supabase.from('ribbit_schedules').upsert(record, { onConflict: 'id' })
     setSaving(false)
-    setStatusNote(error ? `Saved locally (${error.message})` : 'Saved & synced.')
+    showToast(
+      error ? `${toastPrefix} locally (${error.message})` : `${toastPrefix} "${record.title}".`
+    )
   }
 
   const handleConfirmDraft = async () => {
-    if (!pendingDraft) return
-    await persistSchedule({
-      id: pendingDraft.id || crypto.randomUUID(),
-      title: pendingDraft.title || `Ribbit ${pendingDraft.horizon_days}-Day Budget`,
-      horizon_days: pendingDraft.horizon_days === 30 ? 30 : 7,
-      currency,
-      rows: pendingDraft.rows,
-    })
+    if (!pendingDraft || saving) return
+    const title = pendingDraft.title || `Ribbit ${pendingDraft.horizon_days}-Day Budget`
+    await persistSchedule(
+      {
+        id: pendingDraft.id || crypto.randomUUID(),
+        title,
+        horizon_days: pendingDraft.horizon_days === 30 ? 30 : 7,
+        currency,
+        rows: pendingDraft.rows,
+      },
+      'Saved'
+    )
     sessionStorage.removeItem(DRAFT_STORAGE_KEY)
     setPendingDraft(null)
+  }
+
+  const handleDiscardDraft = () => {
+    sessionStorage.removeItem(DRAFT_STORAGE_KEY)
+    setPendingDraft(null)
+    showToast('Draft discarded. Showing your saved schedule.')
   }
 
   const handleGenerateFromIntake = async (e) => {
     e.preventDefault()
     const totalBase = Math.max(10, parseFloat(incomeInput) || 350) / rate
     const rows = buildOutlineRows(horizonDays, totalBase, selectedCategories)
-    await persistSchedule({
-      id: crypto.randomUUID(),
-      title: `Ribbit ${horizonDays}-Day Schedule`,
-      horizon_days: horizonDays,
-      currency,
-      rows,
-    })
+    await persistSchedule(
+      {
+        id: crypto.randomUUID(),
+        title: `Ribbit ${horizonDays}-Day Schedule`,
+        horizon_days: horizonDays,
+        currency,
+        rows,
+      },
+      'Created'
+    )
     setShowBuilder(false)
   }
 
@@ -376,8 +433,7 @@ function ScheduleContent() {
 
     const updatedRows = activeSchedule.rows.map((r, idx) => {
       const rid = r.id || `period-${idx}-${r.dateKey}`
-      const isTarget = rid === editingPeriod.id || applyToAllPeriods
-      if (!isTarget) return r
+      if (rid !== editingPeriod.id && !applyToAllPeriods) return r
       return {
         ...r,
         allocations: nextAllocBase,
@@ -385,7 +441,7 @@ function ScheduleContent() {
       }
     })
 
-    await persistSchedule({ ...activeSchedule, rows: updatedRows })
+    await persistSchedule({ ...activeSchedule, rows: updatedRows }, 'Updated')
     setEditingPeriod(null)
   }
 
@@ -393,6 +449,7 @@ function ScheduleContent() {
     if (!user?.id || !activeSchedule || saving) return
     setSaving(true)
     const targetId = activeSchedule.id
+    const targetTitle = activeSchedule.title
     const nextList = schedules.filter((s) => s.id !== targetId)
     setSchedules(nextList)
     setActiveScheduleId(nextList[0]?.id || null)
@@ -402,7 +459,7 @@ function ScheduleContent() {
     } catch {}
     await supabase.from('ribbit_schedules').delete().eq('id', targetId).eq('user_id', user.id)
     setSaving(false)
-    setStatusNote('Schedule deleted.')
+    showToast(`Deleted "${targetTitle}".`)
   }
 
   const toggleCategory = (cat) => {
@@ -417,6 +474,12 @@ function ScheduleContent() {
         isDark ? 'bg-[#121815] text-gray-100' : 'bg-[#f8f9f5] text-gray-900'
       }`}
     >
+      {toast && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#c4f24b] text-[#172814] text-xs font-bold shadow-lg">
+          {toast}
+        </div>
+      )}
+
       <main className="max-w-2xl mx-auto space-y-3.5">
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-2">
@@ -426,20 +489,46 @@ function ScheduleContent() {
           >
             ← History
           </Link>
-          <button
-            type="button"
-            onClick={() => setShowBuilder(true)}
-            className="min-h-10 px-4 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
-          >
-            + Customize schedule
-          </button>
+
+          <div className="flex items-center gap-1.5">
+            <div className="inline-flex rounded-xl border p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setViewMode('schedule')}
+                className={`px-2.5 py-1.5 rounded-lg cursor-pointer ${
+                  viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-400'
+                }`}
+              >
+                Periods
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('matrix')}
+                className={`px-2.5 py-1.5 rounded-lg cursor-pointer ${
+                  viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-400'
+                }`}
+              >
+                Matrix
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowBuilder(true)}
+              className="min-h-10 px-3.5 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+            >
+              + Customize
+            </button>
+          </div>
         </div>
 
-        {/* Draft Banner */}
+        {/* Pending Ribbit Draft Banner */}
         {pendingDraft && (
           <div className="rounded-2xl p-3.5 border border-[#a8e64d] bg-[#f1f7ec] text-[#172814] flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase text-emerald-800">Ribbit Draft</p>
+              <p className="text-[10px] font-bold uppercase text-emerald-800">
+                Unsaved Ribbit Draft
+              </p>
               <p className="text-xs font-bold truncate">{pendingDraft.title}</p>
             </div>
             <div className="flex gap-1.5 shrink-0">
@@ -447,17 +536,15 @@ function ScheduleContent() {
                 type="button"
                 disabled={saving}
                 onClick={handleConfirmDraft}
-                className="min-h-10 px-3 rounded-xl text-xs font-bold bg-[#c4f24b] cursor-pointer"
+                className="min-h-10 px-3.5 rounded-xl text-xs font-bold bg-[#c4f24b] cursor-pointer"
               >
-                Save
+                {saving ? 'Saving...' : 'Save'}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  sessionStorage.removeItem(DRAFT_STORAGE_KEY)
-                  setPendingDraft(null)
-                }}
-                className="min-h-10 px-2.5 rounded-xl text-xs font-semibold bg-white border cursor-pointer"
+                disabled={saving}
+                onClick={handleDiscardDraft}
+                className="min-h-10 px-3 rounded-xl text-xs font-semibold bg-white border cursor-pointer"
               >
                 Discard
               </button>
@@ -465,7 +552,7 @@ function ScheduleContent() {
           </div>
         )}
 
-        {/* Saved Schedules Strip */}
+        {/* Saved Schedules Switcher */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           {schedules.map((s) => (
             <button
@@ -486,31 +573,49 @@ function ScheduleContent() {
           ))}
         </div>
 
-        {/* Summary Strip */}
+        {/* Plain-English Summary Strip */}
         <section className="grid grid-cols-3 gap-2">
-          {[
-            { label: 'Planned', value: totals.planned },
-            { label: 'Actual', value: totals.actual },
-            { label: 'Left', value: totals.remaining },
-          ].map((kpi) => (
-            <div
-              key={kpi.label}
-              className={`rounded-2xl p-3 border ${
-                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-              }`}
-            >
-              <p className="text-[10px] font-bold uppercase text-gray-400">{kpi.label}</p>
-              <p className="text-sm font-bold tabular-nums mt-0.5">
-                {symbol}
-                {kpi.value.toFixed(2)}
-              </p>
-            </div>
-          ))}
+          <div
+            className={`rounded-2xl p-3 border ${
+              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <p className="text-[10px] font-bold uppercase text-gray-400">Planned</p>
+            <p className="text-sm font-bold tabular-nums mt-0.5">
+              {symbol}
+              {totals.planned.toFixed(2)}
+            </p>
+            <p className="text-[10px] text-gray-400">Target budget</p>
+          </div>
+
+          <div
+            className={`rounded-2xl p-3 border ${
+              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <p className="text-[10px] font-bold uppercase text-gray-400">Actual</p>
+            <p className="text-sm font-bold tabular-nums mt-0.5">
+              {symbol}
+              {totals.actual.toFixed(2)}
+            </p>
+            <p className="text-[10px] text-gray-400">Spent so far</p>
+          </div>
+
+          <div
+            className={`rounded-2xl p-3 border ${
+              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <p className="text-[10px] font-bold uppercase text-gray-400">Left</p>
+            <p className="text-sm font-bold tabular-nums mt-0.5">
+              {symbol}
+              {totals.remaining.toFixed(2)}
+            </p>
+            <p className="text-[10px] text-gray-400">Still available</p>
+          </div>
         </section>
 
-        {statusNote && <p className="text-[11px] text-emerald-500">{statusNote}</p>}
-
-        {/* Mobile Cards (Tap to Edit in Bottom Sheet) */}
+        {/* Period Cards OR Category Matrix */}
         {computedPeriods.length === 0 ? (
           <div
             className={`rounded-2xl p-6 text-center text-xs text-gray-400 border space-y-2 ${
@@ -526,6 +631,53 @@ function ScheduleContent() {
               Set up income &amp; categories
             </button>
           </div>
+        ) : viewMode === 'matrix' ? (
+          <section
+            className={`rounded-2xl border overflow-x-auto ${
+              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <table className="w-full text-left text-[11px] border-collapse">
+              <thead>
+                <tr className="border-b border-gray-700/30 text-[10px] uppercase text-gray-400">
+                  <th className="py-2.5 px-3 sticky left-0 bg-inherit z-10">Category</th>
+                  {computedPeriods.map((p) => (
+                    <th key={p.id} className="py-2.5 px-2.5 whitespace-nowrap">
+                      {p.periodLabel}
+                    </th>
+                  ))}
+                  <th className="py-2.5 px-3 whitespace-nowrap">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-700/20">
+                {activeCategories.map((cat) => {
+                  let rowTotal = 0
+                  return (
+                    <tr key={cat}>
+                      <td className="py-2 px-3 font-semibold whitespace-nowrap sticky left-0 bg-inherit z-10">
+                        {cat}
+                      </td>
+                      {computedPeriods.map((p) => {
+                        const match = p.allocations.find((a) => a.category === cat)
+                        const planned = match ? match.plannedDisplay : 0
+                        rowTotal += planned
+                        return (
+                          <td key={p.id} className="py-2 px-2.5 tabular-nums whitespace-nowrap">
+                            {symbol}
+                            {planned.toFixed(0)}
+                          </td>
+                        )
+                      })}
+                      <td className="py-2 px-3 font-bold tabular-nums whitespace-nowrap">
+                        {symbol}
+                        {rowTotal.toFixed(0)}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </section>
         ) : (
           <section className="space-y-2.5">
             {computedPeriods.map((period) => {
@@ -671,7 +823,9 @@ function ScheduleContent() {
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-gray-400">Expense categories to include</p>
+              <p className="text-xs font-semibold text-gray-400">
+                Categories included in EVERY day/week
+              </p>
               <div className="flex flex-wrap gap-1.5">
                 {ALL_CATEGORIES.map((cat) => {
                   const active = selectedCategories.includes(cat)
@@ -756,7 +910,6 @@ function ScheduleContent() {
               ))}
             </div>
 
-            {/* Add Expense Category Row */}
             <div className="rounded-2xl p-3 border border-dashed border-emerald-500/40 space-y-2">
               <p className="text-[11px] font-bold uppercase text-emerald-500">Add expense category</p>
               <div className="grid grid-cols-5 gap-2">
