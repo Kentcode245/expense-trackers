@@ -1,8 +1,10 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 
 const RIBBIT_AVATAR = '/frog_logo_512.png'
+const SCHEDULE_DRAFT_KEY = 'froggybank_ribbit_schedule_draft'
 
 const DISENGAGE_OR_ACK_EXACT_PATTERN =
   /^(?:no\s*thanks|no\s*thank\s*you|nope|nah|i'?m\s*good|all\s*good|never\s*mind|nvm|bye|goodbye|later|stop|nothing\s*else|that'?s\s*all|ok|okay|k|kk|cool|got\s*it|noted|alright|aight|sounds\s*good|sure|nice|great|awesome|thanks|thank\s*you|ty|thx)[.!?]*$/i
@@ -23,7 +25,7 @@ function withFrogEmoji(text = '') {
   return str.includes('🐸') ? str : `${str} 🐸`
 }
 
-const TX_CATEGORIES = [
+const EXPENSE_CATEGORIES = [
   'Food & drink',
   'Groceries',
   'Transport',
@@ -35,8 +37,16 @@ const TX_CATEGORIES = [
   'Other',
 ]
 
+const INCOME_CATEGORIES = ['Income']
+
 const FAQ_ITEMS = [
   { id: 'commands', label: '/ribbit', question: '/ribbit', answer: null },
+  {
+    id: 'schedule',
+    label: 'Budget schedule',
+    question: '__OPEN_SCHEDULE_7D__',
+    answer: null,
+  },
   {
     id: 'notifications',
     label: 'No notifications',
@@ -73,15 +83,69 @@ Once you flip these once, they usually stick across updates—and if anything st
 
 const DEFAULT_WELCOME_CHIPS = [
   { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+  { label: '7-day budget schedule', prompt: '__OPEN_SCHEDULE_7D__' },
+  { label: '30-day budget schedule', prompt: '__OPEN_SCHEDULE_30D__' },
   { label: 'Can I afford RM250?', prompt: 'Can I afford RM250?' },
-  { label: 'Spot recurring bills', prompt: 'Spot my recurring bills' },
   { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
   { label: 'Pin a location', prompt: '__PIN_PROMPT__' },
-  { label: 'Draft a savings goal', prompt: 'Savings goal for Emergency Fund' },
 ]
 
 const WELCOME_TEXT =
   "Ribbit! 🐸 Hey there, I'm Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with ***(for FroggyBank)***."
+
+const RIBBIT_COMMANDS_TEXT = `Ribbit! 🐸 Available commands:
+- /ribbit — Show this command list
+- /schedule7d — Open 7-day weekly budget schedule draft
+- /schedule30d — Open 30-day monthly budget schedule draft`
+
+function toLocalDateKey(dateObj) {
+  const y = dateObj.getFullYear()
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const d = String(dateObj.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function buildScheduleDraft(horizonDays = 7, spendingSummary = null) {
+  const buckets = [
+    { category: 'Food & drink', weight: 0.45 },
+    { category: 'Transport', weight: 0.25 },
+    { category: 'Groceries', weight: 0.2 },
+    { category: 'Savings Goals', weight: 0.1 },
+  ]
+  const baseTotal =
+    spendingSummary?.totalSpent && Number(spendingSummary.totalSpent) > 0
+      ? Number(spendingSummary.totalSpent)
+      : horizonDays === 30
+      ? 1200
+      : 350
+  const start = new Date()
+  const count = horizonDays === 30 ? 4 : 7
+
+  const rows = Array.from({ length: count }, (_, idx) => {
+    const bucket = buckets[idx % buckets.length]
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    d.setDate(d.getDate() + (horizonDays === 30 ? idx * 7 : idx))
+    const dateKey = toLocalDateKey(d)
+    const period =
+      horizonDays === 30 ? `Week ${idx + 1} (${dateKey})` : `Day ${idx + 1} (${dateKey})`
+    const planned = Number(((baseTotal / count) * (bucket.weight * buckets.length)).toFixed(4))
+    return {
+      id: `row-${idx}-${dateKey}`,
+      dateKey,
+      period,
+      category: bucket.category,
+      planned,
+      manualActual: null,
+    }
+  })
+
+  return {
+    id: `draft-${horizonDays}d-${Date.now()}`,
+    title: `Ribbit ${horizonDays}-Day Budget Outline`,
+    horizon_days: horizonDays === 30 ? 30 : 7,
+    rows,
+  }
+}
 
 function renderRibbitText(text = '') {
   if (!text) return null
@@ -135,6 +199,7 @@ export default function RibbitWidget({
   onLogTransaction,
   onToast,
 }) {
+  const router = useRouter()
   const archiveAccountId = user?.id || user?.email || 'guest'
   const archiveStorageKey = `froggybank_ribbit_archive_${archiveAccountId}`
 
@@ -344,6 +409,18 @@ export default function RibbitWidget({
     setIsFullScreen(false)
   }
 
+  const openSchedulePage = (horizonDays = 7) => {
+    if (typeof window !== 'undefined') {
+      try {
+        const draft = buildScheduleDraft(horizonDays, spendingSummary)
+        sessionStorage.setItem(SCHEDULE_DRAFT_KEY, JSON.stringify(draft))
+      } catch {}
+    }
+    setIsOpen(false)
+    setIsFullScreen(false)
+    router.push(`/ribbit/schedule?currency=${encodeURIComponent(currency)}`)
+  }
+
   const handleResetChat = () => {
     chatAbortRef.current?.abort()
     chatAbortRef.current = null
@@ -445,7 +522,7 @@ export default function RibbitWidget({
           status: 'ready_to_confirm',
           type: isIncome ? 'income' : 'expense',
           amount: amountMatch ? Number(amountMatch[1]) : '',
-          category: isIncome ? 'Other' : 'Food & drink',
+          category: isIncome ? 'Income' : 'Food & drink',
           note: noteMatch ? noteMatch[1].trim() : '',
           currency,
           state: 'pending',
@@ -458,6 +535,14 @@ export default function RibbitWidget({
     if (!chip?.prompt) return
     if (chip.prompt === '__OPEN_ARCHIVE__') {
       setShowArchivePanel((prev) => !prev)
+      return
+    }
+    if (chip.prompt === '__OPEN_SCHEDULE_7D__') {
+      openSchedulePage(7)
+      return
+    }
+    if (chip.prompt === '__OPEN_SCHEDULE_30D__') {
+      openSchedulePage(30)
       return
     }
     if (chip.prompt === '__PIN_PROMPT__') {
@@ -505,8 +590,62 @@ export default function RibbitWidget({
       setShowArchivePanel((prev) => !prev)
       return
     }
+    if (trimmed === '__OPEN_SCHEDULE_7D__') {
+      openSchedulePage(7)
+      return
+    }
+    if (trimmed === '__OPEN_SCHEDULE_30D__') {
+      openSchedulePage(30)
+      return
+    }
     if (trimmed === '__PIN_PROMPT__') {
       openPinPromptChip()
+      return
+    }
+
+    if (/^\/ribbit$/i.test(trimmed)) {
+      const now = Date.now()
+      setMessages((prev) => [
+        ...prev,
+        { id: `u-${now}`, role: 'user', text: trimmed },
+        {
+          id: `r-cmd-${now + 1}`,
+          role: 'ribbit',
+          text: RIBBIT_COMMANDS_TEXT,
+          chips: [
+            { label: '7-day budget schedule', prompt: '__OPEN_SCHEDULE_7D__' },
+            { label: '30-day budget schedule', prompt: '__OPEN_SCHEDULE_30D__' },
+          ],
+        },
+      ])
+      return
+    }
+
+    const scheduleMatch = trimmed.match(/^\/schedule([^\s]*)$/i)
+    if (scheduleMatch) {
+      const suffix = (scheduleMatch[1] || '').trim().toLowerCase()
+      if (suffix === '7d') {
+        openSchedulePage(7)
+        return
+      }
+      if (suffix === '30d') {
+        openSchedulePage(30)
+        return
+      }
+      const now = Date.now()
+      setMessages((prev) => [
+        ...prev,
+        { id: `u-${now}`, role: 'user', text: trimmed },
+        {
+          id: `r-sched-err-${now + 1}`,
+          role: 'ribbit',
+          text: `Ribbit! 🐸 "${trimmed}" isn't valid—use **/schedule7d** for weekly or **/schedule30d** for monthly, or tap an option below.`,
+          chips: [
+            { label: '7-day budget schedule', prompt: '__OPEN_SCHEDULE_7D__' },
+            { label: '30-day budget schedule', prompt: '__OPEN_SCHEDULE_30D__' },
+          ],
+        },
+      ])
       return
     }
 
@@ -571,7 +710,14 @@ export default function RibbitWidget({
         const txAction =
           data.proposedAction?.kind === 'LOG_TRANSACTION' &&
           data.proposedAction?.status === 'ready_to_confirm'
-            ? { ...data.proposedAction, state: 'pending' }
+            ? {
+                ...data.proposedAction,
+                category:
+                  data.proposedAction.type === 'income'
+                    ? 'Income'
+                    : data.proposedAction.category || 'Food & drink',
+                state: 'pending',
+              }
             : null
 
         const isDisengaged = isDisengageOrAckMessage(trimmed)
@@ -723,20 +869,41 @@ export default function RibbitWidget({
     )
   }
 
-  const getTxDraft = (msg) =>
-    txDrafts[msg.id] || {
-      type: msg.txAction?.type || 'expense',
-      amount: msg.txAction?.amount ? String(msg.txAction.amount) : '',
-      category: msg.txAction?.category || 'Other',
-      note: msg.txAction?.note || '',
-      currency: msg.txAction?.currency || currency,
+  const getTxDraft = (msg) => {
+    const type = msg.txAction?.type || 'expense'
+    const defaultCategory = type === 'income' ? 'Income' : 'Other'
+    const existing = txDrafts[msg.id]
+    if (!existing) {
+      return {
+        type,
+        amount: msg.txAction?.amount ? String(msg.txAction.amount) : '',
+        category: msg.txAction?.category || defaultCategory,
+        note: msg.txAction?.note || '',
+        currency: msg.txAction?.currency || currency,
+      }
     }
+    return {
+      ...existing,
+      category:
+        existing.type === 'income'
+          ? 'Income'
+          : existing.category === 'Income'
+          ? 'Food & drink'
+          : existing.category,
+    }
+  }
 
   const updateTxDraft = (msgId, msg, patch) => {
-    setTxDrafts((prev) => ({
-      ...prev,
-      [msgId]: { ...getTxDraft(msg), ...patch },
-    }))
+    setTxDrafts((prev) => {
+      const current = getTxDraft(msg)
+      const next = { ...current, ...patch }
+      if (patch.type === 'income') {
+        next.category = 'Income'
+      } else if (patch.type === 'expense' && next.category === 'Income') {
+        next.category = 'Food & drink'
+      }
+      return { ...prev, [msgId]: next }
+    })
   }
 
   const handleConfirmLogTx = async (msg) => {
@@ -747,6 +914,7 @@ export default function RibbitWidget({
       onToast?.('Enter an amount greater than 0.', 'Missing Amount')
       return
     }
+    const category = draft.type === 'income' ? 'Income' : draft.category
 
     setLoggingTxMsgId(msg.id)
     try {
@@ -754,8 +922,8 @@ export default function RibbitWidget({
         await onLogTransaction({
           type: draft.type,
           amount: amountNum,
-          category: draft.category,
-          note: draft.note.trim() || draft.category,
+          category,
+          note: draft.note.trim() || category,
           currency: draft.currency || currency,
         })
       }
@@ -769,7 +937,7 @@ export default function RibbitWidget({
                   state: 'logged',
                   type: draft.type,
                   amount: amountNum,
-                  category: draft.category,
+                  category,
                   currency: draft.currency || currency,
                 },
               }
@@ -1220,10 +1388,17 @@ export default function RibbitWidget({
                           <p className="text-[11px] text-gray-400">Dismissed.</p>
                         ) : (
                           <>
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-bold uppercase text-emerald-700">
-                                {getTxDraft(msg).type}
-                              </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <select
+                                value={getTxDraft(msg).type}
+                                onChange={(e) =>
+                                  updateTxDraft(msg.id, msg, { type: e.target.value })
+                                }
+                                className="rounded-lg px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-700 border bg-transparent"
+                              >
+                                <option value="expense">expense</option>
+                                <option value="income">income</option>
+                              </select>
                               <button
                                 type="button"
                                 onClick={() => handleDismissTxAction(msg.id)}
@@ -1247,7 +1422,10 @@ export default function RibbitWidget({
                                 onChange={(e) => updateTxDraft(msg.id, msg, { category: e.target.value })}
                                 className="w-full rounded-lg px-1.5 py-1 text-[11px] border bg-transparent"
                               >
-                                {TX_CATEGORIES.map((cat) => (
+                                {(getTxDraft(msg).type === 'income'
+                                  ? INCOME_CATEGORIES
+                                  : EXPENSE_CATEGORIES
+                                ).map((cat) => (
                                   <option key={cat} value={cat}>
                                     {cat}
                                   </option>

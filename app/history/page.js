@@ -93,6 +93,8 @@ function HistoryContent() {
   const [selectedDayKey, setSelectedDayKey] = useState(() => toLocalDateKey(new Date()))
 
   const [selectedTransaction, setSelectedTransaction] = useState(null)
+  const [pendingDeleteTx, setPendingDeleteTx] = useState(null)
+  const [deletingTxId, setDeletingTxId] = useState(null)
   const [toast, setToast] = useState(null)
 
   const [theme, setTheme] = useState(() => {
@@ -289,21 +291,32 @@ function HistoryContent() {
     [filteredTransactions]
   )
 
-  const handleDelete = async (id) => {
-    if (!user?.id) return
-    const { error } = await supabase
-      .from('transactions')
-      .delete()
-      .eq('id', id)
-      .eq('user_id', user.id)
+  const requestDelete = (tx) => {
+    if (!tx || deletingTxId) return
+    setPendingDeleteTx(tx)
+  }
 
-    if (error) {
-      alert('Error deleting transaction: ' + error.message)
-      return
+  const handleDelete = async (id) => {
+    if (!user?.id || deletingTxId) return
+    setDeletingTxId(id)
+    try {
+      const { error } = await supabase
+        .from('transactions')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', user.id)
+
+      if (error) {
+        alert('Error deleting transaction: ' + error.message)
+        return
+      }
+      setTransactions((prev) => prev.filter((item) => item.id !== id))
+      if (selectedTransaction?.id === id) setSelectedTransaction(null)
+      if (pendingDeleteTx?.id === id) setPendingDeleteTx(null)
+      showToast('Transaction removed successfully.', 'Removed')
+    } finally {
+      setDeletingTxId(null)
     }
-    setTransactions((prev) => prev.filter((item) => item.id !== id))
-    if (selectedTransaction?.id === id) setSelectedTransaction(null)
-    showToast('Transaction removed successfully.', 'Removed')
   }
 
   const activeDayLabel = useMemo(() => {
@@ -591,7 +604,7 @@ function HistoryContent() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation()
-                            handleDelete(t.id)
+                            requestDelete(t)
                           }}
                           aria-label={`Delete ${t.description}`}
                           title="Delete transaction"
@@ -615,7 +628,10 @@ function HistoryContent() {
 
       {selectedTransaction && (
         <div
-          onClick={() => setSelectedTransaction(null)}
+          onClick={() => {
+            setSelectedTransaction(null)
+            setPendingDeleteTx(null)
+          }}
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
@@ -656,7 +672,10 @@ function HistoryContent() {
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedTransaction(null)}
+                onClick={() => {
+                  setSelectedTransaction(null)
+                  setPendingDeleteTx(null)
+                }}
                 className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
                   isDark ? 'bg-[#28342f] text-gray-300' : 'bg-gray-100 text-gray-600'
                 }`}
@@ -685,17 +704,73 @@ function HistoryContent() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => handleDelete(selectedTransaction.id)}
+                onClick={() => requestDelete(selectedTransaction)}
                 className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
               >
                 Delete
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedTransaction(null)}
+                onClick={() => {
+                  setSelectedTransaction(null)
+                  setPendingDeleteTx(null)
+                }}
                 className="flex-1 py-2 rounded-xl text-xs font-semibold bg-[#234232] text-white hover:bg-[#1a3327] cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingDeleteTx && (
+        <div
+          onClick={() => {
+            if (!deletingTxId) setPendingDeleteTx(null)
+          }}
+          className="fixed inset-0 z-60 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-xs rounded-3xl p-5 shadow-2xl border space-y-4 ${
+              isDark ? 'bg-[#1e2723] border-gray-700 text-white' : 'bg-white border-gray-200 text-gray-900'
+            }`}
+          >
+            <div className="space-y-1">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-rose-500">
+                Confirm Removal
+              </p>
+              <h3 className="text-sm font-bold">Delete this transaction?</h3>
+              <p className="text-xs text-gray-400">
+                Are you sure you want to permanently remove{' '}
+                <span className={isDark ? 'text-gray-100 font-semibold' : 'text-gray-800 font-semibold'}>
+                  {pendingDeleteTx.description}
+                </span>{' '}
+                ({pendingDeleteTx.type === 'income' ? '+' : '-'}
+                {currentSymbol}
+                {Math.abs(Number(pendingDeleteTx.amount) * currentRate).toFixed(2)})?
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(deletingTxId)}
+                onClick={() => setPendingDeleteTx(null)}
+                className={`flex-1 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                  isDark ? 'bg-[#28342f] text-gray-200' : 'bg-gray-100 text-gray-700'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingTxId)}
+                onClick={() => handleDelete(pendingDeleteTx.id)}
+                className="flex-1 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+              >
+                {deletingTxId === pendingDeleteTx.id ? 'Deleting...' : 'Confirm delete'}
               </button>
             </div>
           </div>
