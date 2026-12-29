@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
+import { isDisengageOrAckMessage } from '@/lib/ribbitDisengage'
 
 const RIBBIT_AVATAR = '/frog_logo_512.png'
 
@@ -554,7 +555,11 @@ export default function RibbitWidget({
             ? { ...data.proposedAction, state: 'pending' }
             : null
 
-        const chips = Array.isArray(data.suggestedChips) ? data.suggestedChips.slice(0, 6) : []
+        const isDisengaged = isDisengageOrAckMessage(trimmed)
+        const chips =
+          isDisengaged || !Array.isArray(data.suggestedChips)
+            ? []
+            : data.suggestedChips.slice(0, 6)
 
         setMessages((prev) => [
           ...prev,
