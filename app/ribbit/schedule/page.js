@@ -270,6 +270,7 @@ function ScheduleContent() {
 
   const [editingPeriod, setEditingPeriod] = useState(null)
   const [draftAllocations, setDraftAllocations] = useState([])
+  const [removedFromPeriod, setRemovedFromPeriod] = useState(null)
   const [newCategoryName, setNewCategoryName] = useState('Entertainment')
   const [newCategoryAmount, setNewCategoryAmount] = useState('25')
   const [applyToAllPeriods, setApplyToAllPeriods] = useState(false)
@@ -725,21 +726,40 @@ function ScheduleContent() {
     setPctDrafts(next)
   }
 
+  // 仅按每个周期原本存在的类别重新分配百分比，绝不把已移除的类别加回来
   const handleSaveDistribution = async () => {
     if (!activeSchedule || totals.planned <= 0) return
-    const sum = draftPctSum || 100
-    const periodCount = activeSchedule.rows.length || 1
-    const totalBaseBudget = totals.planned / rate
-    const perPeriodBase = totalBaseBudget / periodCount
 
     const updatedRows = activeSchedule.rows.map((r, idx) => {
-      const allocations = Object.entries(pctDrafts).map(([category, pct]) => {
-        const share = Math.max(0, Number(pct) || 0) / sum
+      const existingAllocs = normalizeAllocations(
+        r,
+        activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+      )
+      const existingTotalBase = existingAllocs.reduce((s, a) => s + Number(a.planned || 0), 0)
+
+      if (existingAllocs.length === 0 || existingTotalBase <= 0) {
         return {
-          category,
-          planned: Number((perPeriodBase * share).toFixed(4)),
+          ...r,
+          id: r.id || `period-${idx}-${r.dateKey}`,
+          allocations: [],
+          planned: 0,
+        }
+      }
+
+      const presentSum = existingAllocs.reduce(
+        (s, a) => s + Math.max(0, Number(pctDrafts[a.category] ?? 0)),
+        0
+      )
+
+      const allocations = existingAllocs.map((a) => {
+        const pct = Math.max(0, Number(pctDrafts[a.category] ?? 0))
+        const share = presentSum > 0 ? pct / presentSum : 1 / existingAllocs.length
+        return {
+          category: a.category,
+          planned: Number((existingTotalBase * share).toFixed(4)),
         }
       })
+
       return {
         ...r,
         id: r.id || `period-${idx}-${r.dateKey}`,
@@ -748,10 +768,18 @@ function ScheduleContent() {
       }
     })
 
+    const remainingCats = Array.from(
+      new Set(
+        updatedRows.flatMap((r) =>
+          Array.isArray(r.allocations) ? r.allocations.map((a) => a.category) : []
+        )
+      )
+    )
+
     if (isViewingDraft) {
       const updatedDraft = {
         ...pendingDraft,
-        selectedCategories: Object.keys(pctDrafts),
+        selectedCategories: remainingCats.length > 0 ? remainingCats : activeSchedule.selectedCategories,
         rows: updatedRows,
       }
       setPendingDraft(updatedDraft)
@@ -763,7 +791,8 @@ function ScheduleContent() {
       await persistSchedule(
         {
           ...activeSchedule,
-          selectedCategories: Object.keys(pctDrafts),
+          selectedCategories:
+            remainingCats.length > 0 ? remainingCats : activeSchedule.selectedCategories,
           rows: updatedRows,
         },
         'Updated distribution for'
@@ -835,6 +864,13 @@ function ScheduleContent() {
         plannedDisplay: a.plannedDisplay.toFixed(2),
       }))
     )
+    setRemovedFromPeriod(null)
+    setApplyToAllPeriods(false)
+  }
+
+  const closePeriodSheet = () => {
+    setEditingPeriod(null)
+    setRemovedFromPeriod(null)
     setApplyToAllPeriods(false)
   }
 
@@ -854,7 +890,17 @@ function ScheduleContent() {
   }
 
   const handleRemoveCategoryFromSheet = (category) => {
+    const target = draftAllocations.find((item) => item.category === category)
+    const amountBase = Number(
+      (Math.max(0, parseFloat(target?.plannedDisplay) || 0) / rate).toFixed(4)
+    )
     setDraftAllocations((prev) => prev.filter((item) => item.category !== category))
+    if (amountBase > 0) {
+      setRemovedFromPeriod((prev) => ({
+        category,
+        amountBase: Number(((prev?.amountBase || 0) + amountBase).toFixed(4)),
+      }))
+    }
   }
 
   const handleSavePeriodSheet = async () => {
@@ -866,23 +912,63 @@ function ScheduleContent() {
     }))
     const keptCategorySet = new Set(nextAllocBase.map((a) => a.category))
 
-    const updatedRows = activeSchedule.rows.map((r, idx) => {
+    let updatedRows = activeSchedule.rows.map((r, idx) => {
       const rid = r.id || `period-${idx}-${r.dateKey}`
       const isTarget = rid === editingPeriod.id
-      if (!isTarget && !applyToAllPeriods) return r
+      const baseAllocs = normalizeAllocations(
+        r,
+        activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+      )
 
-      const rowAllocations = isTarget
-        ? nextAllocBase
-        : normalizeAllocations(r, activeSchedule.selectedCategories || DEFAULT_CATEGORIES).filter(
-            (a) => keptCategorySet.has(a.category)
-          )
-
-      return {
-        ...r,
-        allocations: rowAllocations,
-        planned: Number(rowAllocations.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+      if (isTarget) {
+        return {
+          ...r,
+          allocations: nextAllocBase,
+          planned: Number(nextAllocBase.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+        }
       }
+
+      if (applyToAllPeriods) {
+        const filtered = baseAllocs.filter((a) => keptCategorySet.has(a.category))
+        return {
+          ...r,
+          allocations: filtered,
+          planned: Number(filtered.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+        }
+      }
+
+      return r
     })
+
+    // 将移除的预算均分到其他周期（仅在不勾选“应用到所有周期”时）
+    if (removedFromPeriod && !applyToAllPeriods && removedFromPeriod.amountBase > 0) {
+      const donorIndices = updatedRows
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r, idx }) => (r.id || `period-${idx}-${r.dateKey}`) !== editingPeriod.id)
+        .map(({ idx }) => idx)
+
+      if (donorIndices.length > 0) {
+        const perDonorBase = removedFromPeriod.amountBase / donorIndices.length
+        updatedRows = updatedRows.map((r, idx) => {
+          if (!donorIndices.includes(idx)) return r
+          const allocs = normalizeAllocations(
+            r,
+            activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+          )
+          if (allocs.length === 0) return r
+          const perCatBase = perDonorBase / allocs.length
+          const nextAllocs = allocs.map((a) => ({
+            ...a,
+            planned: Number((a.planned + perCatBase).toFixed(4)),
+          }))
+          return {
+            ...r,
+            allocations: nextAllocs,
+            planned: Number(nextAllocs.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+          }
+        })
+      }
+    }
 
     const remainingCats = Array.from(
       new Set(
@@ -902,7 +988,12 @@ function ScheduleContent() {
       try {
         sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updatedDraft))
       } catch {}
-      showToast('Updated draft period.', 'Draft Updated')
+      showToast(
+        removedFromPeriod && !applyToAllPeriods
+          ? 'Updated draft & redistributed removed budget.'
+          : 'Updated draft period.',
+        'Draft Updated'
+      )
     } else {
       await persistSchedule(
         {
@@ -910,9 +1001,13 @@ function ScheduleContent() {
           selectedCategories: remainingCats,
           rows: updatedRows,
         },
-        'Updated'
+        removedFromPeriod && !applyToAllPeriods
+          ? 'Redistributed & updated'
+          : 'Updated'
       )
     }
+
+    setRemovedFromPeriod(null)
     setEditingPeriod(null)
   }
 
@@ -1049,7 +1144,7 @@ function ScheduleContent() {
           </div>
         </header>
 
-        {/* Section 1: Saved schedules (Draft-first + 1 selected/recent card) */}
+        {/* Saved schedules (Draft-first + 1 selected/recent card) */}
         <section
           className={`rounded-3xl p-4 border space-y-3 ${
             isDark ? 'bg-[#212018] border-amber-900/40' : 'bg-[#fbf7ea] border-[#ebe2c6]'
@@ -1168,7 +1263,7 @@ function ScheduleContent() {
           )}
         </section>
 
-        {/* Section 2: KPI summary */}
+        {/* KPI summary */}
         <section
           className={`rounded-3xl p-3.5 sm:p-4 border grid grid-cols-2 sm:grid-cols-4 gap-2.5 ${
             isDark ? 'bg-[#16231d] border-emerald-900/50' : 'bg-[#eaf4ec] border-[#cfe2d4]'
@@ -1213,7 +1308,7 @@ function ScheduleContent() {
           </div>
         </section>
 
-        {/* Section 3: Where your plan goes */}
+        {/* Where your plan goes */}
         {categoryBreakdown.length > 0 && (
           <section
             ref={planDistributionRef}
@@ -1398,7 +1493,7 @@ function ScheduleContent() {
           </section>
         )}
 
-        {/* Section 4: Matrix or Periods */}
+        {/* Matrix or Periods */}
         {computedPeriods.length === 0 ? (
           <div
             className={`rounded-3xl p-8 text-center text-xs text-gray-500 border space-y-3 ${
@@ -1767,12 +1862,20 @@ function ScheduleContent() {
               </div>
               <button
                 type="button"
-                onClick={() => setEditingPeriod(null)}
+                onClick={closePeriodSheet}
                 className="min-h-9 px-3 rounded-xl text-xs border cursor-pointer"
               >
                 Cancel
               </button>
             </div>
+
+            {removedFromPeriod && !applyToAllPeriods && (
+              <div className="rounded-xl px-3 py-2 text-[11px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                Removed <strong>{removedFromPeriod.category}</strong> ({symbol}
+                {(removedFromPeriod.amountBase * rate).toFixed(0)}) will be redistributed to other
+                periods on save.
+              </div>
+            )}
 
             <div className="space-y-2">
               {draftAllocations.map((alloc, i) => (
