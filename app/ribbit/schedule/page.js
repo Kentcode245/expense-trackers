@@ -905,7 +905,7 @@ function ScheduleContent() {
 
   return (
     <div
-      className={`min-h-screen pb-28 px-4 pt-6 transition-colors ${
+      className={`min-h-screen pb-28 px-4 pt-12 transition-colors ${
         isDark ? 'bg-[#101613] text-gray-100' : 'bg-[#f4f6ef] text-[#172814]'
       }`}
     >
@@ -947,15 +947,16 @@ function ScheduleContent() {
       <main className="max-w-5xl mx-auto space-y-5">
         <div className="flex items-center justify-between gap-2">
           <Link
-            href="/history"
-            className={`min-h-10 px-4 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 ${
+            href="/"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm shrink-0 whitespace-nowrap transition-all ${
               isDark
-                ? 'bg-[#1a221e] border-gray-800 text-gray-200'
-                : 'bg-white border-gray-200 text-gray-800'
+                ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
+                : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
             }`}
+            aria-label="Back to dashboard"
           >
             <span>←</span>
-            <span>History</span>
+            <span>Dashboard</span>
           </Link>
 
           <button

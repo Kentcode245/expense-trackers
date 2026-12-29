@@ -372,19 +372,24 @@ function HistoryContent() {
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
-      <main className="max-w-md mx-auto px-3.5 pt-6 space-y-4">
+      <main className="max-w-md mx-auto px-3.5 pt-12 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/"
-            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-[11px] font-semibold shadow-sm transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm shrink-0 whitespace-nowrap transition-all ${
               isDark
                 ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
                 : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
             }`}
+            aria-label="Back to dashboard"
           >
             <span>←</span>
             <span>Dashboard</span>
           </Link>
+
+          <span className="text-[11px] font-medium text-gray-400 tabular-nums">
+            {filteredTransactions.length} found
+          </span>
         </div>
 
         <header>
