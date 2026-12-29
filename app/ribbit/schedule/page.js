@@ -220,6 +220,7 @@ function ScheduleContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const matrixSectionRef = useRef(null)
+  const planDistributionRef = useRef(null)
   const toastTimerRef = useRef(null)
 
   const currencyParam = (searchParams.get('currency') || 'MYR').toUpperCase()
@@ -272,6 +273,15 @@ function ScheduleContent() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
   }, [])
+
+  const scrollToDistribution = () => {
+    requestAnimationFrame(() => {
+      planDistributionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+    })
+  }
 
   const handleSelectMatrixView = () => {
     setViewMode('matrix')
@@ -738,6 +748,7 @@ function ScheduleContent() {
       'Updated distribution for'
     )
     setIsEditingDistribution(false)
+    scrollToDistribution()
   }
 
   const handleConfirmDraft = async () => {
@@ -996,9 +1007,7 @@ function ScheduleContent() {
         {/* Section 1: Saved schedules (warm cream tint) */}
         <section
           className={`rounded-3xl p-4 sm:p-5 border space-y-3 ${
-            isDark
-              ? 'bg-[#212018] border-amber-900/40'
-              : 'bg-[#fbf7ea] border-[#ebe2c6]'
+            isDark ? 'bg-[#212018] border-amber-900/40' : 'bg-[#fbf7ea] border-[#ebe2c6]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -1194,7 +1203,8 @@ function ScheduleContent() {
         {/* Section 3: Where your plan goes (cool slate-blue tint) */}
         {categoryBreakdown.length > 0 && (
           <section
-            className={`rounded-3xl p-4 sm:p-5 border space-y-3.5 ${
+            ref={planDistributionRef}
+            className={`scroll-mt-20 rounded-3xl p-4 sm:p-5 border space-y-3.5 ${
               isDark ? 'bg-[#161f26] border-sky-950/70' : 'bg-[#edf4f8] border-[#d3e3ec]'
             }`}
           >
@@ -1229,7 +1239,10 @@ function ScheduleContent() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsEditingDistribution(false)}
+                    onClick={() => {
+                      setIsEditingDistribution(false)
+                      scrollToDistribution()
+                    }}
                     className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer"
                   >
                     Cancel
@@ -1597,137 +1610,139 @@ function ScheduleContent() {
         )}
       </main>
 
-    {/* Builder Bottom Sheet */}
+      {/* Builder Bottom Sheet */}
       {showBuilder && (
-  <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end justify-center">
-    <form
-      onSubmit={handleGenerateFromIntake}
-      className={`w-full max-w-lg max-h-[86vh] flex flex-col rounded-t-3xl overflow-hidden border-t ${
-        isDark
-          ? 'bg-[#171f1b] border-emerald-900/50 text-gray-100'
-          : 'bg-[#fcfdfb] border-gray-200 text-[#172814]'
-      }`}
-    >
-      {/* Sheet Header */}
-      <div className="px-5 pt-3 pb-3 border-b border-black/5 dark:border-white/10">
-        <div className="w-10 h-1 rounded-full bg-gray-300 dark:bg-gray-700 mx-auto mb-3" />
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-extrabold tracking-tight">Build Ribbit Schedule</h2>
-            <p className="text-[11px] text-gray-500">Pick your horizon, budget, and base categories.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowBuilder(false)}
-            className={`min-h-9 px-3.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-              isDark ? 'bg-[#1f2924] border-gray-700 text-gray-200' : 'bg-white border-gray-200 text-gray-700'
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end justify-center">
+          <form
+            onSubmit={handleGenerateFromIntake}
+            className={`w-full max-w-lg max-h-[86vh] flex flex-col rounded-t-3xl overflow-hidden border-t ${
+              isDark
+                ? 'bg-[#171f1b] border-emerald-900/50 text-gray-100'
+                : 'bg-[#fcfdfb] border-gray-200 text-[#172814]'
             }`}
           >
-            Close
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable Body */}
-      <div className="p-5 space-y-3.5 overflow-y-auto flex-1">
-        {/* Shade A: Horizon & Budget */}
-        <div
-          className={`rounded-2xl p-3.5 border grid grid-cols-2 gap-3 ${
-            isDark ? 'bg-[#162026] border-sky-900/40' : 'bg-[#eef4f8] border-[#d6e4ed]'
-          }`}
-        >
-          <label className="space-y-1.5 text-xs min-w-0">
-            <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
-              Horizon
-            </span>
-            <select
-              value={horizonDays}
-              onChange={(e) => setHorizonDays(Number(e.target.value) === 30 ? 30 : 7)}
-              className={`w-full min-h-11 rounded-xl px-3 border text-xs font-semibold ${
-                isDark ? 'bg-[#10171b] border-gray-700 text-gray-100' : 'bg-white border-gray-200 text-gray-900'
-              }`}
-            >
-              <option value={7}>7-day weekly</option>
-              <option value={30}>30-day monthly</option>
-            </select>
-          </label>
-
-          <label className="space-y-1.5 text-xs min-w-0">
-            <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
-              Budget ({symbol})
-            </span>
-            <input
-              type="number"
-              inputMode="decimal"
-              min="10"
-              step="10"
-              placeholder="1700"
-              value={incomeInput}
-              onChange={(e) => setIncomeInput(e.target.value)}
-              className={`w-full min-h-11 rounded-xl px-3 border text-sm font-bold tabular-nums ${
-                isDark ? 'bg-[#10171b] border-gray-700 text-gray-100' : 'bg-white border-gray-200 text-gray-900'
-              }`}
-            />
-          </label>
-        </div>
-
-        {/* Shade B: Categories */}
-        <div
-          className={`rounded-2xl p-3.5 border space-y-2.5 ${
-            isDark ? 'bg-[#211f17] border-amber-900/40' : 'bg-[#faf6ec] border-[#ece2c8]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] font-bold text-gray-700 dark:text-gray-200">
-              Categories in every period
-            </p>
-            <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
-              {selectedCategories.length} selected
-            </span>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {ALL_CATEGORIES.map((cat) => {
-              const active = selectedCategories.includes(cat)
-              return (
+            <div className="px-5 pt-3 pb-3 border-b border-black/5 dark:border-white/10">
+              <div className="w-10 h-1 rounded-full bg-gray-300 dark:bg-gray-700 mx-auto mb-3" />
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold tracking-tight">Build Ribbit Schedule</h2>
+                  <p className="text-[11px] text-gray-500">
+                    Pick your horizon, budget, and base categories.
+                  </p>
+                </div>
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => toggleCategory(cat)}
-                  className={`min-h-9 px-3.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                    active
-                      ? 'bg-[#c4f24b] text-[#172814] border-[#9fd62f] shadow-xs'
-                      : isDark
-                      ? 'bg-[#171918] border-gray-700/80 text-gray-300'
+                  onClick={() => setShowBuilder(false)}
+                  className={`min-h-9 px-3.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    isDark
+                      ? 'bg-[#1f2924] border-gray-700 text-gray-200'
                       : 'bg-white border-gray-200 text-gray-700'
                   }`}
                 >
-                  {cat}
+                  Close
                 </button>
-              )
-            })}
-          </div>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3.5 overflow-y-auto flex-1">
+              <div
+                className={`rounded-2xl p-3.5 border grid grid-cols-2 gap-3 ${
+                  isDark ? 'bg-[#162026] border-sky-900/40' : 'bg-[#eef4f8] border-[#d6e4ed]'
+                }`}
+              >
+                <label className="space-y-1.5 text-xs min-w-0">
+                  <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                    Horizon
+                  </span>
+                  <select
+                    value={horizonDays}
+                    onChange={(e) => setHorizonDays(Number(e.target.value) === 30 ? 30 : 7)}
+                    className={`w-full min-h-11 rounded-xl px-3 border text-xs font-semibold ${
+                      isDark
+                        ? 'bg-[#10171b] border-gray-700 text-gray-100'
+                        : 'bg-white border-gray-200 text-gray-900'
+                    }`}
+                  >
+                    <option value={7}>7-day weekly</option>
+                    <option value={30}>30-day monthly</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1.5 text-xs min-w-0">
+                  <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                    Budget ({symbol})
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="10"
+                    step="10"
+                    placeholder="1700"
+                    value={incomeInput}
+                    onChange={(e) => setIncomeInput(e.target.value)}
+                    className={`w-full min-h-11 rounded-xl px-3 border text-sm font-bold tabular-nums ${
+                      isDark
+                        ? 'bg-[#10171b] border-gray-700 text-gray-100'
+                        : 'bg-white border-gray-200 text-gray-900'
+                    }`}
+                  />
+                </label>
+              </div>
+
+              <div
+                className={`rounded-2xl p-3.5 border space-y-2.5 ${
+                  isDark ? 'bg-[#211f17] border-amber-900/40' : 'bg-[#faf6ec] border-[#ece2c8]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-gray-700 dark:text-gray-200">
+                    Categories in every period
+                  </p>
+                  <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                    {selectedCategories.length} selected
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {ALL_CATEGORIES.map((cat) => {
+                    const active = selectedCategories.includes(cat)
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => toggleCategory(cat)}
+                        className={`min-h-9 px-3.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#c4f24b] text-[#172814] border-[#9fd62f] shadow-xs'
+                            : isDark
+                            ? 'bg-[#171918] border-gray-700/80 text-gray-300'
+                            : 'bg-white border-gray-200 text-gray-700'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div
+              className={`px-5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] border-t ${
+                isDark ? 'bg-[#15211a] border-emerald-900/50' : 'bg-[#eff6e8] border-[#d6e6c8]'
+              }`}
+            >
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full min-h-12 rounded-2xl text-sm font-extrabold bg-[#c4f24b] text-[#172814] cursor-pointer active:scale-[0.99] transition"
+              >
+                {saving ? 'Creating...' : 'Generate Schedule'}
+              </button>
+            </div>
+          </form>
         </div>
-      </div>
-
-      {/* Shade C: Safe-Area Footer */}
-      <div
-        className={`px-5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] border-t ${
-          isDark ? 'bg-[#15211a] border-emerald-900/50' : 'bg-[#eff6e8] border-[#d6e6c8]'
-        }`}
-      >
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full min-h-12 rounded-2xl text-sm font-extrabold bg-[#c4f24b] text-[#172814] cursor-pointer active:scale-[0.99] transition"
-        >
-          {saving ? 'Creating...' : 'Generate Schedule'}
-        </button>
-      </div>
-    </form>
-  </div>
-)}
-
+      )}
 
       {/* Period View Details / Editor Sheet */}
       {editingPeriod && (
