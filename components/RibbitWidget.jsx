@@ -20,44 +20,49 @@ const FAQ_ITEMS = [
   { id: 'commands', label: '/ribbit', question: '/ribbit', answer: null },
   {
     id: 'notifications',
-    label: 'No alerts',
+    label: 'No notifications',
     question: 'Why am I not getting notifications?',
-    answer: `Ribbit! 🐸 Check these 4 things on Android:
-1. **Notifications** — Allow for FroggyBank.
-2. **Exact alarms & Battery** — Set Battery to **Unrestricted** / exempt from optimization.
-3. **Location** — Set to **Allow all the time** (needed for geofence reminders).
-4. **In-app toggle** — Enable **Push Notifications** inside Settings.
-
-On **Huawei / Honor** devices, also lock the app in the **Recents** screen so the system doesn't kill it in the background.`,
+    answer: `Hey! 🐸 To make sure you get every Frog Expense Tracker alert—your 1:30 PM and 8:00 PM check-in nudges plus enter/exit reminders for your pinned spots—take 1–2 minutes to turn on these permissions:
+- Notifications: Go to Settings → Apps → Frog Expense Tracker (or FroggyBank) → Notifications and turn Allow notifications ON (keep banners and lock-screen alerts enabled).
+- Exact alarms & battery: Under Special access, turn Alarms & reminders ON (if shown), and set Battery optimization (All apps) to Don't allow so daily nudges aren't delayed.
+- Location for pinned spots: Set Permissions → Location to Allow all the time so background enter/exit alerts can still fire.
+- Huawei / Honor phones: Set App launch to Manage manually with Auto-launch, Secondary launch, and Run in background all ON, then swipe down on the app card in Recent Apps to lock it with the padlock icon.
+Once you flip these once, they usually stick across updates—and if anything still looks off, open the app once so it can refresh your schedule. Also toggle "Push Notifications" inside FroggyBank Settings if you haven't already!`,
   },
   {
     id: 'theme',
-    label: 'Theme',
+    label: 'Light / Dark mode',
     question: "My light/dark mode isn't working properly",
-    answer: `Ribbit! 🐸 Open **Settings**, toggle **Theme Preference**, then **sign out** before closing the app so your preference syncs cleanly to your account.`,
+    answer:
+      'Try toggling the theme off and back on inside FroggyBank Settings ("Theme Preference"). 🐸 Also remember to sign out before closing the app so your settings sync properly!',
   },
   {
     id: 'login',
-    label: 'Login',
+    label: "Can't log in",
     question: "I can't log in to my account",
-    answer: `Ribbit! 🐸 Check your email inbox (and **spam/junk** folder) for the verification link first. Once verified, try signing in again.`,
+    answer:
+      "If you can't log in, try checking your email inbox (and spam/junk folder) to verify your account first. 🐸",
   },
   {
     id: 'maps',
-    label: 'Maps',
+    label: 'Google Maps search',
     question: 'How do I use the "Search on Google Maps" button?',
-    answer: `Ribbit! 🐸 Tap **Search on Google Maps**, find the spot, copy its address, then come back and paste it (or just type **Pin <place name>** here and tap **Pin** on the match).`,
+    answer:
+      'Easy! Just tap the "Search on Google Maps" button, copy the address from Maps, hop back to FroggyBank, and paste/add it in. 🐸',
   },
 ]
 
 const DEFAULT_WELCOME_CHIPS = [
-  { label: 'This month', prompt: 'Where did my money go this month?' },
-  { label: 'Afford RM250?', prompt: 'Can I afford RM250?' },
-  { label: 'Bills', prompt: 'Spot my recurring bills' },
-  { label: 'Log expense', prompt: 'Spent RM18.50 on lunch' },
-  { label: 'Pin place', prompt: '__PIN_PROMPT__' },
-  { label: 'New goal', prompt: 'Savings goal for Emergency Fund' },
+  { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+  { label: 'Can I afford RM250?', prompt: 'Can I afford RM250?' },
+  { label: 'Spot recurring bills', prompt: 'Spot my recurring bills' },
+  { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+  { label: 'Pin a location', prompt: '__PIN_PROMPT__' },
+  { label: 'Draft a savings goal', prompt: 'Savings goal for Emergency Fund' },
 ]
+
+const WELCOME_TEXT =
+  "Ribbit! 🐸 Hey there, I'm Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank)."
 
 function renderRibbitText(text = '') {
   if (!text) return null
@@ -116,6 +121,8 @@ export default function RibbitWidget({
 
   const [isOpen, setIsOpen] = useState(false)
   const [isFullScreen, setIsFullScreen] = useState(false)
+  const [showAllFaq, setShowAllFaq] = useState(false)
+  const [hiddenChipsByMsg, setHiddenChipsByMsg] = useState({})
   const [input, setInput] = useState('')
   const [loadingChat, setLoadingChat] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
@@ -137,7 +144,7 @@ export default function RibbitWidget({
     {
       id: 'welcome',
       role: 'ribbit',
-      text: 'Ribbit! 🐸 Type /ribbit for commands, tap a chip, or end feedback with ***(for FroggyBank)***.',
+      text: WELCOME_TEXT,
       chips: DEFAULT_WELCOME_CHIPS,
     },
   ])
@@ -173,11 +180,12 @@ export default function RibbitWidget({
       setMemorySummary('')
       setCasualCount(0)
       setCanEscalate(false)
+      setHiddenChipsByMsg({})
       setMessages([
         {
           id: 'welcome',
           role: 'ribbit',
-          text: 'Ribbit! 🐸 Type /ribbit for commands, tap a chip, or end feedback with ***(for FroggyBank)***.',
+          text: WELCOME_TEXT,
           chips: DEFAULT_WELCOME_CHIPS,
         },
       ])
@@ -204,7 +212,7 @@ export default function RibbitWidget({
   }, [])
 
   const clampPos = (x, y) => {
-    const size = 54
+    const size = 56
     const maxX = Math.max(8, window.innerWidth - size - 8)
     const maxY = Math.max(8, window.innerHeight - size - 8)
     return {
@@ -242,7 +250,7 @@ export default function RibbitWidget({
         keyboardOpen,
       })
 
-      const size = 54
+      const size = 56
       const rightMargin = 16
       const bottomMargin = window.innerWidth < 640 ? 104 : 28
       setPos(
@@ -325,6 +333,7 @@ export default function RibbitWidget({
     setCanEscalate(false)
     setCasualCount(0)
     setShowArchivePanel(false)
+    setHiddenChipsByMsg({})
 
     const hasHistory = messages.some((m) => !String(m.id || '').startsWith('welcome'))
     let nextSummary = memorySummary
@@ -363,19 +372,17 @@ export default function RibbitWidget({
         id: `welcome-${Date.now()}`,
         role: 'ribbit',
         text: hasHistory
-          ? 'Ribbit! 🐸 Fresh view—memory kept. Tap "Archive" to restore.'
-          : 'Ribbit! 🐸 Type /ribbit for commands or end with ***(for FroggyBank)***.',
+          ? 'Ribbit! 🐸 Fresh view—I kept your previous chat memory. Tap "Previous chat" anytime to read or restore it.'
+          : WELCOME_TEXT,
         chips: hasHistory
           ? [
-              { label: 'Archive', prompt: '__OPEN_ARCHIVE__' },
-              { label: 'This month', prompt: 'Where did my money go this month?' },
-              { label: 'Afford RM250?', prompt: 'Can I afford RM250?' },
-              { label: 'Bills', prompt: 'Spot my recurring bills' },
+              { label: 'Previous chat', prompt: '__OPEN_ARCHIVE__' },
+              ...DEFAULT_WELCOME_CHIPS,
             ]
           : DEFAULT_WELCOME_CHIPS,
       },
     ])
-    onToast?.('Refreshed chat; memory kept.', 'Refreshed')
+    onToast?.('Refreshed view; previous chat & memory kept.', 'Refreshed')
   }
 
   const handleRestoreLatestArchive = () => {
@@ -383,7 +390,7 @@ export default function RibbitWidget({
     if (!latest?.messages?.length) return
     setMessages(latest.messages)
     setShowArchivePanel(false)
-    onToast?.('Restored previous chat.', 'Restored')
+    onToast?.('Restored previous chat thread.', 'Restored')
   }
 
   const openPinPromptChip = () => {
@@ -392,11 +399,11 @@ export default function RibbitWidget({
       {
         id: `pin-ask-${Date.now()}`,
         role: 'ribbit',
-        text: '🐸 Which place should I look up?',
+        text: 'Ribbit! 🐸 Which place name or address should I look up to pin? (e.g. "Pin McDonald\'s Bandar Puteri")',
         chips: [
-          { label: "McDonald's", prompt: "Pin McDonald's Bandar Puteri" },
-          { label: 'LRT station', prompt: 'Pin IOI Puchong Jaya LRT' },
-          { label: 'Log expense', prompt: 'Spent RM18.50 on lunch' },
+          { label: "Pin McDonald's Bandar Puteri", prompt: "Pin McDonald's Bandar Puteri" },
+          { label: 'Pin IOI Puchong Jaya LRT', prompt: 'Pin IOI Puchong Jaya LRT' },
+          { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
         ],
       },
     ])
@@ -413,7 +420,7 @@ export default function RibbitWidget({
       {
         id,
         role: 'ribbit',
-        text: '🐸 Fill details and tap Log:',
+        text: 'Ribbit! 🐸 Fill in the amount, description, and category, then tap Log.',
         txAction: {
           kind: 'LOG_TRANSACTION',
           status: 'ready_to_confirm',
@@ -458,8 +465,8 @@ export default function RibbitWidget({
   const getDistanceLabel = (cand) => {
     if (typeof cand.distanceMeters === 'number' && Number.isFinite(cand.distanceMeters)) {
       return cand.distanceMeters < 1000
-        ? `${Math.round(cand.distanceMeters)} m`
-        : `${(cand.distanceMeters / 1000).toFixed(1)} km`
+        ? `${Math.round(cand.distanceMeters)} m away`
+        : `${(cand.distanceMeters / 1000).toFixed(1)} km away`
     }
     if (!userCoords || !Number.isFinite(cand.lat) || !Number.isFinite(cand.lng)) return null
     const R = 6371e3
@@ -471,7 +478,7 @@ export default function RibbitWidget({
         Math.cos((cand.lat * Math.PI) / 180) *
         Math.sin(dLon / 2) ** 2
     const meters = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-    return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`
+    return meters < 1000 ? `${Math.round(meters)} m away` : `${(meters / 1000).toFixed(1)} km away`
   }
 
   const sendPrompt = async (trimmed, historySlice) => {
@@ -569,7 +576,9 @@ export default function RibbitWidget({
         {
           id: `n-${Date.now()}`,
           role: 'ribbit',
-          text: timedOut ? 'Timed out 🐸—tap Refresh.' : 'Network error—report below.',
+          text: timedOut
+            ? 'Ribbit took too long to respond 🐸—try again or tap Refresh above.'
+            : 'Network hiccup! You can still send your message to the developer below.',
         },
       ])
       setCanEscalate(true)
@@ -874,7 +883,8 @@ export default function RibbitWidget({
     }
   }
 
-  const modalHeight = Math.max(260, Math.min(500, Math.round(viewportBox.height - 36)))
+  const modalHeight = Math.max(280, Math.min(540, Math.round(viewportBox.height - 32)))
+  const visibleFaq = showAllFaq ? FAQ_ITEMS : FAQ_ITEMS.slice(0, 3)
 
   return (
     <>
@@ -887,7 +897,7 @@ export default function RibbitWidget({
           onPointerCancel={handlePointerUp}
           aria-label="Open Ribbit AI Helper"
           style={{ left: `${pos.x}px`, top: `${pos.y}px`, touchAction: 'none' }}
-          className="fixed z-50 w-13 h-13 rounded-full shadow-lg border-2 border-[#a8e64d] bg-white overflow-hidden cursor-grab active:cursor-grabbing hover:scale-105 transition-transform"
+          className="fixed z-50 w-14 h-14 rounded-full shadow-xl border-2 border-[#a8e64d] bg-white overflow-hidden cursor-grab active:cursor-grabbing hover:scale-105 transition-transform"
         >
           <img
             src={RIBBIT_AVATAR}
@@ -915,13 +925,14 @@ export default function RibbitWidget({
             className={`box-border w-full flex flex-col overflow-hidden shadow-2xl transition-all duration-150 ${
               isFullScreen
                 ? 'max-w-none rounded-none border-0'
-                : 'max-w-92 rounded-3xl border'
+                : 'max-w-96 rounded-3xl border'
             } ${
               isDark
                 ? 'bg-[#151c19] border-gray-800 text-gray-100'
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
+            {/* Header (restored original title & subtitle) */}
             <div
               style={{
                 paddingTop: isFullScreen
@@ -936,11 +947,15 @@ export default function RibbitWidget({
                 <img
                   src={RIBBIT_AVATAR}
                   alt="Ribbit"
-                  className="w-7 h-7 rounded-full object-cover border border-[#a8e64d] shrink-0"
+                  className="w-8 h-8 rounded-full object-cover border border-[#a8e64d] shrink-0"
                 />
                 <div className="min-w-0">
-                  <h3 className="font-bold text-xs leading-tight truncate">Ribbit · AI</h3>
-                  <p className="text-[10px] text-gray-400 truncate">FAQ, checks &amp; Gmail</p>
+                  <h3 className="font-bold text-xs leading-tight truncate">
+                    Ribbit · FroggyBank AI
+                  </h3>
+                  <p className="text-[10px] text-gray-400 truncate">
+                    Quick FAQ, chat &amp; Gmail feedback
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
@@ -971,13 +986,26 @@ export default function RibbitWidget({
               </div>
             </div>
 
+            {/* Quick FAQ Bar (original labels + More/Hide toggle) */}
             <div
               className={`shrink-0 px-2.5 py-1.5 border-b ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-gray-100 bg-[#fbfcf9]'
               }`}
             >
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[9.5px] font-semibold uppercase tracking-wider text-gray-400">
+                  Quick FAQ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllFaq((prev) => !prev)}
+                  className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                >
+                  {showAllFaq ? 'Hide' : 'More'}
+                </button>
+              </div>
               <div className="flex flex-wrap gap-1">
-                {FAQ_ITEMS.map((faq) => (
+                {visibleFaq.map((faq) => (
                   <button
                     key={faq.id}
                     type="button"
@@ -995,7 +1023,8 @@ export default function RibbitWidget({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-2">
+            {/* Chat Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-2.5">
               {showArchivePanel && archivedThreads[0] && (
                 <div
                   className={`rounded-2xl p-2 border space-y-1.5 ${
@@ -1004,7 +1033,7 @@ export default function RibbitWidget({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-bold text-emerald-600">
-                      Archive · {archivedThreads[0].refreshedAt}
+                      Previous chat · {archivedThreads[0].refreshedAt}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -1036,272 +1065,299 @@ export default function RibbitWidget({
                 </div>
               )}
 
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  ref={(el) => {
-                    if (el) messageRefs.current[msg.id] = el
-                    else delete messageRefs.current[msg.id]
-                  }}
-                  className={`flex flex-col scroll-mt-2 ${
-                    msg.role === 'user' ? 'items-end' : 'items-start'
-                  }`}
-                >
+              {messages.map((msg) => {
+                const chipsHidden = Boolean(hiddenChipsByMsg[msg.id])
+                const hasChips = msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0
+
+                return (
                   <div
-                    className={`max-w-[90%] rounded-2xl px-2.5 py-1.5 text-[12px] whitespace-pre-wrap leading-[1.35] ${
-                      msg.role === 'user'
-                        ? 'bg-[#c4f24b] text-[#172814] font-medium rounded-br-md'
-                        : isDark
-                        ? 'bg-[#202a25] text-gray-100 rounded-bl-md'
-                        : 'bg-white text-gray-800 border border-emerald-100 rounded-bl-md shadow-xs'
+                    key={msg.id}
+                    ref={(el) => {
+                      if (el) messageRefs.current[msg.id] = el
+                      else delete messageRefs.current[msg.id]
+                    }}
+                    className={`flex flex-col scroll-mt-2 ${
+                      msg.role === 'user' ? 'items-end' : 'items-start'
                     }`}
                   >
-                    {msg.role === 'ribbit' ? renderRibbitText(msg.text) : msg.text}
-                  </div>
-
-                  {msg.role === 'ribbit' && msg.txAction && (
                     <div
-                      className={`mt-1 w-full max-w-[95%] rounded-2xl p-2 border space-y-1.5 ${
-                        isDark ? 'bg-[#1b2420] border-emerald-900/70' : 'bg-white border-emerald-200'
+                      className={`max-w-[92%] rounded-2xl px-3 py-2 text-[12px] whitespace-pre-wrap leading-[1.38] ${
+                        msg.role === 'user'
+                          ? 'bg-[#c4f24b] text-[#172814] font-medium rounded-br-md'
+                          : isDark
+                          ? 'bg-[#202a25] text-gray-100 rounded-bl-md'
+                          : 'bg-white text-gray-800 border border-emerald-100 rounded-bl-md shadow-xs'
                       }`}
                     >
-                      {msg.txAction.state === 'logged' ? (
-                        <p className="text-[11px] font-semibold text-emerald-600">
-                          Logged {msg.txAction.currency} {Number(msg.txAction.amount).toFixed(2)} ✅
-                        </p>
-                      ) : msg.txAction.state === 'dismissed' ? (
-                        <p className="text-[11px] text-gray-400">Dismissed.</p>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold uppercase text-emerald-700">
-                              {getTxDraft(msg).type}
-                            </span>
+                      {msg.role === 'ribbit' ? renderRibbitText(msg.text) : msg.text}
+
+                      {/* Single-column buttons INSIDE Ribbit's bubble, visible initially, with Hide toggle */}
+                      {hasChips && !chipsHidden && (
+                        <div className="mt-2 pt-1.5 border-t border-emerald-100/80 dark:border-emerald-900/60 flex flex-col gap-1">
+                          {msg.chips.slice(0, 6).map((chip) => (
                             <button
+                              key={`${msg.id}-${chip.label}`}
                               type="button"
-                              onClick={() => handleDismissTxAction(msg.id)}
-                              className="text-[10px] text-gray-400 cursor-pointer"
+                              disabled={loadingChat || sendingEmail}
+                              onClick={() => handleChipAction(chip)}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer disabled:opacity-50 ${
+                                isDark
+                                  ? 'bg-[#151c19] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/50'
+                                  : 'bg-[#f8faf5] border-emerald-200 text-emerald-900 hover:bg-emerald-50'
+                              }`}
                             >
-                              Cancel
+                              {chip.label}
                             </button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-1">
-                            <input
-                              type="number"
-                              min="0.01"
-                              step="0.01"
-                              placeholder="Amount"
-                              value={getTxDraft(msg).amount}
-                              onChange={(e) => updateTxDraft(msg.id, msg, { amount: e.target.value })}
-                              className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
-                            />
-                            <select
-                              value={getTxDraft(msg).category}
-                              onChange={(e) => updateTxDraft(msg.id, msg, { category: e.target.value })}
-                              className="w-full rounded-lg px-1.5 py-1 text-[11px] border bg-transparent"
-                            >
-                              {TX_CATEGORIES.map((cat) => (
-                                <option key={cat} value={cat}>
-                                  {cat}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <input
-                            type="text"
-                            placeholder="Note"
-                            value={getTxDraft(msg).note}
-                            onChange={(e) => updateTxDraft(msg.id, msg, { note: e.target.value })}
-                            className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
-                          />
+                          ))}
                           <button
                             type="button"
-                            disabled={loggingTxMsgId === msg.id}
-                            onClick={() => handleConfirmLogTx(msg)}
-                            className="w-full py-1 rounded-lg text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                            onClick={() =>
+                              setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: true }))
+                            }
+                            className="self-end text-[10px] font-semibold text-gray-400 hover:text-gray-600 pt-0.5 cursor-pointer"
                           >
-                            {loggingTxMsgId === msg.id ? 'Logging...' : 'Log'}
+                            Hide buttons
                           </button>
-                        </>
+                        </div>
+                      )}
+
+                      {hasChips && chipsHidden && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: false }))
+                          }
+                          className="mt-1.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                        >
+                          Show buttons
+                        </button>
                       )}
                     </div>
-                  )}
 
-                  {msg.role === 'ribbit' && msg.goalAction && (
-                    <div
-                      className={`mt-1 w-full max-w-[95%] rounded-2xl p-2 border space-y-1.5 ${
-                        isDark ? 'bg-[#1b2420] border-emerald-900/70' : 'bg-white border-emerald-200'
-                      }`}
-                    >
-                      {msg.goalAction.state === 'created' ? (
-                        <p className="text-[11px] font-semibold text-emerald-600">
-                          Created {msg.goalAction.title} 🎯
-                        </p>
-                      ) : msg.goalAction.state === 'dismissed' ? (
-                        <p className="text-[11px] text-gray-400">Dismissed.</p>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold text-emerald-700 truncate">
-                              {msg.goalAction.title}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleDismissGoalAction(msg.id)}
-                              className="text-[10px] text-gray-400 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                          <input
-                            type="number"
-                            min="1"
-                            step="0.01"
-                            placeholder={`Target (${currency})`}
-                            value={getGoalDraft(msg).target}
-                            onChange={(e) => updateGoalDraft(msg.id, msg, { target: e.target.value })}
-                            className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
-                          />
-                          <div className="flex items-center justify-between text-[10.5px]">
-                            <span>Time limit</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateGoalDraft(msg.id, msg, {
-                                  hasTimeLimit: !getGoalDraft(msg).hasTimeLimit,
-                                })
-                              }
-                              className="px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-900 cursor-pointer"
-                            >
-                              {getGoalDraft(msg).hasTimeLimit ? 'On' : 'None'}
-                            </button>
-                          </div>
-                          {getGoalDraft(msg).hasTimeLimit && (
-                            <div className="grid grid-cols-4 gap-1">
-                              {['7d', '30d', '90d', 'custom'].map((mode) => (
-                                <button
-                                  key={mode}
-                                  type="button"
-                                  onClick={() => updateGoalDraft(msg.id, msg, { durationMode: mode })}
-                                  className={`py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                                    getGoalDraft(msg).durationMode === mode
-                                      ? 'bg-[#c4f24b] text-[#172814]'
-                                      : 'bg-gray-100 text-gray-700'
-                                  }`}
-                                >
-                                  {mode === 'custom' ? 'Date' : mode}
-                                </button>
-                              ))}
+                    {msg.role === 'ribbit' && msg.txAction && (
+                      <div
+                        className={`mt-1 w-full max-w-[95%] rounded-2xl p-2 border space-y-1.5 ${
+                          isDark ? 'bg-[#1b2420] border-emerald-900/70' : 'bg-white border-emerald-200'
+                        }`}
+                      >
+                        {msg.txAction.state === 'logged' ? (
+                          <p className="text-[11px] font-semibold text-emerald-600">
+                            Logged {msg.txAction.currency} {Number(msg.txAction.amount).toFixed(2)} ✅
+                          </p>
+                        ) : msg.txAction.state === 'dismissed' ? (
+                          <p className="text-[11px] text-gray-400">Dismissed.</p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold uppercase text-emerald-700">
+                                {getTxDraft(msg).type}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDismissTxAction(msg.id)}
+                                className="text-[10px] text-gray-400 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
                             </div>
-                          )}
-                          {getGoalDraft(msg).hasTimeLimit &&
-                            getGoalDraft(msg).durationMode === 'custom' && (
+                            <div className="grid grid-cols-2 gap-1">
                               <input
-                                type="date"
-                                value={getGoalDraft(msg).customDate}
-                                onChange={(e) =>
-                                  updateGoalDraft(msg.id, msg, { customDate: e.target.value })
-                                }
+                                type="number"
+                                min="0.01"
+                                step="0.01"
+                                placeholder="Amount"
+                                value={getTxDraft(msg).amount}
+                                onChange={(e) => updateTxDraft(msg.id, msg, { amount: e.target.value })}
                                 className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
                               />
-                            )}
-                          <button
-                            type="button"
-                            disabled={creatingGoalMsgId === msg.id}
-                            onClick={() => handleConfirmCreateGoal(msg)}
-                            className="w-full py-1 rounded-lg text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
-                          >
-                            {creatingGoalMsgId === msg.id ? 'Creating...' : 'Create Goal'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {msg.role === 'ribbit' && msg.pinAction && (
-                    <div
-                      className={`mt-1 w-full max-w-[95%] rounded-2xl p-2 border space-y-1.5 ${
-                        isDark ? 'bg-[#1b2420] border-emerald-900/70' : 'bg-white border-emerald-200'
-                      }`}
-                    >
-                      {msg.pinAction.state === 'pinned' ? (
-                        <p className="text-[11px] font-semibold text-emerald-600">
-                          Pinned {msg.pinAction.pinnedName} 📍
-                        </p>
-                      ) : msg.pinAction.state === 'dismissed' ? (
-                        <p className="text-[11px] text-gray-400">Dismissed.</p>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold text-emerald-700">Pin spot</span>
+                              <select
+                                value={getTxDraft(msg).category}
+                                onChange={(e) => updateTxDraft(msg.id, msg, { category: e.target.value })}
+                                className="w-full rounded-lg px-1.5 py-1 text-[11px] border bg-transparent"
+                              >
+                                {TX_CATEGORIES.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {cat}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              placeholder="Note"
+                              value={getTxDraft(msg).note}
+                              onChange={(e) => updateTxDraft(msg.id, msg, { note: e.target.value })}
+                              className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
+                            />
                             <button
                               type="button"
-                              onClick={() => handleDismissPinAction(msg.id)}
-                              className="text-[10px] text-gray-400 cursor-pointer"
+                              disabled={loggingTxMsgId === msg.id}
+                              onClick={() => handleConfirmLogTx(msg)}
+                              className="w-full py-1 rounded-lg text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
                             >
-                              Cancel
+                              {loggingTxMsgId === msg.id ? 'Logging...' : 'Log'}
                             </button>
-                          </div>
-                          {msg.pinAction.candidates.map((cand, idx) => {
-                            const rowKey = `${msg.id}-${idx}`
-                            const distLabel = getDistanceLabel(cand)
-                            return (
-                              <div
-                                key={rowKey}
-                                className="rounded-xl p-1.5 border flex items-center justify-between gap-1.5"
-                              >
-                                <div className="min-w-0">
-                                  <p className="text-[11px] font-bold truncate">
-                                    {cand.name} {distLabel ? `· ${distLabel}` : ''}
-                                  </p>
-                                  <p className="text-[9.5px] text-gray-400 truncate">{cand.address}</p>
-                                </div>
-                                <div className="flex gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyAddress(cand.address, rowKey)}
-                                    className="px-1.5 py-1 rounded text-[10px] border cursor-pointer"
-                                  >
-                                    {copiedKey === rowKey ? '✓' : 'Copy'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(pinningKey)}
-                                    onClick={() => handleConfirmPinCandidate(msg.id, cand, idx)}
-                                    className="px-2 py-1 rounded text-[10px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
-                                  >
-                                    Pin
-                                  </button>
-                                </div>
-                              </div>
-                            )
-                          })}
-                        </>
-                      )}
-                    </div>
-                  )}
+                          </>
+                        )}
+                      </div>
+                    )}
 
-                  {msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0 && (
-                    <div className="mt-1 grid grid-cols-3 gap-1 w-full max-w-[96%]">
-                      {msg.chips.slice(0, 6).map((chip) => (
-                        <button
-                          key={`${msg.id}-${chip.label}`}
-                          type="button"
-                          disabled={loadingChat || sendingEmail}
-                          onClick={() => handleChipAction(chip)}
-                          className={`px-1.5 py-1 rounded-full text-[10px] font-semibold border truncate cursor-pointer disabled:opacity-50 ${
-                            isDark
-                              ? 'bg-[#1a221e] border-emerald-800/80 text-emerald-300'
-                              : 'bg-white border-emerald-200 text-emerald-900'
-                          }`}
-                        >
-                          {chip.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
+                    {msg.role === 'ribbit' && msg.goalAction && (
+                      <div
+                        className={`mt-1 w-full max-w-[95%] rounded-2xl p-2 border space-y-1.5 ${
+                          isDark ? 'bg-[#1b2420] border-emerald-900/70' : 'bg-white border-emerald-200'
+                        }`}
+                      >
+                        {msg.goalAction.state === 'created' ? (
+                          <p className="text-[11px] font-semibold text-emerald-600">
+                            Created {msg.goalAction.title} 🎯
+                          </p>
+                        ) : msg.goalAction.state === 'dismissed' ? (
+                          <p className="text-[11px] text-gray-400">Dismissed.</p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold text-emerald-700 truncate">
+                                {msg.goalAction.title}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDismissGoalAction(msg.id)}
+                                className="text-[10px] text-gray-400 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                            <input
+                              type="number"
+                              min="1"
+                              step="0.01"
+                              placeholder={`Target (${currency})`}
+                              value={getGoalDraft(msg).target}
+                              onChange={(e) => updateGoalDraft(msg.id, msg, { target: e.target.value })}
+                              className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
+                            />
+                            <div className="flex items-center justify-between text-[10.5px]">
+                              <span>Time limit</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateGoalDraft(msg.id, msg, {
+                                    hasTimeLimit: !getGoalDraft(msg).hasTimeLimit,
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-900 cursor-pointer"
+                              >
+                                {getGoalDraft(msg).hasTimeLimit ? 'Enabled' : 'No limit'}
+                              </button>
+                            </div>
+                            {getGoalDraft(msg).hasTimeLimit && (
+                              <div className="grid grid-cols-4 gap-1">
+                                {['7d', '30d', '90d', 'custom'].map((mode) => (
+                                  <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => updateGoalDraft(msg.id, msg, { durationMode: mode })}
+                                    className={`py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                      getGoalDraft(msg).durationMode === mode
+                                        ? 'bg-[#c4f24b] text-[#172814]'
+                                        : 'bg-gray-100 text-gray-700'
+                                    }`}
+                                  >
+                                    {mode === 'custom' ? 'Custom' : mode}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            {getGoalDraft(msg).hasTimeLimit &&
+                              getGoalDraft(msg).durationMode === 'custom' && (
+                                <input
+                                  type="date"
+                                  value={getGoalDraft(msg).customDate}
+                                  onChange={(e) =>
+                                    updateGoalDraft(msg.id, msg, { customDate: e.target.value })
+                                  }
+                                  className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
+                                />
+                              )}
+                            <button
+                              type="button"
+                              disabled={creatingGoalMsgId === msg.id}
+                              onClick={() => handleConfirmCreateGoal(msg)}
+                              className="w-full py-1 rounded-lg text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                            >
+                              {creatingGoalMsgId === msg.id ? 'Creating...' : 'Create Goal'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {msg.role === 'ribbit' && msg.pinAction && (
+                      <div
+                        className={`mt-1 w-full max-w-[95%] rounded-2xl p-2 border space-y-1.5 ${
+                          isDark ? 'bg-[#1b2420] border-emerald-900/70' : 'bg-white border-emerald-200'
+                        }`}
+                      >
+                        {msg.pinAction.state === 'pinned' ? (
+                          <p className="text-[11px] font-semibold text-emerald-600">
+                            Pinned {msg.pinAction.pinnedName} 📍
+                          </p>
+                        ) : msg.pinAction.state === 'dismissed' ? (
+                          <p className="text-[11px] text-gray-400">Dismissed.</p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold text-emerald-700">Pin spot</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDismissPinAction(msg.id)}
+                                className="text-[10px] text-gray-400 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                            {msg.pinAction.candidates.map((cand, idx) => {
+                              const rowKey = `${msg.id}-${idx}`
+                              const distLabel = getDistanceLabel(cand)
+                              return (
+                                <div
+                                  key={rowKey}
+                                  className="rounded-xl p-1.5 border flex items-center justify-between gap-1.5"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-bold truncate">
+                                      {cand.name} {distLabel ? `· ${distLabel}` : ''}
+                                    </p>
+                                    <p className="text-[9.5px] text-gray-400 truncate">{cand.address}</p>
+                                  </div>
+                                  <div className="flex gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyAddress(cand.address, rowKey)}
+                                      className="px-1.5 py-1 rounded text-[10px] border cursor-pointer"
+                                    >
+                                      {copiedKey === rowKey ? '✓' : 'Copy'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(pinningKey)}
+                                      onClick={() => handleConfirmPinCandidate(msg.id, cand, idx)}
+                                      className="px-2 py-1 rounded text-[10px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                                    >
+                                      Pin
+                                    </button>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
 
               {loadingChat && (
                 <div className="text-[11px] italic text-gray-400 px-2">Ribbit is thinking…</div>
@@ -1315,9 +1371,9 @@ export default function RibbitWidget({
                   type="button"
                   onClick={handleEscalateToGmail}
                   disabled={sendingEmail}
-                  className="w-full py-1 rounded-xl text-[11px] font-semibold border border-emerald-300 bg-emerald-50 text-emerald-900 cursor-pointer"
+                  className="w-full py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-300 bg-emerald-50 text-emerald-900 cursor-pointer"
                 >
-                  {sendingEmail ? 'Sending...' : 'Send report to developer Gmail'}
+                  {sendingEmail ? 'Sending...' : 'Still need help? Send report to developer Gmail'}
                 </button>
               </div>
             )}
@@ -1338,7 +1394,7 @@ export default function RibbitWidget({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="/ribbit or Can I afford RM250?"
+                placeholder='Type /ribbit or "Spent RM18 on lunch"...'
                 className={`flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs outline-none border ${
                   isDark
                     ? 'bg-[#151c19] border-gray-700 text-gray-100'

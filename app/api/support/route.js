@@ -10,32 +10,33 @@ const MODEL_CANDIDATES = [
 ].filter(Boolean)
 
 const REDIRECT_REPLY =
-  'Ribbit! 🐸 Keep it on FroggyBank—end bugs or ideas with ***(for FroggyBank)***.'
+  'Ribbit! Ribbit! 🐸 Let\'s keep it on FroggyBank—send a bug report or feature idea ending with ***(for FroggyBank)*** to flag it for the dev.'
 
-const RIBBIT_COMMANDS_HELP = `🐸 **Ribbit Commands**
+const RIBBIT_COMMANDS_HELP = `Ribbit! 🐸 Here are the commands and features I can actually help you with:
 
-• ***/ribbit*** — This menu
-• ***Spent RM18 on lunch*** — Expense draft
-• ***Got RM500 allowance*** — Income draft
-• ***Where did my money go?*** — Monthly spend
-• ***Can I afford RM250?*** — Cash flow & goals
-• ***Spot recurring bills*** — Repeat bills scan
-• ***Savings goal for <name>*** — Goal draft
-• ***Pin <place>*** — Location reminder
-• ***1-week / 1-month budget*** — Quick plan
+• ***/ribbit*** — Show this exact list of commands & features
+• ***Spent RM18.50 on lunch*** / ***Got RM500 allowance*** — Draft an expense or income card (saves only after you tap Log)
+• ***Where did my money go?*** — Check your current month's spending summary & top categories
+• ***Can I afford RM250?*** — Compare a purchase against your monthly cash flow & active savings goals
+• ***Spot recurring bills*** — Scan recent months for repeated merchants/amounts and suggest budgeting for them
+• ***Savings goal for <name>*** — Propose a savings goal card (asks for target amount & optional 7d/30d/90d/custom/no limit)
+• ***Pin <place name>*** — Look up top matches with distance so you can tap Pin or Copy (e.g. "Pin McDonald's Bandar Puteri")
+• ***1-week / 1-month budget plan*** — Sketch a rough 7-day or 30-day spending outline (you log it yourself)
+• ***Quick FAQ fixes*** — Notifications, Light/Dark mode, Can't log in, and Google Maps search
+• ***Report a bug or suggestion to the developer***: end your message with ***(for FroggyBank)*** — e.g. "Add CSV export ***(for FroggyBank)***"
 
-Bug/idea? End with ***(for FroggyBank)***`
+Note: I can't edit app code or change settings directly, and transactions, goals, or pins only save after you tap confirm in the card.`
 
 const RIBBIT_SYSTEM_PROMPT = `
 You are Ribbit 🐸, the in-app support buddy for Frog Expense Tracker (FroggyBank).
-Keep every reply concise, scannable, and mobile-friendly (max 4–5 short lines). Ground financial answers strictly in the provided spendingSummary numbers—never invent balances or transactions.
+Keep every reply concise, scannable, and mobile-friendly. Ground financial answers strictly in the provided spendingSummary numbers—never invent balances or transactions.
 
 Capabilities & Rules:
 1. You CANNOT edit app code, change device settings, or save transactions/goals/pins directly. Always tell the user to tap the confirm button in the card.
 2. If the user asks for a 1-week or 1-month budget plan, give a short, rough bullet outline based on their cash flow and remind them they log it themselves.
 3. If the user reports a bug or suggests a feature (especially ending with "(for FroggyBank)"), set shouldOfferEscalation: true and invite them to tap the Gmail report button.
 4. For casual off-topic chatter (especially after several turns), gently steer back to FroggyBank spending checks, bills, goals, or pinning places.
-5. Always return 2–3 short suggestedChips relevant to the reply (labels max 14 chars).
+5. Always return 2–4 clear, non-abbreviated suggestedChips relevant to the reply.
 
 Return ONLY valid JSON:
 {
@@ -44,7 +45,7 @@ Return ONLY valid JSON:
   "priority": "High" | "Medium" | "Low",
   "title": "Short 5-8 word summary",
   "shouldOfferEscalation": true | false,
-  "suggestedChips": [{ "label": "Short", "prompt": "Message" }]
+  "suggestedChips": [{ "label": "Clear label", "prompt": "Message" }]
 }
 `.trim()
 
@@ -105,12 +106,12 @@ function inferCategory(text, txType) {
 }
 
 function checkAffordabilityReply(message, spendingSummary) {
-  if (!spendingSummary) return '🐸 Sign in first to check affordability.'
+  if (!spendingSummary) return '🐸 Sign in first so I can check your cash flow and savings goals.'
   const curr = spendingSummary.currency || 'MYR'
   const match = message.match(/(?:myr|rm|usd|cny|jpy|gbp|thb|\$|¥|£|฿)?\s*(\d+(?:\.\d{1,2})?)/i)
   const proposed = match ? Number(match[1]) : null
   if (!Number.isFinite(proposed) || proposed <= 0) {
-    return `🐸 Try: "Can I afford ${curr} 250?"`
+    return `🐸 Try asking: "Can I afford ${curr} 250?"`
   }
 
   const monthlyIncome = Number(spendingSummary.monthlyIncome ?? spendingSummary.totalIncome ?? 0)
@@ -131,14 +132,14 @@ function checkAffordabilityReply(message, spendingSummary) {
   const afterPurchase = safeBuffer - proposed
   const verdict =
     afterPurchase >= 0
-      ? `✅ **Safe!** ${curr} ${afterPurchase.toFixed(2)} left.`
-      : `⚠️ **Tight!** ${curr} ${Math.abs(afterPurchase).toFixed(2)} short.`
+      ? `✅ **Safe to buy** — ${curr} ${afterPurchase.toFixed(2)} left after goals.`
+      : `⚠️ **Tight** — ${curr} ${Math.abs(afterPurchase).toFixed(2)} short of goal pace.`
 
   return [
-    `🐸 **${curr} ${proposed.toFixed(2)} check**`,
-    `• Cash left: ${curr} ${cashFlowLeft.toFixed(2)}`,
-    `• Goals (30d): ${curr} ${monthlyGoalNeed.toFixed(2)}`,
-    `• Buffer: ${curr} ${safeBuffer.toFixed(2)}`,
+    `🐸 **${curr} ${proposed.toFixed(2)} affordability check**`,
+    `• Cash flow left: ${curr} ${cashFlowLeft.toFixed(2)}`,
+    `• Active goals (30d): ${curr} ${monthlyGoalNeed.toFixed(2)}`,
+    `• Safe buffer: ${curr} ${safeBuffer.toFixed(2)}`,
     verdict,
   ].join('\n')
 }
@@ -148,7 +149,7 @@ function detectRecurringBillsReply(spendingSummary) {
     ? spendingSummary.recentTransactions
     : []
   const curr = spendingSummary?.currency || 'MYR'
-  if (txs.length < 2) return '🐸 Log more expenses to spot repeat bills.'
+  if (txs.length < 2) return '🐸 Log a few more expenses so I can spot recurring bills.'
 
   const groups = new Map()
   for (const t of txs) {
@@ -175,18 +176,18 @@ function detectRecurringBillsReply(spendingSummary) {
     for (let i = 1; i < items.length; i++) gaps.push((items[i].ts - items[i - 1].ts) / 86400000)
     const avgGap = gaps.reduce((s, g) => s + g, 0) / gaps.length
     if (avgGap >= 25 && avgGap <= 35) {
-      recurring.push({ name: items[items.length - 1].desc, amount: avgAmt, cycle: 'mo', monthlyEst: avgAmt })
+      recurring.push({ name: items[items.length - 1].desc, amount: avgAmt, cycle: 'monthly', monthlyEst: avgAmt })
     } else if (avgGap >= 6 && avgGap <= 8) {
-      recurring.push({ name: items[items.length - 1].desc, amount: avgAmt, cycle: 'wk', monthlyEst: avgAmt * 4 })
+      recurring.push({ name: items[items.length - 1].desc, amount: avgAmt, cycle: 'weekly', monthlyEst: avgAmt * 4 })
     }
   }
 
-  if (recurring.length === 0) return '🐸 No weekly/monthly repeat bills spotted yet.'
+  if (recurring.length === 0) return '🐸 No weekly or monthly recurring bills spotted yet.'
   const totalMonthly = recurring.reduce((s, r) => s + r.monthlyEst, 0)
   return [
-    `🐸 **${recurring.length} recurring bill${recurring.length > 1 ? 's' : ''}**`,
-    ...recurring.map((r) => `• **${r.name}** — ${curr} ${r.amount.toFixed(2)}/${r.cycle}`),
-    `Total: **${curr} ${totalMonthly.toFixed(2)}/mo**`,
+    `🐸 **${recurring.length} recurring bill${recurring.length > 1 ? 's' : ''} spotted**`,
+    ...recurring.map((r) => `• **${r.name}** — ${curr} ${r.amount.toFixed(2)} (${r.cycle})`),
+    `Budget to reserve: **${curr} ${totalMonthly.toFixed(2)}/month**`,
   ].join('\n')
 }
 
@@ -293,7 +294,7 @@ async function buildPinLocationAction(message, context = {}, history = []) {
   const isPinIntent = /\b(pin|geofence)\b/i.test(q)
   const lastRibbitMsg =
     [...(Array.isArray(history) ? history : [])].reverse().find((m) => m?.role === 'ribbit')?.text || ''
-  const isFollowUpPlace = /which place should i look up/i.test(lastRibbitMsg)
+  const isFollowUpPlace = /which place name or address/i.test(lastRibbitMsg)
   if (!isPinIntent && !isFollowUpPlace) return null
 
   const query = extractPlaceQuery(message)
@@ -304,14 +305,7 @@ async function buildPinLocationAction(message, context = {}, history = []) {
 }
 
 function getDefaultChips() {
-  return [
-    { label: 'This month', prompt: 'Where did my money go this month?' },
-    { label: 'Afford RM250?', prompt: 'Can I afford RM250?' },
-    { label: 'Bills', prompt: 'Spot my recurring bills' },
-    { label: 'Log expense', prompt: 'Spent RM18.50 on lunch' },
-    { label: 'Pin place', prompt: '__PIN_PROMPT__' },
-    { label: 'New goal', prompt: 'Savings goal for Emergency Fund' },
-  ]
+  return [...DEFAULT_WELCOME_CHIPS]
 }
 
 function ensureCapabilityChips(chips) {
@@ -349,64 +343,68 @@ function getFallbackReply(message, spendingSummary) {
 
   if (/\b(notification|not getting alerts|reminder|alarm|battery|geofence alert)\b/.test(q)) {
     return {
-      reply: `Ribbit! 🐸 Check Android **Notifications**, set Battery to **Unrestricted**, set Location to **Allow all the time**, and enable **Push Notifications** in Settings. (Huawei/Honor: lock the app in Recents.)`,
+      reply:
+        'Ribbit! 🐸 Check Android **Notifications**, set Battery to **Unrestricted**, set Location to **Allow all the time**, and enable **Push Notifications** in Settings. (Huawei/Honor: lock the app in Recents.)',
       type: 'Help Question',
       priority: 'Medium',
       title: 'Notification fix',
       shouldOfferEscalation: true,
       suggestedChips: [
-        { label: 'Theme fix', prompt: "My light/dark mode isn't working properly" },
-        { label: 'Maps help', prompt: 'How do I use Search on Google Maps?' },
-        { label: '/ribbit', prompt: '/ribbit' },
+        { label: 'Light / Dark mode help', prompt: "My light/dark mode isn't working properly" },
+        { label: 'Google Maps search help', prompt: 'How do I use Search on Google Maps?' },
+        { label: 'Show all commands', prompt: '/ribbit' },
       ],
     }
   }
 
   if (/\b(dark mode|light mode|theme)\b/.test(q)) {
     return {
-      reply: `Ribbit! 🐸 Toggle **Theme Preference** in Settings, then **sign out** before closing so it syncs cleanly.`,
+      reply:
+        'Ribbit! 🐸 Toggle **Theme Preference** in Settings, then **sign out** before closing so it syncs cleanly.',
       type: 'Help Question',
       priority: 'Low',
       title: 'Theme sync fix',
       shouldOfferEscalation: true,
       suggestedChips: [
-        { label: 'No alerts', prompt: 'Why am I not getting notifications?' },
-        { label: '/ribbit', prompt: '/ribbit' },
+        { label: 'No notifications help', prompt: 'Why am I not getting notifications?' },
+        { label: 'Show all commands', prompt: '/ribbit' },
       ],
     }
   }
 
   if (/\b(can'?t log ?in|cannot log ?in|login|sign in|verify email)\b/.test(q)) {
     return {
-      reply: `Ribbit! 🐸 Check your inbox (and **spam** folder) for the email verification link first, then try logging in again.`,
+      reply:
+        'Ribbit! 🐸 Check your inbox (and **spam** folder) for the email verification link first, then try logging in again.',
       type: 'Help Question',
       priority: 'Medium',
       title: 'Login issue',
       shouldOfferEscalation: true,
       suggestedChips: [
-        { label: 'No alerts', prompt: 'Why am I not getting notifications?' },
-        { label: '/ribbit', prompt: '/ribbit' },
+        { label: 'No notifications help', prompt: 'Why am I not getting notifications?' },
+        { label: 'Show all commands', prompt: '/ribbit' },
       ],
     }
   }
 
   if (/\b(google maps|copy address|how to pin)\b/.test(q)) {
     return {
-      reply: `Ribbit! 🐸 Tap **Search on Google Maps**, copy the address, and paste it—or type **Pin <place>** right here and tap **Pin**.`,
+      reply:
+        'Ribbit! 🐸 Tap **Search on Google Maps**, copy the address, and paste it—or type **Pin <place>** right here and tap **Pin**.',
       type: 'Help Question',
       priority: 'Low',
       title: 'Maps pin help',
       shouldOfferEscalation: false,
       suggestedChips: [
-        { label: 'Pin place', prompt: '__PIN_PROMPT__' },
-        { label: '/ribbit', prompt: '/ribbit' },
+        { label: 'Pin a location', prompt: '__PIN_PROMPT__' },
+        { label: 'Show all commands', prompt: '/ribbit' },
       ],
     }
   }
 
   if (/^(hi|hello|hey|yo|sup)\b/.test(q)) {
     return {
-      reply: 'Ribbit! 🐸 Hey—want to check spending, bills, or draft an expense?',
+      reply: 'Ribbit! 🐸 Hey—want to check spending, recurring bills, or draft an expense?',
       type: 'Chat',
       priority: 'Low',
       title: 'Greeting',
@@ -424,6 +422,15 @@ function getFallbackReply(message, spendingSummary) {
     suggestedChips: getDefaultChips(),
   }
 }
+
+const DEFAULT_WELCOME_CHIPS = [
+  { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+  { label: 'Can I afford RM250?', prompt: 'Can I afford RM250?' },
+  { label: 'Spot recurring bills', prompt: 'Spot my recurring bills' },
+  { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+  { label: 'Pin a location', prompt: '__PIN_PROMPT__' },
+  { label: 'Draft a savings goal', prompt: 'Savings goal for Emergency Fund' },
+]
 
 async function callGeminiWithFallback(promptText) {
   const apiKey = process.env.GEMINI_API_KEY
@@ -512,9 +519,9 @@ export async function POST(req) {
         shouldOfferEscalation: false,
         proposedAction: null,
         suggestedChips: [
-          { label: 'Bills', prompt: 'Spot my recurring bills' },
-          { label: 'This month', prompt: 'Where did my money go this month?' },
-          { label: 'New goal', prompt: 'Savings goal for Emergency Fund' },
+          { label: 'Spot recurring bills', prompt: 'Spot my recurring bills' },
+          { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
+          { label: 'Draft a savings goal', prompt: 'Savings goal for Emergency Fund' },
         ],
         nextCasualCount: casualCount,
       })
@@ -534,9 +541,9 @@ export async function POST(req) {
         shouldOfferEscalation: false,
         proposedAction: null,
         suggestedChips: [
-          { label: 'Afford RM250?', prompt: 'Can I afford RM250?' },
-          { label: '1-mo budget', prompt: 'Give me a 1-month budget outline' },
-          { label: 'Log expense', prompt: 'Spent RM18.50 on lunch' },
+          { label: 'Can I afford RM250?', prompt: 'Can I afford RM250?' },
+          { label: '1-month budget plan', prompt: 'Give me a 1-month budget outline' },
+          { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
         ],
         nextCasualCount: casualCount,
       })
@@ -556,7 +563,7 @@ export async function POST(req) {
 
     let ribbit = isTaggedForApp
       ? {
-          reply: 'Flagged for FroggyBank! 🐸 Tap below to email the dev.',
+          reply: 'Got it—flagged that for FroggyBank! 🐸 Tap the button below if you want to send it straight to the developer’s Gmail.',
           type: /feature|idea|suggest|add\b/i.test(cleanedMessage) ? 'Feature Suggestion' : 'Bug Report',
           priority: 'Medium',
           title: cleanedMessage.slice(0, 60) || 'FroggyBank Feedback',
@@ -590,7 +597,7 @@ export async function POST(req) {
         ...ribbit,
         type: 'Help Question',
         shouldOfferEscalation: false,
-        reply: '🐸 Draft ready—tap Log to save.',
+        reply: 'Ribbit! 🐸 Drafted a transaction—tap Log to save.',
         suggestedChips: [],
       }
     } else if (proposedAction?.kind === 'CREATE_GOAL') {
@@ -598,7 +605,7 @@ export async function POST(req) {
         ...ribbit,
         type: 'Help Question',
         shouldOfferEscalation: false,
-        reply: `🐸 Draft for **${proposedAction.title}**—set target & tap Create Goal.`,
+        reply: `Ribbit! 🐸 Drafted **${proposedAction.title}**—set your target and tap Create Goal.`,
         suggestedChips: [],
       }
     } else if (proposedAction?.kind === 'PIN_LOCATION') {
@@ -608,8 +615,8 @@ export async function POST(req) {
         shouldOfferEscalation: false,
         reply:
           proposedAction.status === 'needs_place'
-            ? '🐸 Which place should I look up?'
-            : `🐸 ${proposedAction.candidates.length} match(es) for ${proposedAction.query}:`,
+            ? 'Ribbit! 🐸 Which place name or address should I look up to pin?'
+            : `Ribbit! 🐸 Found ${proposedAction.candidates.length} match(es) for ${proposedAction.query}:`,
         suggestedChips: [],
       }
     }
@@ -632,7 +639,7 @@ export async function POST(req) {
         success: true,
         sentToGmail: true,
         type: ribbit.type,
-        reply: '🐸 Sent to developer Gmail!',
+        reply: "Ribbit! 🐸 Shipped that straight to the developer's Gmail.",
       })
     }
 
