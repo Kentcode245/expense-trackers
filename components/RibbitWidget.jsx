@@ -1082,64 +1082,75 @@ export default function RibbitWidget({
                     }`}
                   >
                     <div
-                      className={`max-w-[92%] rounded-2xl px-3 py-2 text-[12px] whitespace-pre-wrap leading-[1.38] ${
+                      className={`max-w-[92%] rounded-2xl overflow-hidden text-[12px] whitespace-pre-wrap leading-[1.38] ${
                         msg.role === 'user'
-                          ? 'bg-[#c4f24b] text-[#172814] font-medium rounded-br-md'
+                          ? 'bg-[#c4f24b] text-[#172814] font-medium rounded-br-md px-3 py-2'
                           : isDark
                           ? 'bg-[#202a25] text-gray-100 rounded-bl-md'
                           : 'bg-white text-gray-800 border border-emerald-100 rounded-bl-md shadow-xs'
                       }`}
                     >
-                      {msg.role === 'ribbit' ? renderRibbitText(msg.text) : msg.text}
+                      {msg.role === 'ribbit' ? (
+                        <>
+                          <div className="px-3 pt-2.5 pb-2">
+                            {renderRibbitText(msg.text)}
+                          </div>
 
-                      {/* Single-column buttons inside Ribbit's bubble, aligned to longest label, shaded zone */}
-                      {hasChips && !chipsHidden && (
-                        <div
-                          className={`mt-2 rounded-2xl p-2 border inline-flex flex-col items-stretch max-w-full ${
-                            isDark
-                              ? 'bg-[#18211d] border-emerald-900/60'
-                              : 'bg-[#f1f7ec] border-emerald-200/70'
-                          }`}
-                        >
-                          <div className="flex flex-col items-stretch gap-1">
-                            {msg.chips.slice(0, 6).map((chip) => (
-                              <button
-                                key={`${msg.id}-${chip.label}`}
-                                type="button"
-                                disabled={loadingChat || sendingEmail}
-                                onClick={() => handleChipAction(chip)}
-                                className={`w-full text-left px-3 py-1.5 rounded-full text-[11px] font-semibold border whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                          {hasChips && !chipsHidden && (
+                            <div className="px-1.5 pb-1.5">
+                              <div
+                                className={`rounded-xl rounded-bl-md px-2.5 py-2 border flex flex-col ${
                                   isDark
-                                    ? 'bg-[#151c19] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/50'
-                                    : 'bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50'
+                                    ? 'bg-[#18211d] border-emerald-900/60'
+                                    : 'bg-[#f1f7ec] border-emerald-200/70'
                                 }`}
                               >
-                                {chip.label}
-                              </button>
-                            ))}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: true }))
-                            }
-                            className="self-end text-[10px] font-semibold text-gray-400 hover:text-gray-600 pt-1 cursor-pointer"
-                          >
-                            Hide buttons
-                          </button>
-                        </div>
-                      )}
+                                <div className="inline-flex flex-col items-stretch self-start max-w-full gap-1">
+                                  {msg.chips.slice(0, 6).map((chip) => (
+                                    <button
+                                      key={`${msg.id}-${chip.label}`}
+                                      type="button"
+                                      disabled={loadingChat || sendingEmail}
+                                      onClick={() => handleChipAction(chip)}
+                                      className={`w-full text-left px-3 py-1.5 rounded-full text-[11px] font-semibold border whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                                        isDark
+                                          ? 'bg-[#151c19] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/50'
+                                          : 'bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50'
+                                      }`}
+                                    >
+                                      {chip.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: true }))
+                                  }
+                                  className="self-end text-[10px] font-semibold text-gray-400 hover:text-gray-600 pt-1.5 cursor-pointer"
+                                >
+                                  Hide
+                                </button>
+                              </div>
+                            </div>
+                          )}
 
-                      {hasChips && chipsHidden && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: false }))
-                          }
-                          className="mt-1.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
-                        >
-                          Show buttons
-                        </button>
+                          {hasChips && chipsHidden && (
+                            <div className="px-3 pb-2 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: false }))
+                                }
+                                className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                              >
+                                Show options
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        msg.text
                       )}
                     </div>
 
