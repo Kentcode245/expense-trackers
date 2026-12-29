@@ -843,6 +843,21 @@ export default function RibbitWidget({
     )
   }
 
+  const handleNotWantedPinAction = (msgId, queryText = '') => {
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        m.id === msgId && m.pinAction
+          ? { ...m, pinAction: { ...m.pinAction, state: 'dismissed' } }
+          : m
+      ),
+      {
+        id: `pin-maps-${Date.now()}`,
+        role: 'ribbit',
+        text: `Ribbit! 🐸 No worries${queryText ? `—if none of those matches fit "${queryText}"` : ''}, head to the **Nearby** page and tap **Search on Google Maps**:\n1. Open the **Nearby** page in FroggyBank.\n2. Tap **Search on Google Maps** and look up the exact spot.\n3. Copy the address from Google Maps, hop back to FroggyBank, and paste/add it in.`,
+      },
+    ])
+  }
+
   const handleEscalateToGmail = async () => {
     if (!lastMessage || sendingEmail) return
     setSendingEmail(true)
@@ -1371,6 +1386,19 @@ export default function RibbitWidget({
                                 </div>
                               )
                             })}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleNotWantedPinAction(msg.id, msg.pinAction.query)
+                              }
+                              className={`w-full py-1.5 rounded-xl text-[10.5px] font-semibold border cursor-pointer ${
+                                isDark
+                                  ? 'bg-[#151c19] border-gray-700 text-emerald-300 hover:bg-[#225039]/40'
+                                  : 'bg-[#f8faf5] border-emerald-200 text-emerald-900 hover:bg-emerald-50'
+                              }`}
+                            >
+                              Not the locations I wanted
+                            </button>
                           </>
                         )}
                       </div>
