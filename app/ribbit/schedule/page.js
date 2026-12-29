@@ -1716,36 +1716,95 @@ function ScheduleContent() {
 
         {activeSchedule && (
           <div className="pt-1 flex justify-end">
-            {!confirmDelete ? (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="min-h-10 px-4 rounded-xl text-xs font-semibold text-rose-500 border border-rose-500/30 cursor-pointer"
-              >
-                {isViewingDraft ? 'Discard draft' : 'Delete schedule'}
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="min-h-10 px-3.5 rounded-xl text-xs font-semibold border cursor-pointer"
-                >
-                  Keep
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleDeleteActiveSchedule}
-                  className="min-h-10 px-4 rounded-xl text-xs font-bold bg-rose-600 text-white cursor-pointer"
-                >
-                  {isViewingDraft ? 'Yes, discard' : 'Yes, delete'}
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="min-h-10 px-4 rounded-xl text-xs font-semibold text-rose-500 border border-rose-500/30 cursor-pointer"
+            >
+              {isViewingDraft ? 'Discard draft' : 'Delete schedule'}
+            </button>
           </div>
         )}
       </main>
+
+      {/* Delete / Discard Confirmation Pop-Out Modal */}
+      {confirmDelete && activeSchedule && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-schedule-modal-title"
+        >
+          <div
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border text-center space-y-4 ${
+              isDark
+                ? 'bg-[#1a221e] border-gray-800 text-gray-100'
+                : 'bg-white border-gray-100 text-[#172814]'
+            }`}
+          >
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+              Confirm removal
+            </p>
+
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center text-2xl mx-auto">
+              ⚠️
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 id="delete-schedule-modal-title" className="text-lg font-extrabold tracking-tight">
+                {isViewingDraft ? 'Discard this draft?' : 'Delete this schedule?'}
+              </h2>
+              <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                Are you sure you want to permanently remove{' '}
+                <strong className={isDark ? 'text-white' : 'text-gray-900'}>
+                  {activeSchedule.title}
+                </strong>
+                ? This action cannot be undone.
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl px-4 py-3 text-xs border ${
+                isDark
+                  ? 'bg-[#131916] border-gray-800 text-gray-300'
+                  : 'bg-[#f6f8f2] border-[#e4eadb] text-gray-700'
+              }`}
+            >
+              <span className="text-gray-500">Plan summary: </span>
+              <strong className="tabular-nums">
+                {activeSchedule.horizon_days || 7} days · {formatMoney(symbol, totals.planned, 0)}
+              </strong>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setConfirmDelete(false)}
+                className={`min-h-11 rounded-2xl text-xs font-bold border cursor-pointer ${
+                  isDark
+                    ? 'bg-[#131916] border-gray-700 text-gray-200 hover:bg-[#1c2420]'
+                    : 'bg-[#f5f6f4] border-gray-200 text-gray-700 hover:bg-gray-100'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleDeleteActiveSchedule}
+                className="min-h-11 rounded-2xl text-xs font-bold bg-[#e11d48] text-white hover:bg-[#be123c] cursor-pointer shadow-sm"
+              >
+                {saving
+                  ? 'Removing...'
+                  : isViewingDraft
+                  ? 'Confirm discard'
+                  : 'Confirm delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Builder Bottom Sheet */}
       {showBuilder && (
