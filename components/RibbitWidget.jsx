@@ -17,6 +17,12 @@ function isDisengageOrAckMessage(text = '') {
   return trimmed.length <= 28 && DISENGAGE_OR_ACK_PREFIX_PATTERN.test(trimmed)
 }
 
+function withFrogEmoji(text = '') {
+  const str = String(text || '').trim()
+  if (!str) return '🐸'
+  return str.includes('🐸') ? str : `${str} 🐸`
+}
+
 const TX_CATEGORIES = [
   'Food & drink',
   'Groceries',
@@ -534,14 +540,15 @@ export default function RibbitWidget({
 
       const data = await res.json()
       if (!res.ok) {
-        const errText = data.error || 'Ribbit could not reply right now.'
+        const errText = withFrogEmoji(data.error || 'Ribbit could not reply right now.')
         setMessages((prev) => [
           ...prev,
           { id: `e-${Date.now()}`, role: 'ribbit', text: errText },
         ])
         setCanEscalate(true)
       } else {
-        setLastReply(data.reply || '')
+        const replyText = withFrogEmoji(data.reply || '')
+        setLastReply(replyText)
         setCanEscalate(Boolean(data.shouldOfferEscalation))
         if (typeof data.nextCasualCount === 'number') {
           setCasualCount(data.nextCasualCount)
@@ -578,7 +585,7 @@ export default function RibbitWidget({
           {
             id: `r-${Date.now()}`,
             role: 'ribbit',
-            text: data.reply,
+            text: replyText,
             pinAction,
             goalAction,
             txAction,
@@ -595,7 +602,7 @@ export default function RibbitWidget({
           role: 'ribbit',
           text: timedOut
             ? 'Ribbit took too long to respond 🐸—try again or tap Refresh above.'
-            : 'Network hiccup! You can still send your message to the developer below.',
+            : 'Network hiccup 🐸! You can still send your message to the developer below.',
         },
       ])
       setCanEscalate(true)
@@ -615,14 +622,15 @@ export default function RibbitWidget({
     }
     const now = Date.now()
     const questionId = `faq-q-${now}`
+    const answerText = withFrogEmoji(faq.answer)
     pendingScrollIdRef.current = questionId
     setMessages((prev) => [
       ...prev,
       { id: questionId, role: 'user', text: faq.question },
-      { id: `faq-a-${now + 1}`, role: 'ribbit', text: faq.answer },
+      { id: `faq-a-${now + 1}`, role: 'ribbit', text: answerText },
     ])
     setLastMessage(faq.question)
-    setLastReply(faq.answer)
+    setLastReply(answerText)
     setCanEscalate(true)
     setCasualCount(0)
   }
@@ -842,7 +850,7 @@ export default function RibbitWidget({
         {
           id: `pin-err-${Date.now()}`,
           role: 'ribbit',
-          text: err?.message || 'Could not pin spot.',
+          text: withFrogEmoji(err?.message || 'Could not pin spot.'),
         },
       ])
     } finally {
@@ -896,19 +904,31 @@ export default function RibbitWidget({
       if (!res.ok) {
         setMessages((prev) => [
           ...prev,
-          { id: `em-err-${Date.now()}`, role: 'ribbit', text: data.error || 'Send failed.' },
+          {
+            id: `em-err-${Date.now()}`,
+            role: 'ribbit',
+            text: withFrogEmoji(data.error || 'Send failed.'),
+          },
         ])
       } else {
         setCanEscalate(false)
         setMessages((prev) => [
           ...prev,
-          { id: `em-ok-${Date.now()}`, role: 'ribbit', text: data.reply },
+          {
+            id: `em-ok-${Date.now()}`,
+            role: 'ribbit',
+            text: withFrogEmoji(data.reply),
+          },
         ])
       }
     } catch {
       setMessages((prev) => [
         ...prev,
-        { id: `em-net-${Date.now()}`, role: 'ribbit', text: 'Network error sending email.' },
+        {
+          id: `em-net-${Date.now()}`,
+          role: 'ribbit',
+          text: 'Network error sending email. 🐸',
+        },
       ])
     } finally {
       setSendingEmail(false)
