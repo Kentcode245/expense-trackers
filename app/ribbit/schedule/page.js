@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, Suspense } from 'react'
+import { useEffect, useMemo, useRef, useState, Suspense } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
@@ -87,7 +87,7 @@ function normalizeAllocations(row, fallbackCategories = DEFAULT_CATEGORIES) {
   }))
 }
 
-function buildOutlineRows(horizonDays = 7, totalBudget = 350, categories = DEFAULT_CATEGORIES) {
+function buildOutlineRows(horizonDays = 7, totalBudget = 1700, categories = DEFAULT_CATEGORIES) {
   const activeCats = categories.length > 0 ? categories : DEFAULT_CATEGORIES
   const weightSum = activeCats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
   const isMonthly = horizonDays === 30
@@ -143,6 +143,7 @@ function formatMoney(symbol, value, decimals = 2) {
 function ScheduleContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const matrixSectionRef = useRef(null)
 
   const currencyParam = (searchParams.get('currency') || 'MYR').toUpperCase()
   const draftParam = searchParams.get('draft')
@@ -157,6 +158,10 @@ function ScheduleContent() {
   const [transactions, setTransactions] = useState([])
   const [pendingDraft, setPendingDraft] = useState(null)
   const [viewMode, setViewMode] = useState('schedule')
+
+  const [scheduleSearch, setScheduleSearch] = useState('')
+  const [horizonFilter, setHorizonFilter] = useState('all')
+  const [showAllSchedules, setShowAllSchedules] = useState(false)
 
   const [showBuilder, setShowBuilder] = useState(false)
   const [incomeInput, setIncomeInput] = useState('1700')
@@ -176,6 +181,16 @@ function ScheduleContent() {
   const showToast = (msg) => {
     setToast(msg)
     setTimeout(() => setToast(null), 3200)
+  }
+
+  const handleSelectMatrixView = () => {
+    setViewMode('matrix')
+    requestAnimationFrame(() => {
+      matrixSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+    })
   }
 
   const clearDraftStorage = () => {
@@ -321,6 +336,23 @@ function ScheduleContent() {
       active = false
     }
   }, [router, rate, currency, draftParam])
+
+  const filteredSchedules = useMemo(() => {
+    const q = scheduleSearch.trim().toLowerCase()
+    return schedules.filter((s) => {
+      const matchesHorizon =
+        horizonFilter === 'all' || String(s.horizon_days || 7) === horizonFilter
+      const matchesQuery = !q || String(s.title || '').toLowerCase().includes(q)
+      return matchesHorizon && matchesQuery
+    })
+  }, [schedules, scheduleSearch, horizonFilter])
+
+  const visibleSchedules = useMemo(() => {
+    if (showAllSchedules || filteredSchedules.length <= 3) return filteredSchedules
+    const selected = filteredSchedules.filter((s) => s.id === activeScheduleId)
+    const rest = filteredSchedules.filter((s) => s.id !== activeScheduleId)
+    return [...selected, ...rest].slice(0, 3)
+  }, [filteredSchedules, showAllSchedules, activeScheduleId])
 
   const activeSchedule = useMemo(() => {
     if (pendingDraft && !activeScheduleId) return pendingDraft
@@ -634,7 +666,7 @@ function ScheduleContent() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode('matrix')}
+                onClick={handleSelectMatrixView}
                 className={`px-3 py-1.5 rounded-lg cursor-pointer ${
                   viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
                 }`}
@@ -651,7 +683,7 @@ function ScheduleContent() {
               }}
               className="min-h-10 px-4 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
             >
-              Customize
+              + Schedule
             </button>
           </div>
         </div>
@@ -675,23 +707,68 @@ function ScheduleContent() {
               <h2 className="text-sm font-bold">Saved schedules</h2>
               <p className="text-xs text-gray-500">Choose a plan to review its budget.</p>
             </div>
-            <span
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
-                isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-[#f1f7ec] text-emerald-900'
-              }`}
-            >
-              {schedules.length} {schedules.length === 1 ? 'plan' : 'plans'}
-            </span>
+            <div className="flex items-center gap-2">
+              {filteredSchedules.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllSchedules((prev) => !prev)}
+                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                >
+                  {showAllSchedules ? 'Show less' : `Show all (${filteredSchedules.length})`}
+                </button>
+              )}
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                  isDark ? 'bg-[#151c19] text-emerald-300' : 'bg-[#f1f7ec] text-emerald-900'
+                }`}
+              >
+                {schedules.length} {schedules.length === 1 ? 'plan' : 'plans'}
+              </span>
+            </div>
           </div>
+
+          {schedules.length > 3 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                type="text"
+                value={scheduleSearch}
+                onChange={(e) => setScheduleSearch(e.target.value)}
+                placeholder="Search saved schedules..."
+                className={`flex-1 min-w-[160px] min-h-9 px-3 rounded-xl text-xs border bg-transparent ${
+                  isDark ? 'border-gray-700' : 'border-gray-200'
+                }`}
+              />
+              <div className="inline-flex rounded-xl border border-gray-200 dark:border-gray-700 p-0.5 text-[11px] font-semibold">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: '7', label: '7d' },
+                  { id: '30', label: '30d' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setHorizonFilter(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      horizonFilter === opt.id ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {schedules.length === 0 ? (
             <p className="text-xs text-gray-500">
               No saved plans yet—click <strong>Save</strong> on your draft or{' '}
-              <strong>Customize</strong> to create one.
+              <strong>+ Schedule</strong> to create one.
             </p>
+          ) : visibleSchedules.length === 0 ? (
+            <p className="text-xs text-gray-500">No schedules match that filter.</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {schedules.map((s) => {
+              {visibleSchedules.map((s) => {
                 const isSelected = !isViewingDraft && activeSchedule?.id === s.id
                 const planTotal = (s.rows || []).reduce((sum, r) => {
                   const allocs = normalizeAllocations(r, s.selectedCategories || DEFAULT_CATEGORIES)
@@ -871,49 +948,91 @@ function ScheduleContent() {
             </button>
           </div>
         ) : viewMode === 'matrix' ? (
-          <section
-            className={`rounded-3xl border overflow-x-auto ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200'
-            }`}
-          >
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-gray-700/20 text-[10px] uppercase text-gray-500">
-                  <th className="py-3 px-4 sticky left-0 bg-inherit z-10">Category</th>
-                  {computedPeriods.map((p) => (
-                    <th key={p.id} className="py-3 px-3 whitespace-nowrap">
-                      {p.periodLabel}
+          <section ref={matrixSectionRef} className="scroll-mt-20 space-y-2.5">
+            <div>
+              <h2 className="text-xl font-extrabold tracking-tight">Category matrix</h2>
+              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                Compare categories across{' '}
+                {activeSchedule?.horizon_days === 30 ? 'weeks' : 'days'}. Swipe to see all columns.
+              </p>
+            </div>
+
+            <div
+              className={`rounded-3xl border overflow-x-auto ${
+                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200/90'
+              }`}
+            >
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr
+                    className={`border-b text-xs font-semibold ${
+                      isDark
+                        ? 'border-gray-800 text-gray-400'
+                        : 'border-gray-200/80 text-gray-500'
+                    }`}
+                  >
+                    <th
+                      className={`py-3.5 px-4 min-w-[136px] whitespace-nowrap sticky left-0 z-20 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.10)] ${
+                        isDark ? 'bg-[#1e2723]' : 'bg-white'
+                      }`}
+                    >
+                      Category
                     </th>
-                  ))}
-                  <th className="py-3 px-4 whitespace-nowrap">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-700/15">
-                {activeCategories.map((cat) => {
-                  let rowTotal = 0
-                  return (
-                    <tr key={cat}>
-                      <td className="py-2.5 px-4 font-semibold whitespace-nowrap sticky left-0 bg-inherit z-10">
-                        {cat}
-                      </td>
-                      {computedPeriods.map((p) => {
-                        const match = p.allocations.find((a) => a.category === cat)
-                        const planned = match ? match.plannedDisplay : 0
-                        rowTotal += planned
-                        return (
-                          <td key={p.id} className="py-2.5 px-3 tabular-nums whitespace-nowrap">
-                            {formatMoney(symbol, planned, 0)}
-                          </td>
-                        )
-                      })}
-                      <td className="py-2.5 px-4 font-bold tabular-nums whitespace-nowrap">
-                        {formatMoney(symbol, rowTotal, 0)}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+                    {computedPeriods.map((p) => (
+                      <th
+                        key={p.id}
+                        className="py-3.5 px-4 min-w-[96px] whitespace-nowrap tabular-nums"
+                      >
+                        {p.periodLabel}
+                      </th>
+                    ))}
+                    <th
+                      className={`py-3.5 px-4 min-w-[96px] whitespace-nowrap tabular-nums ${
+                        isDark ? 'text-gray-300' : 'text-gray-700'
+                      }`}
+                    >
+                      Total
+                    </th>
+                  </tr>
+                </thead>
+                <tbody
+                  className={`divide-y text-sm ${
+                    isDark ? 'divide-gray-800/80' : 'divide-gray-200/70'
+                  }`}
+                >
+                  {activeCategories.map((cat) => {
+                    let rowTotal = 0
+                    return (
+                      <tr key={cat}>
+                        <td
+                          className={`py-3.5 px-4 min-w-[136px] font-bold whitespace-nowrap sticky left-0 z-10 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.10)] ${
+                            isDark ? 'bg-[#1e2723]' : 'bg-white'
+                          }`}
+                        >
+                          {cat}
+                        </td>
+                        {computedPeriods.map((p) => {
+                          const match = p.allocations.find((a) => a.category === cat)
+                          const planned = match ? match.plannedDisplay : 0
+                          rowTotal += planned
+                          return (
+                            <td
+                              key={p.id}
+                              className="py-3.5 px-4 tabular-nums whitespace-nowrap"
+                            >
+                              {formatMoney(symbol, planned, 0)}
+                            </td>
+                          )
+                        })}
+                        <td className="py-3.5 px-4 font-bold tabular-nums whitespace-nowrap">
+                          {formatMoney(symbol, rowTotal, 0)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         ) : (
           <section className="space-y-2.5">
