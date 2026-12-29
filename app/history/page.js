@@ -385,24 +385,6 @@ function HistoryContent() {
             <span>←</span>
             <span>Dashboard</span>
           </Link>
-
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/ribbit/schedule?currency=${encodeURIComponent(currency)}`}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-[11px] font-bold shadow-sm transition-all ${
-                isDark
-                  ? 'bg-[#223029] border-emerald-800/70 text-[#c4f24b] hover:bg-[#2a3c33]'
-                  : 'bg-[#f1f7ec] border-emerald-200 text-[#172814] hover:bg-[#e5f2d9]'
-              }`}
-            >
-              <span>🐸</span>
-              <span>Schedules</span>
-            </Link>
-
-            <span className="text-[11px] font-medium text-gray-400 tabular-nums">
-              {filteredTransactions.length} found
-            </span>
-          </div>
         </div>
 
         <header>
