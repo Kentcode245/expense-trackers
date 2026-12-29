@@ -137,14 +137,14 @@ function formatShortDate(dateKey) {
 function buildScheduleDraftFromIntake({
   horizonDays = 7,
   categories = DEFAULT_SCHEDULE_CATEGORIES,
-  incomeAmount = 350,
+  incomeAmount = 1700,
 }) {
   const horizon = horizonDays === 30 ? 30 : 7
   const activeCats =
     Array.isArray(categories) && categories.length > 0
       ? categories
       : DEFAULT_SCHEDULE_CATEGORIES
-  const totalBudget = Math.max(10, Number(incomeAmount) || (horizon === 30 ? 1200 : 350))
+  const totalBudget = Math.max(10, Number(incomeAmount) || (horizon === 30 ? 1700 : 350))
   const weightSum =
     activeCats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
 
@@ -457,24 +457,17 @@ export default function RibbitWidget({
     setIsFullScreen(false)
   }
 
-  // Starts the 3-step intake card inside Ribbit chat instead of jumping directly
   const startScheduleIntake = (horizonDays = 7) => {
     const horizon = horizonDays === 30 ? 30 : 7
     const msgId = `sched-intake-${Date.now()}`
-    const defaultIncome =
-      spendingSummary?.totalSpent && Number(spendingSummary.totalSpent) > 0
-        ? String(Math.round(Number(spendingSummary.totalSpent)))
-        : horizon === 30
-        ? '1500'
-        : '350'
 
     setScheduleDrafts((prev) => ({
       ...prev,
       [msgId]: {
-        step: 'categories', // 'categories' | 'income' | 'confirm'
+        step: 'categories',
         horizonDays: horizon,
         categories: [...DEFAULT_SCHEDULE_CATEGORIES],
-        income: defaultIncome,
+        income: '',
         error: '',
       },
     }))
@@ -499,7 +492,7 @@ export default function RibbitWidget({
         step: 'categories',
         horizonDays: 7,
         categories: [...DEFAULT_SCHEDULE_CATEGORIES],
-        income: '350',
+        income: '',
         error: '',
       }
       return { ...prev, [msgId]: { ...current, ...patch } }
@@ -512,7 +505,7 @@ export default function RibbitWidget({
         step: 'categories',
         horizonDays: 7,
         categories: [...DEFAULT_SCHEDULE_CATEGORIES],
-        income: '350',
+        income: '',
         error: '',
       }
       const exists = current.categories.includes(cat)
@@ -548,15 +541,24 @@ export default function RibbitWidget({
   const handleCreateScheduleFromDraft = (msgId) => {
     const draft = scheduleDrafts[msgId]
     if (!draft) return
-    const payload = buildScheduleDraftFromIntake({
-      horizonDays: draft.horizonDays,
-      categories: draft.categories,
-      incomeAmount: parseFloat(draft.income) || 350,
-    })
+
+    const amount = Math.max(1, parseFloat(draft.income) || 1700)
+    const payload = {
+      ...buildScheduleDraftFromIntake({
+        horizonDays: draft.horizonDays,
+        categories: draft.categories,
+        incomeAmount: amount,
+      }),
+      currency,
+      incomeBasis: amount,
+      createdAt: Date.now(),
+    }
 
     if (typeof window !== 'undefined') {
       try {
-        sessionStorage.setItem(SCHEDULE_DRAFT_KEY, JSON.stringify(payload))
+        const serialized = JSON.stringify(payload)
+        sessionStorage.setItem(SCHEDULE_DRAFT_KEY, serialized)
+        localStorage.setItem(SCHEDULE_DRAFT_KEY, serialized)
       } catch {}
     }
 
@@ -569,7 +571,9 @@ export default function RibbitWidget({
     )
     setIsOpen(false)
     setIsFullScreen(false)
-    router.push(`/ribbit/schedule?currency=${encodeURIComponent(currency)}`)
+
+    const url = `/ribbit/schedule?currency=${encodeURIComponent(currency)}&draft=${encodeURIComponent(payload.id)}`
+    router.push(url)
   }
 
   const handleResetChat = () => {
@@ -1605,21 +1609,26 @@ export default function RibbitWidget({
                               </button>
                             </div>
 
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min="1"
-                              step="10"
-                              placeholder={`Income / budget (${currency})`}
-                              value={schedDraft.income}
-                              onChange={(e) =>
-                                updateScheduleDraft(msg.id, {
-                                  income: e.target.value,
-                                  error: '',
-                                })
-                              }
-                              className="w-full rounded-xl px-2.5 py-1.5 text-xs border bg-transparent tabular-nums"
-                            />
+                            <div className="relative">
+                              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+                                RM
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min="1"
+                                step="10"
+                                placeholder="1700"
+                                value={schedDraft.income}
+                                onChange={(e) =>
+                                  updateScheduleDraft(msg.id, {
+                                    income: e.target.value,
+                                    error: '',
+                                  })
+                                }
+                                className="w-full rounded-xl pl-9 pr-2.5 py-1.5 text-xs border bg-transparent tabular-nums placeholder:text-gray-400"
+                              />
+                            </div>
 
                             {schedDraft.error && (
                               <p className="text-[10.5px] text-rose-400">{schedDraft.error}</p>

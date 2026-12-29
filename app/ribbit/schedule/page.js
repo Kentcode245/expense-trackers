@@ -145,6 +145,7 @@ function ScheduleContent() {
   const searchParams = useSearchParams()
 
   const currencyParam = (searchParams.get('currency') || 'MYR').toUpperCase()
+  const draftParam = searchParams.get('draft')
   const currency = EXCHANGE_RATES[currencyParam] ? currencyParam : 'MYR'
   const rate = EXCHANGE_RATES[currency] || 1
   const symbol = CURRENCY_SYMBOLS[currency] || 'RM'
@@ -155,15 +156,13 @@ function ScheduleContent() {
   const [activeScheduleId, setActiveScheduleId] = useState(null)
   const [transactions, setTransactions] = useState([])
   const [pendingDraft, setPendingDraft] = useState(null)
-  const [viewMode, setViewMode] = useState('schedule') // 'schedule' | 'matrix'
+  const [viewMode, setViewMode] = useState('schedule')
 
-  // Intake / builder bottom sheet
   const [showBuilder, setShowBuilder] = useState(false)
-  const [incomeInput, setIncomeInput] = useState('3000')
+  const [incomeInput, setIncomeInput] = useState('1700')
   const [horizonDays, setHorizonDays] = useState(30)
   const [selectedCategories, setSelectedCategories] = useState(DEFAULT_CATEGORIES)
 
-  // Period editor bottom sheet
   const [editingPeriod, setEditingPeriod] = useState(null)
   const [draftAllocations, setDraftAllocations] = useState([])
   const [newCategoryName, setNewCategoryName] = useState('Entertainment')
@@ -177,6 +176,14 @@ function ScheduleContent() {
   const showToast = (msg) => {
     setToast(msg)
     setTimeout(() => setToast(null), 3200)
+  }
+
+  const clearDraftStorage = () => {
+    try {
+      sessionStorage.removeItem(DRAFT_STORAGE_KEY)
+      localStorage.removeItem(DRAFT_STORAGE_KEY)
+    } catch {}
+    setPendingDraft(null)
   }
 
   const syncBuilderFromDraft = (draft) => {
@@ -238,35 +245,48 @@ function ScheduleContent() {
         }
       } catch {}
 
-      let hasDraft = false
+      let parsedDraft = null
       try {
-        const rawDraft = sessionStorage.getItem(DRAFT_STORAGE_KEY)
-        if (rawDraft) {
-          const parsedDraft = JSON.parse(rawDraft)
-          if (parsedDraft?.rows?.length) {
-            hasDraft = true
-            const h = parsedDraft.horizon_days === 30 ? 30 : 7
-            const draftCats =
-              Array.isArray(parsedDraft.selectedCategories) &&
-              parsedDraft.selectedCategories.length > 0
-                ? parsedDraft.selectedCategories
-                : DEFAULT_CATEGORIES
-            const normalizedDraft = {
-              ...parsedDraft,
-              horizon_days: h,
-              selectedCategories: draftCats,
-              rows: parsedDraft.rows.map((r, idx) => ({
-                ...r,
-                allocations: normalizeAllocations(r, draftCats),
-                periodLabel: r.periodLabel || (h === 30 ? `Week ${idx + 1}` : `Day ${idx + 1}`),
-                rangeLabel: r.rangeLabel || formatShortDate(r.dateKey),
-              })),
-            }
-            setPendingDraft(normalizedDraft)
-            syncBuilderFromDraft(normalizedDraft)
-          }
-        }
+        const rawDraft =
+          sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY)
+        if (rawDraft) parsedDraft = JSON.parse(rawDraft)
       } catch {}
+
+      let hasDraft = false
+      if (parsedDraft?.rows?.length) {
+        hasDraft = true
+        const h = parsedDraft.horizon_days === 30 ? 30 : 7
+        const draftCats =
+          Array.isArray(parsedDraft.selectedCategories) &&
+          parsedDraft.selectedCategories.length > 0
+            ? parsedDraft.selectedCategories
+            : DEFAULT_CATEGORIES
+
+        const draftCurrency = (parsedDraft.currency || currency).toUpperCase()
+        const draftRate = EXCHANGE_RATES[draftCurrency] || 1
+        const rawIncome = Number(parsedDraft.incomeBasis || 0)
+        const incomeInMyr = rawIncome > 0 ? rawIncome / draftRate : 0
+
+        const normalizedDraft = {
+          ...parsedDraft,
+          horizon_days: h,
+          incomeBasis: incomeInMyr,
+          selectedCategories: draftCats,
+          rows: parsedDraft.rows.map((r, idx) => ({
+            ...r,
+            allocations: normalizeAllocations(r, draftCats),
+            periodLabel: r.periodLabel || (h === 30 ? `Week ${idx + 1}` : `Day ${idx + 1}`),
+            rangeLabel: r.rangeLabel || formatShortDate(r.dateKey),
+          })),
+        }
+
+        setPendingDraft(normalizedDraft)
+        syncBuilderFromDraft(normalizedDraft)
+
+        if (draftParam || cachedSchedules.length === 0) {
+          setActiveScheduleId(null)
+        }
+      }
 
       const [{ data: schedRows }, { data: txRows }] = await Promise.all([
         supabase
@@ -284,7 +304,7 @@ function ScheduleContent() {
       if (!active) return
       if (Array.isArray(schedRows) && schedRows.length > 0) {
         setSchedules(schedRows)
-        if (!hasDraft) {
+        if (!hasDraft && !draftParam) {
           setActiveScheduleId((prev) => prev || schedRows[0].id)
         }
         try {
@@ -300,7 +320,7 @@ function ScheduleContent() {
     return () => {
       active = false
     }
-  }, [router, rate])
+  }, [router, rate, currency, draftParam])
 
   const activeSchedule = useMemo(() => {
     if (pendingDraft && !activeScheduleId) return pendingDraft
@@ -449,13 +469,11 @@ function ScheduleContent() {
       },
       'Saved'
     )
-    sessionStorage.removeItem(DRAFT_STORAGE_KEY)
-    setPendingDraft(null)
+    clearDraftStorage()
   }
 
   const handleDiscardDraft = () => {
-    sessionStorage.removeItem(DRAFT_STORAGE_KEY)
-    setPendingDraft(null)
+    clearDraftStorage()
     if (schedules.length > 0) {
       setActiveScheduleId(schedules[0].id)
       showToast('Draft discarded. Showing your saved schedule.')
@@ -468,7 +486,7 @@ function ScheduleContent() {
 
   const handleGenerateFromIntake = async (e) => {
     e.preventDefault()
-    const totalBase = Math.max(10, parseFloat(incomeInput) || 3000) / rate
+    const totalBase = Math.max(10, parseFloat(incomeInput) || 1700) / rate
     const rows = buildOutlineRows(horizonDays, totalBase, selectedCategories)
     await persistSchedule(
       {
@@ -482,8 +500,7 @@ function ScheduleContent() {
       },
       'Created'
     )
-    sessionStorage.removeItem(DRAFT_STORAGE_KEY)
-    setPendingDraft(null)
+    clearDraftStorage()
     setShowBuilder(false)
   }
 
@@ -513,12 +530,19 @@ function ScheduleContent() {
     })
   }
 
+  const handleRemoveCategoryFromSheet = (category) => {
+    setDraftAllocations((prev) =>
+      prev.length > 1 ? prev.filter((item) => item.category !== category) : prev
+    )
+  }
+
   const handleSavePeriodSheet = async () => {
     if (!activeSchedule || !editingPeriod) return
     const nextAllocBase = draftAllocations.map((a) => ({
       category: a.category,
       planned: Number((Math.max(0, parseFloat(a.plannedDisplay) || 0) / rate).toFixed(4)),
     }))
+    const nextCats = draftAllocations.map((a) => a.category)
 
     const updatedRows = activeSchedule.rows.map((r, idx) => {
       const rid = r.id || `period-${idx}-${r.dateKey}`
@@ -530,7 +554,14 @@ function ScheduleContent() {
       }
     })
 
-    await persistSchedule({ ...activeSchedule, rows: updatedRows }, 'Updated')
+    await persistSchedule(
+      {
+        ...activeSchedule,
+        selectedCategories: applyToAllPeriods ? nextCats : activeSchedule.selectedCategories,
+        rows: updatedRows,
+      },
+      'Updated'
+    )
     setEditingPeriod(null)
   }
 
@@ -573,7 +604,6 @@ function ScheduleContent() {
       )}
 
       <main className="max-w-5xl mx-auto space-y-5">
-        {/* Top Navigation */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <Link
             href="/history"
@@ -626,7 +656,6 @@ function ScheduleContent() {
           </div>
         </div>
 
-        {/* Title Header */}
         <header className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
             Your budget plan
@@ -636,7 +665,6 @@ function ScheduleContent() {
           </p>
         </header>
 
-        {/* Saved Schedules Section */}
         <section
           className={`rounded-3xl p-4 sm:p-5 border space-y-3 ${
             isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200/80'
@@ -702,7 +730,6 @@ function ScheduleContent() {
           )}
         </section>
 
-        {/* Unsaved Draft Banner */}
         {pendingDraft && (
           <section
             className={`rounded-3xl p-4 sm:p-5 border flex items-center justify-between gap-3 flex-wrap ${
@@ -731,7 +758,9 @@ function ScheduleContent() {
                 disabled={saving}
                 onClick={handleDiscardDraft}
                 className={`min-h-10 px-4 rounded-xl text-xs font-semibold border cursor-pointer ${
-                  isDark ? 'bg-[#151c19] border-gray-700 text-gray-200' : 'bg-white border-gray-300 text-gray-800'
+                  isDark
+                    ? 'bg-[#151c19] border-gray-700 text-gray-200'
+                    : 'bg-white border-gray-300 text-gray-800'
                 }`}
               >
                 Discard
@@ -740,7 +769,6 @@ function ScheduleContent() {
           </section>
         )}
 
-        {/* 4-Card Summary Row */}
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div
             className={`rounded-2xl p-4 border ${
@@ -799,7 +827,6 @@ function ScheduleContent() {
           </div>
         </section>
 
-        {/* Where Your Plan Goes */}
         {categoryBreakdown.length > 0 && (
           <section className="space-y-2.5">
             <div>
@@ -828,7 +855,6 @@ function ScheduleContent() {
           </section>
         )}
 
-        {/* Period Cards OR Matrix */}
         {computedPeriods.length === 0 ? (
           <div
             className={`rounded-3xl p-8 text-center text-xs text-gray-500 border space-y-3 ${
@@ -940,7 +966,6 @@ function ScheduleContent() {
           </section>
         )}
 
-        {/* Double-Confirm Delete */}
         {!isViewingDraft && activeSchedule && (
           <div className="pt-2 flex justify-end">
             {!confirmDelete ? (
@@ -974,7 +999,6 @@ function ScheduleContent() {
         )}
       </main>
 
-      {/* Intake / Builder Bottom Sheet */}
       {showBuilder && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
           <form
@@ -1014,9 +1038,10 @@ function ScheduleContent() {
                   inputMode="decimal"
                   min="10"
                   step="10"
+                  placeholder="1700"
                   value={incomeInput}
                   onChange={(e) => setIncomeInput(e.target.value)}
-                  className="w-full min-h-11 rounded-xl px-3 border bg-transparent tabular-nums"
+                  className="w-full min-h-11 rounded-xl px-3 border bg-transparent tabular-nums placeholder:text-gray-400"
                 />
               </label>
             </div>
@@ -1057,7 +1082,6 @@ function ScheduleContent() {
         </div>
       )}
 
-      {/* Period Edit Bottom Sheet */}
       {editingPeriod && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
           <div
@@ -1081,12 +1105,12 @@ function ScheduleContent() {
 
             <div className="space-y-2">
               {draftAllocations.map((alloc, i) => (
-                <label
+                <div
                   key={alloc.category}
-                  className="flex items-center justify-between gap-3 rounded-xl p-2.5 border border-gray-500/20"
+                  className="flex items-center justify-between gap-2 rounded-xl p-2.5 border border-gray-500/20"
                 >
-                  <span className="text-xs font-semibold">{alloc.category}</span>
-                  <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold truncate">{alloc.category}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-xs text-gray-500">{symbol}</span>
                     <input
                       type="number"
@@ -1104,8 +1128,18 @@ function ScheduleContent() {
                       }}
                       className="w-24 min-h-10 rounded-lg px-2.5 border bg-transparent text-right text-sm font-bold tabular-nums"
                     />
+                    {draftAllocations.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCategoryFromSheet(alloc.category)}
+                        aria-label={`Remove ${alloc.category}`}
+                        className="w-8 h-10 rounded-lg text-xs font-bold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
-                </label>
+                </div>
               ))}
             </div>
 
