@@ -77,6 +77,20 @@ const FALLBACK_COLORS = [
 
 const CACHE_PREFIX = 'froggybank_ribbit_schedules_'
 const DRAFT_STORAGE_KEY = 'froggybank_ribbit_schedule_draft'
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function ensureUuid(value) {
+  const str = String(value || '').trim()
+  if (UUID_RE.test(str)) return str
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
+}
 
 function getCategoryColor(category, index = 0) {
   return CATEGORY_COLORS[category] || FALLBACK_COLORS[index % FALLBACK_COLORS.length]
@@ -100,7 +114,7 @@ function formatShortDate(dateKey) {
 }
 
 function normalizeAllocations(row, fallbackCategories = DEFAULT_CATEGORIES) {
-  if (Array.isArray(row?.allocations) && row.allocations.length > 0) {
+  if (Array.isArray(row?.allocations)) {
     return row.allocations.map((a) => ({
       category: a.category,
       planned: Number(a.planned || 0),
@@ -133,6 +147,7 @@ function normalizeScheduleRecord(row) {
 
   return {
     ...row,
+    id: ensureUuid(row?.id),
     horizon_days: row?.horizon_days === 30 ? 30 : 7,
     incomeBasis,
     selectedCategories,
@@ -230,7 +245,6 @@ function ScheduleContent() {
   const [horizonDays, setHorizonDays] = useState(30)
   const [selectedCategories, setSelectedCategories] = useState(DEFAULT_CATEGORIES)
 
-  // Percentage distribution editor with lock-count cap (keep >= 2 unlocked)
   const [isEditingDistribution, setIsEditingDistribution] = useState(false)
   const [pctDrafts, setPctDrafts] = useState({})
   const [lockedCategories, setLockedCategories] = useState([])
@@ -360,6 +374,7 @@ function ScheduleContent() {
 
         const normalizedDraft = {
           ...parsedDraft,
+          id: ensureUuid(parsedDraft.id),
           horizon_days: h,
           incomeBasis: incomeInMyr,
           selectedCategories: draftCats,
@@ -530,16 +545,25 @@ function ScheduleContent() {
     if (!user?.id) return
     setSaving(true)
 
+    const safeId = ensureUuid(scheduleObj.id)
     const normalizedHorizon = scheduleObj.horizon_days === 30 ? 30 : 7
-    const normalizedCats = scheduleObj.selectedCategories || DEFAULT_CATEGORIES
     const normalizedRows = (scheduleObj.rows || []).map((r, idx) => ({
       ...r,
       id: r.id || `period-${idx}-${r.dateKey}`,
-      allocations: normalizeAllocations(r, normalizedCats),
+      allocations: normalizeAllocations(
+        r,
+        scheduleObj.selectedCategories || DEFAULT_CATEGORIES
+      ),
     }))
+    const normalizedCats =
+      Array.isArray(scheduleObj.selectedCategories) && scheduleObj.selectedCategories.length > 0
+        ? scheduleObj.selectedCategories
+        : Array.from(
+            new Set(normalizedRows.flatMap((r) => r.allocations.map((a) => a.category)))
+          )
 
     const stateRecord = normalizeScheduleRecord({
-      id: scheduleObj.id,
+      id: safeId,
       user_id: user.id,
       title: scheduleObj.title,
       horizon_days: normalizedHorizon,
@@ -576,7 +600,14 @@ function ScheduleContent() {
     setSaving(false)
 
     if (error) {
-      console.error('Schedule sync failed:', error.message)
+      console.error('ribbit_schedules upsert failed:', {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+        id: dbRecord.id,
+        user_id: dbRecord.user_id,
+      })
       showToast("Couldn't sync right now — saved locally.", 'Offline Mode')
     } else {
       showToast(`${toastPrefix} "${stateRecord.title}".`, 'Schedule Saved')
@@ -714,7 +745,7 @@ function ScheduleContent() {
     const title = pendingDraft.title || `Ribbit ${pendingDraft.horizon_days}-Day Budget`
     await persistSchedule(
       {
-        id: crypto.randomUUID(),
+        id: ensureUuid(pendingDraft.id),
         title,
         horizon_days: pendingDraft.horizon_days === 30 ? 30 : 7,
         currency,
@@ -745,7 +776,7 @@ function ScheduleContent() {
     const rows = buildOutlineRows(horizonDays, totalBase, selectedCategories)
     await persistSchedule(
       {
-        id: crypto.randomUUID(),
+        id: ensureUuid(),
         title: `Ribbit ${horizonDays}-Day Schedule`,
         horizon_days: horizonDays,
         currency,
@@ -786,33 +817,48 @@ function ScheduleContent() {
   }
 
   const handleRemoveCategoryFromSheet = (category) => {
-    setDraftAllocations((prev) =>
-      prev.length > 1 ? prev.filter((item) => item.category !== category) : prev
-    )
+    setDraftAllocations((prev) => prev.filter((item) => item.category !== category))
   }
 
   const handleSavePeriodSheet = async () => {
     if (!activeSchedule || !editingPeriod) return
+
     const nextAllocBase = draftAllocations.map((a) => ({
       category: a.category,
       planned: Number((Math.max(0, parseFloat(a.plannedDisplay) || 0) / rate).toFixed(4)),
     }))
-    const nextCats = draftAllocations.map((a) => a.category)
+    const keptCategorySet = new Set(nextAllocBase.map((a) => a.category))
 
     const updatedRows = activeSchedule.rows.map((r, idx) => {
       const rid = r.id || `period-${idx}-${r.dateKey}`
-      if (rid !== editingPeriod.id && !applyToAllPeriods) return r
+      const isTarget = rid === editingPeriod.id
+      if (!isTarget && !applyToAllPeriods) return r
+
+      const rowAllocations = isTarget
+        ? nextAllocBase
+        : normalizeAllocations(r, activeSchedule.selectedCategories || DEFAULT_CATEGORIES).filter(
+            (a) => keptCategorySet.has(a.category)
+          )
+
       return {
         ...r,
-        allocations: nextAllocBase,
-        planned: Number(nextAllocBase.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+        allocations: rowAllocations,
+        planned: Number(rowAllocations.reduce((s, a) => s + a.planned, 0).toFixed(4)),
       }
     })
+
+    const remainingCats = Array.from(
+      new Set(
+        updatedRows.flatMap((r) =>
+          Array.isArray(r.allocations) ? r.allocations.map((a) => a.category) : []
+        )
+      )
+    )
 
     await persistSchedule(
       {
         ...activeSchedule,
-        selectedCategories: applyToAllPeriods ? nextCats : activeSchedule.selectedCategories,
+        selectedCategories: remainingCats,
         rows: updatedRows,
       },
       'Updated'
@@ -849,10 +895,9 @@ function ScheduleContent() {
   return (
     <div
       className={`min-h-screen pb-28 px-4 pt-6 transition-colors ${
-        isDark ? 'bg-[#111714] text-gray-100' : 'bg-[#f4f6f0] text-[#172814]'
+        isDark ? 'bg-[#101613] text-gray-100' : 'bg-[#f4f6ef] text-[#172814]'
       }`}
     >
-      {/* Consistent In-App Toast (matching page.js) */}
       {toast && (
         <div
           style={{ top: 'calc(env(safe-area-inset-top, 0px) + 16px)' }}
@@ -889,25 +934,42 @@ function ScheduleContent() {
       )}
 
       <main className="max-w-5xl mx-auto space-y-5">
-        <div>
+        <div className="flex items-center justify-between gap-2">
           <Link
             href="/history"
             className={`min-h-10 px-4 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 ${
               isDark
-                ? 'bg-[#1b231f] border-gray-800 text-gray-200'
+                ? 'bg-[#1a221e] border-gray-800 text-gray-200'
                 : 'bg-white border-gray-200 text-gray-800'
             }`}
           >
             <span>←</span>
             <span>History</span>
           </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (pendingDraft) syncBuilderFromDraft(pendingDraft)
+              setShowBuilder(true)
+            }}
+            className="min-h-10 px-4 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            + Schedule
+          </button>
         </div>
 
-        {/* Left: Periods | Matrix, Right: + Schedule */}
-        <div className="flex items-center justify-between gap-2">
+        <header className="flex items-end justify-between gap-3 flex-wrap">
+          <div className="space-y-1">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Your budget plan</h1>
+            <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+              See your income, decide where it goes, and follow your plan week by week.
+            </p>
+          </div>
+
           <div
             className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
-              isDark ? 'bg-[#1b231f] border-gray-800' : 'bg-white border-gray-200'
+              isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
             }`}
           >
             <button
@@ -929,30 +991,14 @@ function ScheduleContent() {
               Matrix
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (pendingDraft) syncBuilderFromDraft(pendingDraft)
-              setShowBuilder(true)
-            }}
-            className="min-h-10 px-4 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer whitespace-nowrap shrink-0"
-          >
-            + Schedule
-          </button>
-        </div>
-
-        <header className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Your budget plan</h1>
-          <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            See your income, decide where it goes, and follow your plan week by week.
-          </p>
         </header>
 
-        {/* Saved schedules */}
+        {/* Section 1: Saved schedules (warm cream tint) */}
         <section
           className={`rounded-3xl p-4 sm:p-5 border space-y-3 ${
-            isDark ? 'bg-[#1b221e] border-emerald-950/80' : 'bg-[#fbfaf4] border-[#e6e8dc]'
+            isDark
+              ? 'bg-[#212018] border-amber-900/40'
+              : 'bg-[#fbf7ea] border-[#ebe2c6]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -965,14 +1011,14 @@ function ScheduleContent() {
                 <button
                   type="button"
                   onClick={() => setShowAllSchedules((prev) => !prev)}
-                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer whitespace-nowrap"
+                  className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 cursor-pointer whitespace-nowrap"
                 >
                   {showAllSchedules ? 'Show less' : `Show all (${filteredSchedules.length})`}
                 </button>
               )}
               <span
                 className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                  isDark ? 'bg-[#121815] text-emerald-300' : 'bg-[#eef4e7] text-emerald-900'
+                  isDark ? 'bg-[#151510] text-amber-300' : 'bg-[#f3ebd0] text-amber-950'
                 }`}
               >
                 {schedules.length} {schedules.length === 1 ? 'plan' : 'plans'}
@@ -1040,11 +1086,11 @@ function ScheduleContent() {
                     className={`text-left rounded-2xl p-3.5 border transition cursor-pointer ${
                       isSelected
                         ? isDark
-                          ? 'bg-[#24332b] border-[#a8e64d]'
+                          ? 'bg-[#25342b] border-[#a8e64d]'
                           : 'bg-[#f4fae3] border-[#a8e64d]'
                         : isDark
-                        ? 'bg-[#141a17] border-gray-800 hover:border-gray-700'
-                        : 'bg-white border-gray-200 hover:border-gray-300'
+                        ? 'bg-[#161a17] border-gray-800 hover:border-gray-700'
+                        : 'bg-white border-gray-200/90 hover:border-gray-300'
                     }`}
                   >
                     <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
@@ -1100,13 +1146,13 @@ function ScheduleContent() {
           </section>
         )}
 
-        {/* KPI summary */}
+        {/* Section 2: KPI summary (sage green tint) */}
         <section
           className={`rounded-3xl p-4 border grid grid-cols-2 sm:grid-cols-4 gap-3 ${
-            isDark ? 'bg-[#17221d] border-emerald-900/50' : 'bg-[#edf4ec] border-[#d7e5d6]'
+            isDark ? 'bg-[#16231d] border-emerald-900/50' : 'bg-[#eaf4ec] border-[#cfe2d4]'
           }`}
         >
-          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1e2a24]' : 'bg-white/90'}`}>
+          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
             <p className="text-xs font-semibold text-gray-500">Income</p>
             <p className="text-xl font-extrabold tabular-nums mt-1">
               {totals.income > 0 ? formatMoney(symbol, totals.income, 0) : 'Not set'}
@@ -1116,7 +1162,7 @@ function ScheduleContent() {
             </p>
           </div>
 
-          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1e2a24]' : 'bg-white/90'}`}>
+          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
             <p className="text-xs font-semibold text-gray-500">Planned</p>
             <p className="text-xl font-extrabold tabular-nums mt-1">
               {formatMoney(symbol, totals.planned, 0)}
@@ -1126,7 +1172,7 @@ function ScheduleContent() {
             </p>
           </div>
 
-          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1e2a24]' : 'bg-white/90'}`}>
+          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
             <p className="text-xs font-semibold text-gray-500">Spent</p>
             <p className="text-xl font-extrabold tabular-nums mt-1">
               {formatMoney(symbol, totals.actual, 0)}
@@ -1136,7 +1182,7 @@ function ScheduleContent() {
             </p>
           </div>
 
-          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1e2a24]' : 'bg-white/90'}`}>
+          <div className={`rounded-2xl p-3.5 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
             <p className="text-xs font-semibold text-gray-500">Remaining</p>
             <p className="text-xl font-extrabold tabular-nums mt-1">
               {formatMoney(symbol, totals.remaining, 0)}
@@ -1145,11 +1191,11 @@ function ScheduleContent() {
           </div>
         </section>
 
-        {/* Where your plan goes */}
+        {/* Section 3: Where your plan goes (cool slate-blue tint) */}
         {categoryBreakdown.length > 0 && (
           <section
             className={`rounded-3xl p-4 sm:p-5 border space-y-3.5 ${
-              isDark ? 'bg-[#182024] border-slate-800' : 'bg-[#f1f5f7] border-[#dce4e8]'
+              isDark ? 'bg-[#161f26] border-sky-950/70' : 'bg-[#edf4f8] border-[#d3e3ec]'
             }`}
           >
             <div className="flex items-start justify-between gap-2">
@@ -1213,7 +1259,7 @@ function ScheduleContent() {
                     <div
                       key={item.category}
                       className={`rounded-2xl p-3.5 border ${
-                        isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200/80'
+                        isDark ? 'bg-[#1c262b] border-gray-800' : 'bg-white border-gray-200/80'
                       }`}
                     >
                       <div className="flex items-center gap-1.5">
@@ -1251,7 +1297,7 @@ function ScheduleContent() {
                       <div
                         key={item.category}
                         className={`rounded-2xl p-3 border space-y-2 ${
-                          isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200'
+                          isDark ? 'bg-[#1c262b] border-gray-800' : 'bg-white border-gray-200'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
@@ -1328,7 +1374,7 @@ function ScheduleContent() {
           </section>
         )}
 
-        {/* Matrix or Periods */}
+        {/* Section 4: Matrix or Periods (soft lavender-lilac tint) */}
         {computedPeriods.length === 0 ? (
           <div
             className={`rounded-3xl p-8 text-center text-xs text-gray-500 border space-y-3 ${
@@ -1348,7 +1394,7 @@ function ScheduleContent() {
           <section
             ref={matrixSectionRef}
             className={`scroll-mt-20 rounded-3xl p-4 sm:p-5 border space-y-2.5 ${
-              isDark ? 'bg-[#19231d] border-emerald-900/60' : 'bg-[#f3f8ec] border-[#dce8cf]'
+              isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
             }`}
           >
             <div>
@@ -1361,7 +1407,7 @@ function ScheduleContent() {
 
             <div
               className={`rounded-3xl border overflow-x-auto ${
-                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200/90'
+                isDark ? 'bg-[#181920] border-gray-800' : 'bg-white border-gray-200/90'
               }`}
             >
               <table className="w-full text-left border-collapse">
@@ -1375,7 +1421,7 @@ function ScheduleContent() {
                   >
                     <th
                       className={`py-3.5 px-4 min-w-[136px] whitespace-nowrap sticky left-0 z-20 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.10)] ${
-                        isDark ? 'bg-[#1e2723]' : 'bg-white'
+                        isDark ? 'bg-[#181920]' : 'bg-white'
                       }`}
                     >
                       Category
@@ -1409,7 +1455,7 @@ function ScheduleContent() {
                       <tr key={cat}>
                         <td
                           className={`py-3.5 px-4 min-w-[136px] font-bold whitespace-nowrap sticky left-0 z-10 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.10)] ${
-                            isDark ? 'bg-[#1e2723]' : 'bg-white'
+                            isDark ? 'bg-[#181920]' : 'bg-white'
                           }`}
                         >
                           <span className="inline-flex items-center gap-2">
@@ -1446,7 +1492,7 @@ function ScheduleContent() {
         ) : (
           <section
             className={`rounded-3xl p-4 sm:p-5 border space-y-3 ${
-              isDark ? 'bg-[#1b1f24] border-slate-800' : 'bg-[#f7f7fa] border-[#e3e4eb]'
+              isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
             }`}
           >
             <div>
@@ -1469,7 +1515,7 @@ function ScheduleContent() {
                   onClick={() => openPeriodSheet(period)}
                   className={`w-full text-left rounded-2xl p-4 border transition cursor-pointer space-y-3 ${
                     isDark
-                      ? 'bg-[#151b18] border-gray-800 hover:border-gray-700'
+                      ? 'bg-[#15181d] border-gray-800 hover:border-gray-700'
                       : 'bg-white border-gray-200/80 hover:border-gray-300'
                   }`}
                 >
@@ -1551,12 +1597,12 @@ function ScheduleContent() {
         )}
       </main>
 
-      {/* Builder Bottom Sheet (safe-area + Android nav-bar clearance) */}
+      {/* Builder Bottom Sheet */}
       {showBuilder && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
           <form
             onSubmit={handleGenerateFromIntake}
-            className={`w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+68px)] sm:pb-5 space-y-4 ${
+            className={`w-full max-w-lg max-h-[82vh] overflow-y-auto rounded-t-3xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+96px)] sm:pb-6 space-y-4 ${
               isDark ? 'bg-[#1a221e] text-gray-100' : 'bg-white text-gray-900'
             }`}
           >
@@ -1635,11 +1681,11 @@ function ScheduleContent() {
         </div>
       )}
 
-      {/* Period View Details / Editor Sheet (category color swatches + safe-area clearance) */}
+      {/* Period View Details / Editor Sheet */}
       {editingPeriod && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
           <div
-            className={`w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+68px)] sm:pb-5 space-y-3.5 ${
+            className={`w-full max-w-lg max-h-[82vh] overflow-y-auto rounded-t-3xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+96px)] sm:pb-6 space-y-3.5 ${
               isDark ? 'bg-[#1a221e] text-gray-100' : 'bg-white text-gray-900'
             }`}
           >
@@ -1688,16 +1734,14 @@ function ScheduleContent() {
                       }}
                       className="w-24 min-h-10 rounded-lg px-2.5 border bg-transparent text-right text-sm font-bold tabular-nums"
                     />
-                    {draftAllocations.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCategoryFromSheet(alloc.category)}
-                        aria-label={`Remove ${alloc.category}`}
-                        className="w-8 h-10 rounded-lg text-xs font-bold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        ✕
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCategoryFromSheet(alloc.category)}
+                      aria-label={`Remove ${alloc.category}`}
+                      className="w-8 h-10 rounded-lg text-xs font-bold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      ✕
+                    </button>
                   </div>
                 </div>
               ))}
@@ -1763,7 +1807,7 @@ function ScheduleContent() {
 
 export default function RibbitSchedulePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#f4f6f0]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-[#f4f6ef]" />}>
       <ScheduleContent />
     </Suspense>
   )
