@@ -1412,42 +1412,40 @@ export default function Home() {
             </div>
           </Link>
 
-          <Link
+                    <Link
             href={`/ribbit/schedule?currency=${encodeURIComponent(currency)}`}
             className="block group"
           >
             <div
-              className={`px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-2.5 transition-all ${
+              className={`px-3.5 py-3 rounded-3xl border shadow-sm flex items-center justify-between gap-2 transition-all ${
                 isDark
                   ? 'bg-[#1a2621] border-emerald-900/50 text-white hover:bg-[#21312a]'
                   : 'bg-[#eef6ea] border-[#d3e4cc] text-[#1c2a23] hover:bg-[#e4f0de]'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
-                  className={`w-9 h-9 rounded-2xl flex items-center justify-center text-base shrink-0 shadow-2xs ${
+                  className={`w-8 h-8 rounded-2xl flex items-center justify-center text-sm shrink-0 shadow-2xs ${
                     isDark ? 'bg-[#121a16] text-[#c4f24b]' : 'bg-white text-emerald-700'
                   }`}
                 >
                   🗓️
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <p className="text-xs font-bold tracking-tight whitespace-nowrap">
-                      Budget Schedule
-                    </p>
-                    <span
-                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
-                        isDark
-                          ? 'text-[#c4f24b] bg-[#c4f24b]/15'
-                          : 'text-[#3f6212] bg-[#c4f24b]/35'
-                      }`}
-                    >
-                      Planner
-                    </span>
-                  </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs font-bold tracking-tight whitespace-nowrap">
+                    Budget Schedule
+                  </p>
+                  <span
+                    className={`inline-block text-[9px] font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap ${
+                      isDark
+                        ? 'text-[#c4f24b] bg-[#c4f24b]/15'
+                        : 'text-[#3f6212] bg-[#c4f24b]/35'
+                    }`}
+                  >
+                    Planner
+                  </span>
                   <p
-                    className={`text-[11px] mt-0.5 truncate font-medium ${
+                    className={`text-[10px] whitespace-nowrap font-medium ${
                       isDark ? 'text-gray-300' : 'text-gray-600'
                     }`}
                   >
@@ -1457,7 +1455,7 @@ export default function Home() {
               </div>
 
               <span
-                className={`inline-flex text-[11px] font-bold px-3 py-2 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                className={`inline-flex text-[11px] font-bold px-2.5 py-1.5 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap shrink-0 transition-transform group-hover:translate-x-0.5 ${
                   isDark
                     ? 'bg-[#23352c] border-emerald-800/70 text-[#c4f24b]'
                     : 'bg-white border-[#c8dcb8] text-[#1a2e05]'
