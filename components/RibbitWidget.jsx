@@ -62,7 +62,7 @@ const DEFAULT_WELCOME_CHIPS = [
 ]
 
 const WELCOME_TEXT =
-  "Ribbit! 🐸 Hey there, I'm Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with (for FroggyBank)."
+  "Ribbit! 🐸 Hey there, I'm Ribbit—your FroggyBank AI buddy. Chat with me anytime, type /ribbit for commands, tap a Quick FAQ, or end feedback with ***(for FroggyBank)***."
 
 function renderRibbitText(text = '') {
   if (!text) return null
@@ -932,7 +932,7 @@ export default function RibbitWidget({
                 : 'bg-[#f8faf5] border-emerald-100 text-gray-900'
             }`}
           >
-            {/* Header (restored original title & subtitle) */}
+            {/* Header */}
             <div
               style={{
                 paddingTop: isFullScreen
@@ -986,7 +986,7 @@ export default function RibbitWidget({
               </div>
             </div>
 
-            {/* Quick FAQ Bar (original labels + More/Hide toggle) */}
+            {/* Quick FAQ Bar */}
             <div
               className={`shrink-0 px-2.5 py-1.5 border-b ${
                 isDark ? 'border-gray-800 bg-[#1a221e]' : 'border-gray-100 bg-[#fbfcf9]'
@@ -1067,7 +1067,8 @@ export default function RibbitWidget({
 
               {messages.map((msg) => {
                 const chipsHidden = Boolean(hiddenChipsByMsg[msg.id])
-                const hasChips = msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0
+                const hasChips =
+                  msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0
 
                 return (
                   <div
@@ -1091,16 +1092,16 @@ export default function RibbitWidget({
                     >
                       {msg.role === 'ribbit' ? renderRibbitText(msg.text) : msg.text}
 
-                      {/* Single-column buttons INSIDE Ribbit's bubble, visible initially, with Hide toggle */}
+                      {/* Single-column buttons inside Ribbit's bubble, no divider, auto width */}
                       {hasChips && !chipsHidden && (
-                        <div className="mt-2 pt-1.5 border-t border-emerald-100/80 dark:border-emerald-900/60 flex flex-col gap-1">
+                        <div className="mt-2 flex flex-col items-start gap-1">
                           {msg.chips.slice(0, 6).map((chip) => (
                             <button
                               key={`${msg.id}-${chip.label}`}
                               type="button"
                               disabled={loadingChat || sendingEmail}
                               onClick={() => handleChipAction(chip)}
-                              className={`w-full text-left px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer disabled:opacity-50 ${
+                              className={`w-fit max-w-full text-left px-3 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer disabled:opacity-50 ${
                                 isDark
                                   ? 'bg-[#151c19] border-emerald-800/80 text-emerald-300 hover:bg-[#225039]/50'
                                   : 'bg-[#f8faf5] border-emerald-200 text-emerald-900 hover:bg-emerald-50'
