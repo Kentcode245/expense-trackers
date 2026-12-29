@@ -576,6 +576,7 @@ function ScheduleContent() {
     setSaving(false)
 
     if (error) {
+      console.error('Schedule sync failed:', error.message)
       showToast("Couldn't sync right now — saved locally.", 'Offline Mode')
     } else {
       showToast(`${toastPrefix} "${stateRecord.title}".`, 'Schedule Saved')
@@ -713,7 +714,7 @@ function ScheduleContent() {
     const title = pendingDraft.title || `Ribbit ${pendingDraft.horizon_days}-Day Budget`
     await persistSchedule(
       {
-        id: pendingDraft.id || crypto.randomUUID(),
+        id: crypto.randomUUID(),
         title,
         horizon_days: pendingDraft.horizon_days === 30 ? 30 : 7,
         currency,
