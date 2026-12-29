@@ -1,9 +1,21 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
-import { isDisengageOrAckMessage } from '@/lib/ribbitDisengage'
 
 const RIBBIT_AVATAR = '/frog_logo_512.png'
+
+const DISENGAGE_OR_ACK_EXACT_PATTERN =
+  /^(?:no\s*thanks|no\s*thank\s*you|nope|nah|i'?m\s*good|all\s*good|never\s*mind|nvm|bye|goodbye|later|stop|nothing\s*else|that'?s\s*all|ok|okay|k|kk|cool|got\s*it|noted|alright|aight|sounds\s*good|sure|nice|great|awesome|thanks|thank\s*you|ty|thx)[.!?]*$/i
+
+const DISENGAGE_OR_ACK_PREFIX_PATTERN =
+  /^(?:ok(?:ay)?|cool|got\s*it|noted|alright|sounds\s*good|sure|nice|great|awesome|thanks|thank\s*you|ty|thx|no\s*thanks)\b/i
+
+function isDisengageOrAckMessage(text = '') {
+  const trimmed = String(text || '').trim()
+  if (!trimmed) return false
+  if (DISENGAGE_OR_ACK_EXACT_PATTERN.test(trimmed)) return true
+  return trimmed.length <= 28 && DISENGAGE_OR_ACK_PREFIX_PATTERN.test(trimmed)
+}
 
 const TX_CATEGORIES = [
   'Food & drink',
