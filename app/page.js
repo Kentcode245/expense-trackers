@@ -1417,13 +1417,13 @@ export default function Home() {
             className="block group"
           >
             <div
-              className={`px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 transition-all ${
+              className={`px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-2.5 transition-all ${
                 isDark
                   ? 'bg-[#1a2621] border-emerald-900/50 text-white hover:bg-[#21312a]'
                   : 'bg-[#eef6ea] border-[#d3e4cc] text-[#1c2a23] hover:bg-[#e4f0de]'
               }`}
             >
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   className={`w-9 h-9 rounded-2xl flex items-center justify-center text-base shrink-0 shadow-2xs ${
                     isDark ? 'bg-[#121a16] text-[#c4f24b]' : 'bg-white text-emerald-700'
@@ -1432,10 +1432,12 @@ export default function Home() {
                   🗓️
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-bold tracking-tight">Budget Schedule</p>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <p className="text-xs font-bold tracking-tight whitespace-nowrap">
+                      Budget Schedule
+                    </p>
                     <span
-                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md ${
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
                         isDark
                           ? 'text-[#c4f24b] bg-[#c4f24b]/15'
                           : 'text-[#3f6212] bg-[#c4f24b]/35'
@@ -1449,7 +1451,7 @@ export default function Home() {
                       isDark ? 'text-gray-300' : 'text-gray-600'
                     }`}
                   >
-                    Plan daily &amp; weekly category allocations
+                    Daily &amp; weekly limits
                   </p>
                 </div>
               </div>

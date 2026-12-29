@@ -972,38 +972,39 @@ function ScheduleContent() {
         </div>
 
         <header className="flex items-end justify-between gap-3 flex-wrap">
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Your budget plan</h1>
-            <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-              See your income, decide where it goes, and follow your plan week by week.
-            </p>
-          </div>
+  <div className="space-y-0.5">
+    <h1 className="text-lg sm:text-xl font-bold tracking-tight">Your budget plan</h1>
+    <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+      Track daily &amp; weekly limits across periods.
+    </p>
+  </div>
 
-          <div
-            className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
-              isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('schedule')}
-              className={`px-3.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
-                viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
-              }`}
-            >
-              Periods
-            </button>
-            <button
-              type="button"
-              onClick={handleSelectMatrixView}
-              className={`px-3.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
-                viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
-              }`}
-            >
-              Matrix
-            </button>
-          </div>
-        </header>
+  <div
+    className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
+      isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
+    }`}
+  >
+    <button
+      type="button"
+      onClick={() => setViewMode('schedule')}
+      className={`px-3.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+        viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+      }`}
+    >
+      Periods
+    </button>
+    <button
+      type="button"
+      onClick={handleSelectMatrixView}
+      className={`px-3.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+        viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+      }`}
+    >
+      Matrix
+    </button>
+  </div>
+</header>
+
 
         {/* Section 1: Saved schedules (warm cream tint) */}
         <section
