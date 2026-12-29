@@ -726,7 +726,6 @@ function ScheduleContent() {
     setPctDrafts(next)
   }
 
-  // 仅按每个周期原本存在的类别重新分配百分比，绝不把已移除的类别加回来
   const handleSaveDistribution = async () => {
     if (!activeSchedule || totals.planned <= 0) return
 
@@ -779,7 +778,8 @@ function ScheduleContent() {
     if (isViewingDraft) {
       const updatedDraft = {
         ...pendingDraft,
-        selectedCategories: remainingCats.length > 0 ? remainingCats : activeSchedule.selectedCategories,
+        selectedCategories:
+          remainingCats.length > 0 ? remainingCats : activeSchedule.selectedCategories,
         rows: updatedRows,
       }
       setPendingDraft(updatedDraft)
@@ -940,7 +940,6 @@ function ScheduleContent() {
       return r
     })
 
-    // 将移除的预算均分到其他周期（仅在不勾选“应用到所有周期”时）
     if (removedFromPeriod && !applyToAllPeriods && removedFromPeriod.amountBase > 0) {
       const donorIndices = updatedRows
         .map((r, idx) => ({ r, idx }))
@@ -1001,9 +1000,7 @@ function ScheduleContent() {
           selectedCategories: remainingCats,
           rows: updatedRows,
         },
-        removedFromPeriod && !applyToAllPeriods
-          ? 'Redistributed & updated'
-          : 'Updated'
+        removedFromPeriod && !applyToAllPeriods ? 'Redistributed & updated' : 'Updated'
       )
     }
 
@@ -1144,7 +1141,7 @@ function ScheduleContent() {
           </div>
         </header>
 
-        {/* Saved schedules (Draft-first + 1 selected/recent card) */}
+        {/* Saved schedules */}
         <section
           className={`rounded-3xl p-4 border space-y-3 ${
             isDark ? 'bg-[#212018] border-amber-900/40' : 'bg-[#fbf7ea] border-[#ebe2c6]'
@@ -1539,8 +1536,10 @@ function ScheduleContent() {
                     }`}
                   >
                     <th
-                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 ${
-                        isDark ? 'bg-[#181920]' : 'bg-white'
+                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 border-r ${
+                        isDark
+                          ? 'bg-[#141d19] border-gray-800/90 text-gray-300'
+                          : 'bg-[#f1f5ec] border-gray-200/70 text-gray-700'
                       }`}
                     >
                       Category
@@ -1569,8 +1568,10 @@ function ScheduleContent() {
                     return (
                       <tr key={cat}>
                         <td
-                          className={`py-3 px-3.5 min-w-[128px] font-bold whitespace-nowrap sticky left-0 z-10 ${
-                            isDark ? 'bg-[#181920]' : 'bg-white'
+                          className={`py-3 px-3.5 min-w-[128px] font-bold whitespace-nowrap sticky left-0 z-10 border-r ${
+                            isDark
+                              ? 'bg-[#141d19] border-gray-800/90 text-gray-100'
+                              : 'bg-[#f1f5ec] border-gray-200/70 text-[#1c2a23]'
                           }`}
                         >
                           <span className="inline-flex items-center gap-2">
@@ -1598,6 +1599,39 @@ function ScheduleContent() {
                     )
                   })}
                 </tbody>
+                <tfoot>
+                  <tr
+                    className={`border-t-2 text-xs font-extrabold ${
+                      isDark
+                        ? 'border-emerald-800/70 bg-[#1c2d24] text-[#d9f99d]'
+                        : 'border-[#bdd6a1] bg-[#e4f1d4] text-[#172814]'
+                    }`}
+                  >
+                    <td
+                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 border-r ${
+                        isDark
+                          ? 'bg-[#1c2d24] border-emerald-800/70 text-[#d9f99d]'
+                          : 'bg-[#e4f1d4] border-[#bdd6a1] text-[#172814]'
+                      }`}
+                    >
+                      Total
+                    </td>
+                    {computedPeriods.map((p) => {
+                      const periodSum = p.allocations.reduce(
+                        (sum, a) => sum + Number(a.plannedDisplay || 0),
+                        0
+                      )
+                      return (
+                        <td key={p.id} className="py-3 px-3 tabular-nums whitespace-nowrap">
+                          {formatMoney(symbol, periodSum, 0)}
+                        </td>
+                      )
+                    })}
+                    <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                      {formatMoney(symbol, totals.planned, 0)}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </section>
