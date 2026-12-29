@@ -37,6 +37,25 @@ const EXPENSE_CATEGORIES = [
   'Other',
 ]
 
+const DEFAULT_SCHEDULE_CATEGORIES = [
+  'Food & drink',
+  'Transport',
+  'Groceries',
+  'Savings Goals',
+]
+
+const CATEGORY_WEIGHTS = {
+  'Food & drink': 0.45,
+  Transport: 0.25,
+  Groceries: 0.2,
+  'Savings Goals': 0.1,
+  Housing: 0.35,
+  Sports: 0.1,
+  Utilities: 0.15,
+  Entertainment: 0.1,
+  Other: 0.1,
+}
+
 const INCOME_CATEGORIES = ['Income']
 
 const FAQ_ITEMS = [
@@ -95,8 +114,8 @@ const WELCOME_TEXT =
 
 const RIBBIT_COMMANDS_TEXT = `Ribbit! 🐸 Available commands:
 - /ribbit — Show this command list
-- /schedule7d — Open 7-day weekly budget schedule draft
-- /schedule30d — Open 30-day monthly budget schedule draft`
+- /schedule7d — Start 7-day weekly budget schedule setup
+- /schedule30d — Start 30-day monthly budget schedule setup`
 
 function toLocalDateKey(dateObj) {
   const y = dateObj.getFullYear()
@@ -105,44 +124,71 @@ function toLocalDateKey(dateObj) {
   return `${y}-${m}-${d}`
 }
 
-function buildScheduleDraft(horizonDays = 7, spendingSummary = null) {
-  const buckets = [
-    { category: 'Food & drink', weight: 0.45 },
-    { category: 'Transport', weight: 0.25 },
-    { category: 'Groceries', weight: 0.2 },
-    { category: 'Savings Goals', weight: 0.1 },
-  ]
-  const baseTotal =
-    spendingSummary?.totalSpent && Number(spendingSummary.totalSpent) > 0
-      ? Number(spendingSummary.totalSpent)
-      : horizonDays === 30
-      ? 1200
-      : 350
-  const start = new Date()
-  const count = horizonDays === 30 ? 4 : 7
+function formatShortDate(dateKey) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number)
+  if (!y || !m || !d) return dateKey
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+}
 
-  const rows = Array.from({ length: count }, (_, idx) => {
-    const bucket = buckets[idx % buckets.length]
-    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate())
-    d.setDate(d.getDate() + (horizonDays === 30 ? idx * 7 : idx))
-    const dateKey = toLocalDateKey(d)
-    const period =
-      horizonDays === 30 ? `Week ${idx + 1} (${dateKey})` : `Day ${idx + 1} (${dateKey})`
-    const planned = Number(((baseTotal / count) * (bucket.weight * buckets.length)).toFixed(4))
+function buildScheduleDraftFromIntake({
+  horizonDays = 7,
+  categories = DEFAULT_SCHEDULE_CATEGORIES,
+  incomeAmount = 350,
+}) {
+  const horizon = horizonDays === 30 ? 30 : 7
+  const activeCats =
+    Array.isArray(categories) && categories.length > 0
+      ? categories
+      : DEFAULT_SCHEDULE_CATEGORIES
+  const totalBudget = Math.max(10, Number(incomeAmount) || (horizon === 30 ? 1200 : 350))
+  const weightSum =
+    activeCats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
+
+  const isMonthly = horizon === 30
+  const periodCount = isMonthly ? 4 : 7
+  const start = new Date()
+  const baseStart = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+
+  const rows = Array.from({ length: periodCount }, (_, idx) => {
+    const startDate = new Date(baseStart)
+    startDate.setDate(baseStart.getDate() + (isMonthly ? idx * 7 : idx))
+    const endDate = new Date(startDate)
+    endDate.setDate(startDate.getDate() + (isMonthly ? 6 : 0))
+
+    const dateKey = toLocalDateKey(startDate)
+    const endKey = toLocalDateKey(endDate)
+    const periodBudget = totalBudget / periodCount
+
+    const allocations = activeCats.map((category) => ({
+      category,
+      planned: Number(
+        ((periodBudget * (CATEGORY_WEIGHTS[category] || 0.15)) / weightSum).toFixed(4)
+      ),
+    }))
+
     return {
-      id: `row-${idx}-${dateKey}`,
+      id: `period-${idx}-${dateKey}`,
       dateKey,
-      period,
-      category: bucket.category,
-      planned,
+      endKey,
+      periodLabel: isMonthly ? `Week ${idx + 1}` : `Day ${idx + 1}`,
+      rangeLabel: isMonthly
+        ? `${formatShortDate(dateKey)} – ${formatShortDate(endKey)}`
+        : formatShortDate(dateKey),
+      allocations,
       manualActual: null,
     }
   })
 
   return {
-    id: `draft-${horizonDays}d-${Date.now()}`,
-    title: `Ribbit ${horizonDays}-Day Budget Outline`,
-    horizon_days: horizonDays === 30 ? 30 : 7,
+    id: `draft-${horizon}d-${Date.now()}`,
+    title: `Ribbit ${horizon}-Day Budget Outline`,
+    horizon_days: horizon,
+    incomeBasis: totalBudget,
+    selectedCategories: activeCats,
     rows,
   }
 }
@@ -216,6 +262,7 @@ export default function RibbitWidget({
   const [creatingGoalMsgId, setCreatingGoalMsgId] = useState(null)
   const [txDrafts, setTxDrafts] = useState({})
   const [loggingTxMsgId, setLoggingTxMsgId] = useState(null)
+  const [scheduleDrafts, setScheduleDrafts] = useState({})
   const [userCoords, setUserCoords] = useState(null)
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
@@ -265,6 +312,7 @@ export default function RibbitWidget({
       setCasualCount(0)
       setCanEscalate(false)
       setHiddenChipsByMsg({})
+      setScheduleDrafts({})
       setMessages([
         {
           id: 'welcome',
@@ -409,13 +457,116 @@ export default function RibbitWidget({
     setIsFullScreen(false)
   }
 
-  const openSchedulePage = (horizonDays = 7) => {
+  // Starts the 3-step intake card inside Ribbit chat instead of jumping directly
+  const startScheduleIntake = (horizonDays = 7) => {
+    const horizon = horizonDays === 30 ? 30 : 7
+    const msgId = `sched-intake-${Date.now()}`
+    const defaultIncome =
+      spendingSummary?.totalSpent && Number(spendingSummary.totalSpent) > 0
+        ? String(Math.round(Number(spendingSummary.totalSpent)))
+        : horizon === 30
+        ? '1500'
+        : '350'
+
+    setScheduleDrafts((prev) => ({
+      ...prev,
+      [msgId]: {
+        step: 'categories', // 'categories' | 'income' | 'confirm'
+        horizonDays: horizon,
+        categories: [...DEFAULT_SCHEDULE_CATEGORIES],
+        income: defaultIncome,
+        error: '',
+      },
+    }))
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: msgId,
+        role: 'ribbit',
+        text: `Ribbit! 🐸 Let's build your **${horizon}-day budget schedule**. First, tick the expense categories you want in every day/week (defaults are already checked—feel free to uncheck any):`,
+        scheduleIntake: {
+          horizonDays: horizon,
+          state: 'active',
+        },
+      },
+    ])
+  }
+
+  const updateScheduleDraft = (msgId, patch) => {
+    setScheduleDrafts((prev) => {
+      const current = prev[msgId] || {
+        step: 'categories',
+        horizonDays: 7,
+        categories: [...DEFAULT_SCHEDULE_CATEGORIES],
+        income: '350',
+        error: '',
+      }
+      return { ...prev, [msgId]: { ...current, ...patch } }
+    })
+  }
+
+  const toggleScheduleCategory = (msgId, cat) => {
+    setScheduleDrafts((prev) => {
+      const current = prev[msgId] || {
+        step: 'categories',
+        horizonDays: 7,
+        categories: [...DEFAULT_SCHEDULE_CATEGORIES],
+        income: '350',
+        error: '',
+      }
+      const exists = current.categories.includes(cat)
+      const nextCats = exists
+        ? current.categories.filter((c) => c !== cat)
+        : [...current.categories, cat]
+      return {
+        ...prev,
+        [msgId]: { ...current, categories: nextCats, error: '' },
+      }
+    })
+  }
+
+  const handleConfirmScheduleCategories = (msgId) => {
+    const draft = scheduleDrafts[msgId]
+    if (!draft || !draft.categories?.length) {
+      updateScheduleDraft(msgId, { error: 'Tick at least one expense category.' })
+      return
+    }
+    updateScheduleDraft(msgId, { step: 'income', error: '' })
+  }
+
+  const handleConfirmScheduleIncome = (msgId) => {
+    const draft = scheduleDrafts[msgId]
+    const num = parseFloat(draft?.income)
+    if (!Number.isFinite(num) || num <= 0) {
+      updateScheduleDraft(msgId, { error: 'Enter a valid income/budget amount greater than 0.' })
+      return
+    }
+    updateScheduleDraft(msgId, { step: 'confirm', error: '' })
+  }
+
+  const handleCreateScheduleFromDraft = (msgId) => {
+    const draft = scheduleDrafts[msgId]
+    if (!draft) return
+    const payload = buildScheduleDraftFromIntake({
+      horizonDays: draft.horizonDays,
+      categories: draft.categories,
+      incomeAmount: parseFloat(draft.income) || 350,
+    })
+
     if (typeof window !== 'undefined') {
       try {
-        const draft = buildScheduleDraft(horizonDays, spendingSummary)
-        sessionStorage.setItem(SCHEDULE_DRAFT_KEY, JSON.stringify(draft))
+        sessionStorage.setItem(SCHEDULE_DRAFT_KEY, JSON.stringify(payload))
       } catch {}
     }
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.scheduleIntake
+          ? { ...m, scheduleIntake: { ...m.scheduleIntake, state: 'created' } }
+          : m
+      )
+    )
     setIsOpen(false)
     setIsFullScreen(false)
     router.push(`/ribbit/schedule?currency=${encodeURIComponent(currency)}`)
@@ -538,11 +689,11 @@ export default function RibbitWidget({
       return
     }
     if (chip.prompt === '__OPEN_SCHEDULE_7D__') {
-      openSchedulePage(7)
+      startScheduleIntake(7)
       return
     }
     if (chip.prompt === '__OPEN_SCHEDULE_30D__') {
-      openSchedulePage(30)
+      startScheduleIntake(30)
       return
     }
     if (chip.prompt === '__PIN_PROMPT__') {
@@ -591,11 +742,11 @@ export default function RibbitWidget({
       return
     }
     if (trimmed === '__OPEN_SCHEDULE_7D__') {
-      openSchedulePage(7)
+      startScheduleIntake(7)
       return
     }
     if (trimmed === '__OPEN_SCHEDULE_30D__') {
-      openSchedulePage(30)
+      startScheduleIntake(30)
       return
     }
     if (trimmed === '__PIN_PROMPT__') {
@@ -625,11 +776,11 @@ export default function RibbitWidget({
     if (scheduleMatch) {
       const suffix = (scheduleMatch[1] || '').trim().toLowerCase()
       if (suffix === '7d') {
-        openSchedulePage(7)
+        startScheduleIntake(7)
         return
       }
       if (suffix === '30d') {
-        openSchedulePage(30)
+        startScheduleIntake(30)
         return
       }
       const now = Date.now()
@@ -1289,6 +1440,7 @@ export default function RibbitWidget({
                 const chipsHidden = Boolean(hiddenChipsByMsg[msg.id])
                 const hasChips =
                   msg.role === 'ribbit' && Array.isArray(msg.chips) && msg.chips.length > 0
+                const schedDraft = msg.scheduleIntake ? scheduleDrafts[msg.id] : null
 
                 return (
                   <div
@@ -1373,6 +1525,157 @@ export default function RibbitWidget({
                         msg.text
                       )}
                     </div>
+
+                    {/* 3-Step Schedule Intake Card */}
+                    {msg.role === 'ribbit' && msg.scheduleIntake && schedDraft && (
+                      <div
+                        className={`mt-1 w-full max-w-[95%] rounded-2xl p-2.5 border space-y-2 ${
+                          isDark
+                            ? 'bg-[#1b2420] border-emerald-900/70'
+                            : 'bg-white border-emerald-200'
+                        }`}
+                      >
+                        {msg.scheduleIntake.state === 'created' ? (
+                          <p className="text-[11px] font-semibold text-emerald-500">
+                            Opened {schedDraft.horizonDays}-day schedule builder ✅
+                          </p>
+                        ) : schedDraft.step === 'categories' ? (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold uppercase text-emerald-500">
+                                Step 1 · Expense Categories
+                              </span>
+                              <span className="text-[10px] text-gray-400">
+                                {schedDraft.categories.length} selected
+                              </span>
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              {EXPENSE_CATEGORIES.map((cat) => {
+                                const checked = schedDraft.categories.includes(cat)
+                                return (
+                                  <label
+                                    key={cat}
+                                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium cursor-pointer ${
+                                      checked
+                                        ? isDark
+                                          ? 'bg-[#223029] border-emerald-700 text-emerald-200'
+                                          : 'bg-[#f1f7ec] border-emerald-300 text-[#172814]'
+                                        : isDark
+                                        ? 'bg-[#151c19] border-gray-800 text-gray-400'
+                                        : 'bg-[#fbfcf9] border-gray-200 text-gray-600'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleScheduleCategory(msg.id, cat)}
+                                      className="w-3.5 h-3.5 accent-[#a8e64d]"
+                                    />
+                                    <span className="flex-1">{cat}</span>
+                                  </label>
+                                )
+                              })}
+                            </div>
+
+                            {schedDraft.error && (
+                              <p className="text-[10.5px] text-rose-400">{schedDraft.error}</p>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmScheduleCategories(msg.id)}
+                              className="w-full py-1.5 rounded-xl text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                            >
+                              Next: Enter Income / Budget
+                            </button>
+                          </>
+                        ) : schedDraft.step === 'income' ? (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold uppercase text-emerald-500">
+                                Step 2 · Income / Budget
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateScheduleDraft(msg.id, { step: 'categories' })}
+                                className="text-[10px] text-gray-400 cursor-pointer"
+                              >
+                                ← Categories
+                              </button>
+                            </div>
+
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="1"
+                              step="10"
+                              placeholder={`Income / budget (${currency})`}
+                              value={schedDraft.income}
+                              onChange={(e) =>
+                                updateScheduleDraft(msg.id, {
+                                  income: e.target.value,
+                                  error: '',
+                                })
+                              }
+                              className="w-full rounded-xl px-2.5 py-1.5 text-xs border bg-transparent tabular-nums"
+                            />
+
+                            {schedDraft.error && (
+                              <p className="text-[10.5px] text-rose-400">{schedDraft.error}</p>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmScheduleIncome(msg.id)}
+                              className="w-full py-1.5 rounded-xl text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                            >
+                              Confirm Details
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold uppercase text-emerald-500">
+                                Step 3 · Confirm Outline
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateScheduleDraft(msg.id, { step: 'income' })}
+                                className="text-[10px] text-gray-400 cursor-pointer"
+                              >
+                                ← Edit income
+                              </button>
+                            </div>
+
+                            <div className="text-[11px] space-y-0.5">
+                              <p>
+                                <span className="text-gray-400">Horizon:</span>{' '}
+                                <strong>{schedDraft.horizonDays} days</strong>
+                              </p>
+                              <p>
+                                <span className="text-gray-400">Income / Budget:</span>{' '}
+                                <strong>
+                                  {currency} {Number(schedDraft.income || 0).toFixed(2)}
+                                </strong>
+                              </p>
+                              <p>
+                                <span className="text-gray-400">Categories:</span>{' '}
+                                <strong>{schedDraft.categories.join(', ')}</strong>
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleCreateScheduleFromDraft(msg.id)}
+                              className="w-full py-2 rounded-xl text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                            >
+                              Create Schedule
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
 
                     {msg.role === 'ribbit' && msg.txAction && (
                       <div
