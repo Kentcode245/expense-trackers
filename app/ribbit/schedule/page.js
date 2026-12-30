@@ -564,6 +564,24 @@ function ScheduleContent() {
     return { onTrack, pending, over }
   }, [computedPeriods])
 
+  const todayKey = useMemo(() => toLocalDateKey(new Date()), [])
+
+  const todayPeriod = useMemo(() => {
+    if (computedPeriods.length === 0) return null
+    const isMonthly = activeSchedule?.horizon_days === 30
+    const now = new Date()
+
+    const exact = computedPeriods.find((p) => {
+      if (!isMonthly) return p.dateKey === todayKey
+      const start = parseDateKey(p.dateKey)
+      if (!start) return false
+      const end = new Date(start)
+      end.setDate(start.getDate() + 7)
+      return now >= start && now < end
+    })
+    return exact || null
+  }, [computedPeriods, activeSchedule?.horizon_days, todayKey])
+
   const categoryBreakdown = useMemo(() => {
     const map = new Map()
     for (const p of computedPeriods) {
@@ -594,6 +612,37 @@ function ScheduleContent() {
         : 0
     return { planned, actual, remaining: planned - actual, income }
   }, [computedPeriods, activeSchedule, rate])
+
+  const perPeriodPlanned =
+    computedPeriods.length > 0 ? totals.planned / computedPeriods.length : 0
+
+  const todayBudgetSummary = useMemo(() => {
+    if (todayPeriod) {
+      const isOver = todayPeriod.remainingDisplay < 0
+      return {
+        label: isOver
+          ? `${formatMoney(symbol, Math.abs(todayPeriod.remainingDisplay), 0)} over`
+          : `${formatMoney(symbol, todayPeriod.remainingDisplay, 0)} left`,
+        sub: `${todayPeriod.periodLabel} · ${formatMoney(symbol, todayPeriod.actualDisplay, 0)} / ${formatMoney(symbol, todayPeriod.plannedDisplay, 0)}`,
+        isOver,
+        period: todayPeriod,
+      }
+    }
+    if (perPeriodPlanned > 0) {
+      return {
+        label: `${formatMoney(symbol, perPeriodPlanned, 0)} left`,
+        sub: activeSchedule?.horizon_days === 30 ? 'Weekly allowance' : 'Daily allowance',
+        isOver: false,
+        period: null,
+      }
+    }
+    return {
+      label: 'No plan',
+      sub: 'Tap + Schedule',
+      isOver: false,
+      period: null,
+    }
+  }, [todayPeriod, perPeriodPlanned, symbol, activeSchedule?.horizon_days])
 
   const persistSchedule = async (scheduleObj, toastPrefix = 'Saved') => {
     if (!user?.id) return
@@ -1062,9 +1111,6 @@ function ScheduleContent() {
     )
   }
 
-  const perPeriodPlanned =
-    computedPeriods.length > 0 ? totals.planned / computedPeriods.length : 0
-
   return (
     <div
       className={`min-h-screen pb-28 px-3.5 sm:px-4 pt-12 transition-colors ${
@@ -1141,29 +1187,60 @@ function ScheduleContent() {
             </p>
           </div>
 
-          <div
-            className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
-              isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
-            }`}
-          >
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Mobile-visible Today budget left pill */}
             <button
               type="button"
-              onClick={() => setViewMode('schedule')}
-              className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
-                viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+              onClick={() => {
+                if (todayBudgetSummary.period) {
+                  setViewMode('schedule')
+                  openPeriodSheet(todayBudgetSummary.period)
+                } else {
+                  setShowBuilder(true)
+                }
+              }}
+              className={`px-3 py-1.5 rounded-xl border text-left cursor-pointer whitespace-nowrap ${
+                todayBudgetSummary.isOver
+                  ? isDark
+                    ? 'bg-rose-950/60 border-rose-500/50 text-rose-200'
+                    : 'bg-rose-50 border-rose-300 text-rose-700'
+                  : isDark
+                  ? 'bg-[#17281f] border-emerald-500/40 text-emerald-200'
+                  : 'bg-[#eef8ea] border-emerald-300 text-emerald-900'
               }`}
             >
-              Periods
+              <span className="text-[10px] font-bold uppercase tracking-wide opacity-80 mr-1">
+                Today
+              </span>
+              <span className="text-xs font-extrabold tabular-nums">
+                {todayBudgetSummary.label}
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={handleSelectMatrixView}
-              className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
-                viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+
+            <div
+              className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
+                isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
               }`}
             >
-              Matrix
-            </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('schedule')}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+                  viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+                }`}
+              >
+                Periods
+              </button>
+              <button
+                type="button"
+                onClick={handleSelectMatrixView}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+                  viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+                }`}
+              >
+                Matrix
+              </button>
+            </div>
           </div>
         </header>
 
@@ -1323,11 +1400,17 @@ function ScheduleContent() {
           </div>
 
           <div className={`rounded-2xl p-3 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
-            <p className="text-xs font-semibold text-gray-500">Remaining</p>
-            <p className="text-lg sm:text-xl font-extrabold tabular-nums mt-0.5">
-              {formatMoney(symbol, totals.remaining, 0)}
+            <p className="text-xs font-semibold text-gray-500">Today left</p>
+            <p
+              className={`text-lg sm:text-xl font-extrabold tabular-nums mt-0.5 ${
+                todayBudgetSummary.isOver ? 'text-rose-600 dark:text-rose-400' : ''
+              }`}
+            >
+              {todayBudgetSummary.label}
             </p>
-            <p className="text-[11px] text-gray-500 mt-0.5">Of planned</p>
+            <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+              {todayBudgetSummary.sub}
+            </p>
           </div>
         </section>
 
@@ -1667,14 +1750,25 @@ function ScheduleContent() {
               isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
             }`}
           >
-            <div>
-              <h2 className="text-sm sm:text-base font-bold">
-                {activeSchedule?.horizon_days === 30 ? 'Weekly plan' : 'Daily plan'}
-              </h2>
-              <p className="text-xs text-gray-500">
-                {formatMoney(symbol, perPeriodPlanned, 0)} planned each{' '}
-                {activeSchedule?.horizon_days === 30 ? 'week' : 'day'}
-              </p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold">
+                  {activeSchedule?.horizon_days === 30 ? 'Weekly plan' : 'Daily plan'}
+                </h2>
+                <p className="text-xs text-gray-500">
+                  {formatMoney(symbol, perPeriodPlanned, 0)} planned each{' '}
+                  {activeSchedule?.horizon_days === 30 ? 'week' : 'day'}
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
+                  todayBudgetSummary.isOver
+                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                    : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                }`}
+              >
+                Today: {todayBudgetSummary.label}
+              </span>
             </div>
 
             {/* Status summary strip */}
@@ -1703,6 +1797,7 @@ function ScheduleContent() {
               const periodTotal = period.plannedDisplay || 1
               const isOver = period.remainingDisplay < 0
               const isOnTrack = period.actualDisplay > 0 && !isOver
+              const isToday = period.id === todayPeriod?.id
               const spentPct = Math.min(100, Math.round((period.actualDisplay / periodTotal) * 100))
 
               const cardTone = isOver
@@ -1726,7 +1821,14 @@ function ScheduleContent() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold leading-tight">{period.periodLabel}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-bold leading-tight">{period.periodLabel}</p>
+                        {isToday && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-[#c4f24b] text-[#172814]">
+                            Today
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">
                         {period.rangeLabel}
                       </p>
