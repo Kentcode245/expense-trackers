@@ -223,10 +223,24 @@ function buildOutlineRows(horizonDays = 7, totalBudget = 1700, categories = DEFA
 
 function getStatus(planned, actual) {
   if (actual <= 0) {
-    return { label: 'Pending', tone: 'text-gray-600 bg-gray-100 dark:bg-gray-800 dark:text-gray-300' }
+    return {
+      key: 'pending',
+      label: 'Pending',
+      tone: 'text-gray-600 bg-gray-100 dark:bg-gray-800 dark:text-gray-300',
+    }
   }
-  if (actual > planned) return { label: 'Over', tone: 'text-rose-600 bg-rose-500/10' }
-  return { label: 'On track', tone: 'text-emerald-700 bg-emerald-500/10' }
+  if (actual > planned) {
+    return {
+      key: 'over',
+      label: '▲ Over budget',
+      tone: 'text-rose-700 bg-rose-500/15 dark:text-rose-300',
+    }
+  }
+  return {
+    key: 'on_track',
+    label: '✓ On track',
+    tone: 'text-emerald-800 bg-emerald-500/20 dark:text-emerald-200',
+  }
 }
 
 function formatMoney(symbol, value, decimals = 2) {
@@ -537,6 +551,18 @@ function ScheduleContent() {
       }
     })
   }, [activeSchedule, transactions, rate])
+
+  const statusCounts = useMemo(() => {
+    let onTrack = 0
+    let pending = 0
+    let over = 0
+    for (const p of computedPeriods) {
+      if (p.status.key === 'over') over += 1
+      else if (p.status.key === 'on_track') onTrack += 1
+      else pending += 1
+    }
+    return { onTrack, pending, over }
+  }, [computedPeriods])
 
   const categoryBreakdown = useMemo(() => {
     const map = new Map()
@@ -1651,18 +1677,52 @@ function ScheduleContent() {
               </p>
             </div>
 
+            {/* Status summary strip */}
+            <div
+              className={`rounded-2xl px-3.5 py-2 border text-xs flex items-center gap-1.5 flex-wrap ${
+                isDark
+                  ? 'bg-[#161920] border-gray-800 text-gray-300'
+                  : 'bg-white border-gray-200/80 text-gray-600'
+              }`}
+            >
+              <span className="font-semibold text-gray-500">Status:</span>
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                {statusCounts.onTrack} On Track
+              </span>
+              <span className="text-gray-400">·</span>
+              <span className="font-semibold text-gray-600 dark:text-gray-300">
+                {statusCounts.pending} Pending
+              </span>
+              <span className="text-gray-400">·</span>
+              <span className="font-bold text-rose-600 dark:text-rose-400">
+                {statusCounts.over} Over
+              </span>
+            </div>
+
             {computedPeriods.map((period) => {
               const periodTotal = period.plannedDisplay || 1
+              const isOver = period.remainingDisplay < 0
+              const isOnTrack = period.actualDisplay > 0 && !isOver
+              const spentPct = Math.min(100, Math.round((period.actualDisplay / periodTotal) * 100))
+
+              const cardTone = isOver
+                ? isDark
+                  ? 'bg-rose-950/35 border-rose-500/60 hover:border-rose-400'
+                  : 'bg-rose-50/90 border-rose-300 hover:border-rose-400'
+                : isOnTrack
+                ? isDark
+                  ? 'bg-[#192c22] border-emerald-500/55 hover:border-emerald-400'
+                  : 'bg-[#eef8ea] border-emerald-300 hover:border-emerald-400'
+                : isDark
+                ? 'bg-[#15181d] border-gray-800 hover:border-gray-700'
+                : 'bg-white border-gray-200/80 hover:border-gray-300'
+
               return (
                 <button
                   key={period.id}
                   type="button"
                   onClick={() => openPeriodSheet(period)}
-                  className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer space-y-2.5 ${
-                    isDark
-                      ? 'bg-[#15181d] border-gray-800 hover:border-gray-700'
-                      : 'bg-white border-gray-200/80 hover:border-gray-300'
-                  }`}
+                  className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer space-y-2.5 ${cardTone}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -1672,8 +1732,14 @@ function ScheduleContent() {
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-xs font-bold tabular-nums whitespace-nowrap">
-                        {formatMoney(symbol, period.remainingDisplay, 0)} left
+                      <p
+                        className={`text-xs font-extrabold tabular-nums whitespace-nowrap ${
+                          isOver ? 'text-rose-600 dark:text-rose-400' : ''
+                        }`}
+                      >
+                        {isOver
+                          ? `${formatMoney(symbol, Math.abs(period.remainingDisplay), 0)} Over!`
+                          : `${formatMoney(symbol, period.remainingDisplay, 0)} left`}
                       </p>
                       <span
                         className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${period.status.tone}`}
@@ -1683,28 +1749,52 @@ function ScheduleContent() {
                     </div>
                   </div>
 
-                  <div className="h-2 w-full rounded-full overflow-hidden flex bg-black/5 dark:bg-white/10">
-                    {period.allocations.map((alloc, i) => {
-                      const pct = Math.round((alloc.plannedDisplay / periodTotal) * 100)
-                      return (
-                        <div
-                          key={alloc.category}
-                          style={{
-                            width: `${Math.max(pct, 3)}%`,
-                            backgroundColor: getCategoryColor(alloc.category, i),
-                          }}
-                          className="h-full"
-                        />
-                      )
-                    })}
-                  </div>
+                  {isOver || isOnTrack ? (
+                    <div className="h-2 w-full rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
+                      <div
+                        style={{ width: `${Math.max(spentPct, 8)}%` }}
+                        className={`h-full rounded-full transition-all ${
+                          isOver ? 'bg-rose-500' : 'bg-emerald-500'
+                        }`}
+                      />
+                    </div>
+                  ) : (
+                    <div className="h-2 w-full rounded-full overflow-hidden flex bg-black/5 dark:bg-white/10">
+                      {period.allocations.map((alloc, i) => {
+                        const pct = Math.round((alloc.plannedDisplay / periodTotal) * 100)
+                        return (
+                          <div
+                            key={alloc.category}
+                            style={{
+                              width: `${Math.max(pct, 3)}%`,
+                              backgroundColor: getCategoryColor(alloc.category, i),
+                            }}
+                            className="h-full"
+                          />
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-gray-600 dark:text-gray-300 tabular-nums">
+                    {period.allocations.length}{' '}
+                    {period.allocations.length === 1 ? 'category' : 'categories'} ·{' '}
+                    {formatMoney(symbol, period.actualDisplay, 0)} spent of{' '}
+                    {formatMoney(symbol, period.plannedDisplay, 0)}
+                  </p>
 
                   <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
                     <span className="truncate">
                       {period.allocations.length}{' '}
                       {period.allocations.length === 1 ? 'category' : 'categories'}
                     </span>
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                    <span
+                      className={`font-semibold whitespace-nowrap shrink-0 ${
+                        isOver
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : 'text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
                       View details →
                     </span>
                   </div>
