@@ -182,21 +182,9 @@ function buildLogExpenseUrl(spotName, category) {
   )}&category=${encodeURIComponent(category || 'Food & drink')}`
 }
 
-function notifyAndroidGeofenceTransition(type, placeName, distanceMeters) {
-  if (typeof window === 'undefined') return
-  const bridge = window.AndroidApp
-  if (!bridge || typeof bridge.showNotification !== 'function') return
-  if (window.__frogEmail && bridge.isAccountNotificationsEnabled?.(window.__frogEmail)) return
-  const distText = Number.isFinite(distanceMeters) ? ` (${distanceMeters}m)` : ''
-  const message =
-    type === 'enter'
-      ? `You entered ${placeName}${distText} — tap to log your expense.`
-      : `You left ${placeName}${distText} — tap to log your expenses!`
-  try {
-    bridge.showNotification('FroggyBank 🐸', message)
-  } catch {
-    // Ignore bridge errors in browser
-  }
+function notifyAndroidGeofenceTransition() {
+  // Intentionally empty: ReminderReceiver.kt is the only sender of enter/exit
+  // notifications. Posting from the page too caused duplicates.
 }
 
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -778,16 +766,17 @@ function NearbyPlacesContent() {
   }, [savedPlaces, user?.id, user?.email, placesLoadedFor])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    const bridge = window.AndroidApp
-    if (!bridge || typeof bridge.updateGpsCoords !== 'function') return
-    if (!gpsEnabled || !hasGpsFix) return
+    if (!user?.id) return
+    window.AndroidApp?.setGpsCircleRadius?.(readGpsRadiusPreference(user.id))
+  }, [user?.id, radiusMeters])
+
+  // Cache pins so the next launch can show them immediately
+  useEffect(() => {
+    if (!user?.id || placesLoadedFor !== user.id) return
     try {
-      bridge.updateGpsCoords(Number(coords.lat), Number(coords.lng), Number(radiusMeters))
-    } catch (err) {
-      console.error('Failed to sync GPS coords to AndroidApp:', err)
-    }
-  }, [gpsEnabled, hasGpsFix, coords.lat, coords.lng, radiusMeters])
+      localStorage.setItem(`frog_places_${user.id}`, JSON.stringify(savedPlaces))
+    } catch {}
+  }, [savedPlaces, user?.id, placesLoadedFor])
 
   useEffect(() => {
     latestCoordsRef.current = coords
@@ -1010,21 +999,6 @@ function NearbyPlacesContent() {
     const clean = [150, 300, 500].includes(Number(nextValue)) ? Number(nextValue) : 300
     setRadiusMeters(clean)
     writeGpsRadiusPreference(user?.id, clean)
-    if (
-      typeof window !== 'undefined' &&
-      window.AndroidApp?.updateGpsCoords &&
-      hasGpsFixRef.current
-    ) {
-      try {
-        window.AndroidApp.updateGpsCoords(
-          Number(latestCoordsRef.current.lat),
-          Number(latestCoordsRef.current.lng),
-          clean
-        )
-      } catch {
-        // Ignore bridge errors
-      }
-    }
   }
 
   const closePinDrawer = () => {
@@ -1161,6 +1135,13 @@ function NearbyPlacesContent() {
         setTheme(userTheme)
         setGpsEnabled(readGpsPreference(session.user.id))
         setRadiusMeters(readGpsRadiusPreference(session.user.id))
+        try {
+          const cached = JSON.parse(localStorage.getItem(`frog_places_${session.user.id}`) || '[]')
+          if (cached.length) {
+            savedPlacesRef.current = cached
+            setSavedPlaces(cached)
+          }
+        } catch {}
         fetchSavedPlaces(session.user.id, session.user.email)
       }
     }
@@ -1297,14 +1278,6 @@ function NearbyPlacesContent() {
       writeLastRealGps(latitude, longitude)
       setCoords(nextCoords)
       setHasGpsFix(true)
-
-      if (typeof window !== 'undefined' && window.AndroidApp?.updateGpsCoords) {
-        try {
-          window.AndroidApp.updateGpsCoords(latitude, longitude, Number(radiusMetersRef.current))
-        } catch {
-          // Ignore bridge errors
-        }
-      }
 
       evaluateGeofences(latitude, longitude, radiusMetersRef.current, true)
 
