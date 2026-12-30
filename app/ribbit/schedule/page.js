@@ -1,2357 +1,2081 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
-import { useRouter } from 'next/navigation'
+import { useEffect, useMemo, useRef, useState, Suspense } from 'react'
 import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import RibbitWidget from '@/components/RibbitWidget'
-
-// Native Android WebView bridge helpers (window.AndroidApp @JavascriptInterface)
-function isAndroidBridgeAvailable() {
-  return (
-    typeof window !== 'undefined' &&
-    Boolean(window.AndroidApp) &&
-    typeof window.AndroidApp.showNotification === 'function'
-  )
-}
-
-function hasAccountReminderBridge() {
-  return (
-    typeof window !== 'undefined' &&
-    Boolean(window.AndroidApp) &&
-    typeof window.AndroidApp.setAccountNotificationsEnabled === 'function'
-  )
-}
-
-function triggerNativeNotification(title, message) {
-  if (!isAndroidBridgeAvailable()) return false
-  try {
-    window.AndroidApp.showNotification(String(title), String(message))
-    return true
-  } catch (err) {
-    console.error('Native Android notification failed:', err)
-    return false
-  }
-}
-
-function requestNativeNotificationPermission() {
-  if (
-    typeof window !== 'undefined' &&
-    window.AndroidApp &&
-    typeof window.AndroidApp.requestNotificationPermission === 'function'
-  ) {
-    try {
-      window.AndroidApp.requestNotificationPermission()
-      return true
-    } catch (err) {
-      console.error('Native Android permission request failed:', err)
-    }
-  }
-  return false
-}
-
-// Per-user storage keys so separate accounts don't overwrite each other's settings
-function getAndroidNotifKey(userId) {
-  return userId ? `android_native_notifications_${userId}` : null
-}
-
-function getGpsPrefKey(userId) {
-  return userId ? `gps_enabled_${userId}` : 'gps_enabled_default'
-}
-
-function readGpsPreference(userId) {
-  if (typeof window === 'undefined') return true
-  const raw = localStorage.getItem(getGpsPrefKey(userId))
-  if (raw === null) return true
-  return raw === 'true'
-}
-
-function getThemeKey(userId) {
-  return userId ? `app_theme_${userId}` : 'app_theme'
-}
-
-function getRoleKey(userId) {
-  return userId ? `user_role_status_${userId}` : 'user_role_status_default'
-}
-
-const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
-
-// Goal deadline helper: goals without a deadline are never marked missed
-function isGoalMissed(goal) {
-  if (!goal) return false
-  if (Number(goal.current || 0) >= Number(goal.target || 0)) return false
-  if (!goal.deadline) return false
-  const dueMs = new Date(goal.deadline).getTime()
-  return !Number.isNaN(dueMs) && dueMs < Date.now()
-}
-
-// Distance calculation utility (Haversine formula in meters)
-function getDistanceInMeters(lat1, lon1, lat2, lon2) {
-  const R = 6371e3
-  const dLat = ((lat2 - lat1) * Math.PI) / 180
-  const dLon = ((lon2 - lon1) * Math.PI) / 180
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2)
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-  return R * c
-}
 
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
-export default function Home() {
-  const [user, setUser] = useState(null)
-  const [profile, setProfile] = useState(null)
+const EXCHANGE_RATES = {
+  MYR: 1.0,
+  USD: 0.22,
+  CNY: 1.58,
+  JPY: 34.5,
+  GBP: 0.17,
+  THB: 7.9,
+}
+
+const CURRENCY_SYMBOLS = {
+  MYR: 'RM',
+  USD: '$',
+  CNY: '¥',
+  JPY: '¥',
+  GBP: '£',
+  THB: '฿',
+}
+
+const ALL_CATEGORIES = [
+  'Food & drink',
+  'Groceries',
+  'Transport',
+  'Housing',
+  'Sports',
+  'Utilities',
+  'Entertainment',
+  'Savings Goals',
+  'Other',
+]
+
+const DEFAULT_CATEGORIES = ['Food & drink', 'Transport', 'Groceries', 'Savings Goals']
+
+const CATEGORY_WEIGHTS = {
+  'Food & drink': 0.45,
+  Transport: 0.25,
+  Groceries: 0.2,
+  'Savings Goals': 0.1,
+  Housing: 0.35,
+  Sports: 0.1,
+  Utilities: 0.15,
+  Entertainment: 0.1,
+  Other: 0.1,
+}
+
+const CATEGORY_COLORS = {
+  'Food & drink': '#84cc16',
+  Transport: '#10b981',
+  Groceries: '#0ea5e9',
+  'Savings Goals': '#f59e0b',
+  Housing: '#8b5cf6',
+  Sports: '#ec4899',
+  Utilities: '#14b8a6',
+  Entertainment: '#f97316',
+  Other: '#64748b',
+}
+
+const FALLBACK_COLORS = [
+  '#84cc16',
+  '#10b981',
+  '#0ea5e9',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#f97316',
+  '#64748b',
+]
+
+const CACHE_PREFIX = 'froggybank_ribbit_schedules_'
+const DRAFT_STORAGE_KEY = 'froggybank_ribbit_schedule_draft'
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+function ensureUuid(value) {
+  const str = String(value || '').trim()
+  if (UUID_RE.test(str)) return str
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
+}
+
+function getCategoryColor(category, index = 0) {
+  return CATEGORY_COLORS[category] || FALLBACK_COLORS[index % FALLBACK_COLORS.length]
+}
+
+function toLocalDateKey(dateObj) {
+  const y = dateObj.getFullYear()
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const d = String(dateObj.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseDateKey(dateKey) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number)
+  if (!y || !m || !d) return null
+  return new Date(y, (m || 1) - 1, d || 1)
+}
+
+function formatShortDateEn(dateKey) {
+  const dt = parseDateKey(dateKey)
+  if (!dt) return String(dateKey || '')
+  const day = dt.getDate()
+  const mon = MONTHS_EN[dt.getMonth()] || ''
+  const wd = WEEKDAYS_EN[dt.getDay()] || ''
+  return `${day}${mon} ${wd}`
+}
+
+function formatPeriodRangeEn(row, isMonthly) {
+  const startKey = row?.dateKey
+  if (!startKey) return ''
+  if (!isMonthly) return formatShortDateEn(startKey)
+  const startDt = parseDateKey(startKey)
+  if (!startDt) return String(row?.rangeLabel || startKey)
+  const endDt = row?.endKey
+    ? parseDateKey(row.endKey)
+    : new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate() + 6)
+  const endKey = endDt ? toLocalDateKey(endDt) : startKey
+  return `${formatShortDateEn(startKey)}–${formatShortDateEn(endKey)}`
+}
+
+function normalizeAllocations(row, fallbackCategories = DEFAULT_CATEGORIES) {
+  if (Array.isArray(row?.allocations)) {
+    return row.allocations.map((a) => ({
+      category: a.category,
+      planned: Number(a.planned || 0),
+    }))
+  }
+  const cats = fallbackCategories.length > 0 ? fallbackCategories : DEFAULT_CATEGORIES
+  const totalRowPlanned = Number(row?.planned || 0)
+  const weightSum = cats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
+  return cats.map((category) => ({
+    category,
+    planned: Number(
+      ((totalRowPlanned * (CATEGORY_WEIGHTS[category] || 0.15)) / weightSum).toFixed(4)
+    ),
+  }))
+}
+
+function normalizeScheduleRecord(row) {
+  const selectedCategories =
+    Array.isArray(row?.selected_categories) && row.selected_categories.length > 0
+      ? row.selected_categories
+      : Array.isArray(row?.selectedCategories) && row.selectedCategories.length > 0
+      ? row.selectedCategories
+      : DEFAULT_CATEGORIES
+
+  const rawIncome = row?.income_basis ?? row?.incomeBasis ?? null
+  const incomeBasis =
+    rawIncome !== null && rawIncome !== undefined && Number.isFinite(Number(rawIncome))
+      ? Number(rawIncome)
+      : null
+
+  return {
+    ...row,
+    id: ensureUuid(row?.id),
+    horizon_days: row?.horizon_days === 30 ? 30 : 7,
+    incomeBasis,
+    selectedCategories,
+    rows: Array.isArray(row?.rows)
+      ? row.rows.map((r, idx) => ({
+          ...r,
+          id: r.id || `period-${idx}-${r.dateKey}`,
+          allocations: normalizeAllocations(r, selectedCategories),
+        }))
+      : [],
+  }
+}
+
+function buildOutlineRows(horizonDays = 7, totalBudget = 1700, categories = DEFAULT_CATEGORIES) {
+  const activeCats = categories.length > 0 ? categories : DEFAULT_CATEGORIES
+  const weightSum = activeCats.reduce((s, c) => s + (CATEGORY_WEIGHTS[c] || 0.15), 0) || 1
+  const isMonthly = horizonDays === 30
+  const periodCount = isMonthly ? 4 : 7
+  const start = new Date()
+  const baseStart = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+
+  return Array.from({ length: periodCount }, (_, idx) => {
+    const startDate = new Date(baseStart)
+    startDate.setDate(baseStart.getDate() + (isMonthly ? idx * 7 : idx))
+    const endDate = new Date(startDate)
+    endDate.setDate(startDate.getDate() + (isMonthly ? 6 : 0))
+
+    const dateKey = toLocalDateKey(startDate)
+    const endKey = toLocalDateKey(endDate)
+    const periodBudget = totalBudget / periodCount
+
+    const allocations = activeCats.map((category) => ({
+      category,
+      planned: Number(
+        ((periodBudget * (CATEGORY_WEIGHTS[category] || 0.15)) / weightSum).toFixed(4)
+      ),
+    }))
+
+    return {
+      id: `period-${idx}-${dateKey}`,
+      dateKey,
+      endKey,
+      periodLabel: isMonthly ? `Week ${idx + 1}` : `Day ${idx + 1}`,
+      rangeLabel: isMonthly
+        ? `${formatShortDateEn(dateKey)}–${formatShortDateEn(endKey)}`
+        : formatShortDateEn(dateKey),
+      allocations,
+      manualActual: null,
+    }
+  })
+}
+
+function getStatus(planned, actual) {
+  if (actual <= 0) {
+    return { label: 'Pending', tone: 'text-gray-600 bg-gray-100 dark:bg-gray-800 dark:text-gray-300' }
+  }
+  if (actual > planned) return { label: 'Over', tone: 'text-rose-600 bg-rose-500/10' }
+  return { label: 'On track', tone: 'text-emerald-700 bg-emerald-500/10' }
+}
+
+function formatMoney(symbol, value, decimals = 2) {
+  const num = Number(value || 0)
+  return `${symbol}${num.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`
+}
+
+function ScheduleContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const matrixSectionRef = useRef(null)
+  const planDistributionRef = useRef(null)
+  const toastTimerRef = useRef(null)
 
-  // Profile Review Modal State
-  const [isProfileOpen, setIsProfileOpen] = useState(false)
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [nameInput, setNameInput] = useState('')
-  const [roleStatus, setRoleStatus] = useState('Student')
-  const [savingProfile, setSavingProfile] = useState(false)
+  const currencyParam = (searchParams.get('currency') || 'MYR').toUpperCase()
+  const draftParam = searchParams.get('draft')
+  const currency = EXCHANGE_RATES[currencyParam] ? currencyParam : 'MYR'
+  const rate = EXCHANGE_RATES[currency] || 1
+  const symbol = CURRENCY_SYMBOLS[currency] || 'RM'
 
-  const searchInputRef = useRef(null)
-
-  // Selected transaction for full details modal (opened from search dropdown)
-  const [selectedTransaction, setSelectedTransaction] = useState(null)
-
-  async function fetchProfile(userId) {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .single()
-
-    if (!error && data) {
-      setProfile(data)
-      if (data.role && ROLE_OPTIONS.includes(data.role)) {
-        setRoleStatus(data.role)
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getRoleKey(userId), data.role)
-        }
-      }
-    }
-  }
-
-  useEffect(() => {
-    async function checkUser() {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession()
-      if (!session) {
-        setUser(null)
-        setProfile(null)
-        router.push('/auth')
-      } else {
-        setUser(session.user)
-        fetchProfile(session.user.id)
-      }
-    }
-
-    checkUser()
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        setUser(null)
-        setProfile(null)
-        router.push('/auth')
-      } else {
-        setUser(session.user)
-        fetchProfile(session.user.id)
-      }
-    })
-
-    return () => {
-      authListener.subscription.unsubscribe()
-    }
-  }, [router])
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !user?.id) return
-    const savedRole = localStorage.getItem(getRoleKey(user.id))
-    if (savedRole && ROLE_OPTIONS.includes(savedRole)) {
-      setRoleStatus(savedRole)
-    }
-  }, [user?.id])
-
-  const handleSignOut = async () => {
-    setIsSettingsOpen(false)
-    setIsProfileOpen(false)
-    await supabase.auth.signOut()
-    setUser(null)
-    setProfile(null)
-    router.push('/auth')
-  }
-
-  // All transactions (powers main balance, monthly spending chart & search dropdown)
+  const [user, setUser] = useState(null)
+  const [isDark, setIsDark] = useState(false)
+  const [schedules, setSchedules] = useState([])
+  const [activeScheduleId, setActiveScheduleId] = useState(null)
   const [transactions, setTransactions] = useState([])
+  const [pendingDraft, setPendingDraft] = useState(null)
+  const [viewMode, setViewMode] = useState('schedule')
+  const [showAllSchedules, setShowAllSchedules] = useState(false)
 
-  // Pinned locations for combined search dropdown
-  const [savedPlaces, setSavedPlaces] = useState([])
-  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false)
-  const searchBoxRef = useRef(null)
+  const [showBuilder, setShowBuilder] = useState(false)
+  const [incomeInput, setIncomeInput] = useState('1700')
+  const [horizonDays, setHorizonDays] = useState(30)
+  const [selectedCategories, setSelectedCategories] = useState(DEFAULT_CATEGORIES)
 
-  const [description, setDescription] = useState('')
-  const [amount, setAmount] = useState('')
-  const [type, setType] = useState('expense')
-  const [category, setCategory] = useState('Groceries')
-  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0])
-  const [loading, setLoading] = useState(false)
+  const [isEditingDistribution, setIsEditingDistribution] = useState(false)
+  const [pctDrafts, setPctDrafts] = useState({})
+  const [lockedCategories, setLockedCategories] = useState([])
 
-  // Savings Goals Live State
-  const [goals, setGoals] = useState([])
+  const [editingPeriod, setEditingPeriod] = useState(null)
+  const [draftAllocations, setDraftAllocations] = useState([])
+  const [removedFromPeriod, setRemovedFromPeriod] = useState(null)
+  const [newCategoryName, setNewCategoryName] = useState('Entertainment')
+  const [newCategoryAmount, setNewCategoryAmount] = useState('25')
+  const [applyToAllPeriods, setApplyToAllPeriods] = useState(false)
 
-  // Search State
-  const [searchQuery, setSearchQuery] = useState('')
-
-  // In-App Toast Notification State
+  const [saving, setSaving] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [toast, setToast] = useState(null)
 
-  const showToast = (message, title = 'Success', iconSrc = FROG_TOAST_LOGO) => {
+  const showToast = (message, title = 'Ribbit', iconSrc = FROG_TOAST_LOGO) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ title, message, iconSrc })
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToast(null)
     }, 3000)
   }
 
-  // Settings, Theme & GPS Toggle State â€” Synced per user when logged in
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const [isGpsEnabled, setIsGpsEnabled] = useState(() => readGpsPreference(null))
-  const [isGpsPromptOpen, setIsGpsPromptOpen] = useState(false)
-
-  const [theme, setTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('app_theme') || 'light'
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
-    return 'light'
-  })
+  }, [])
+
+  const scrollToDistribution = () => {
+    requestAnimationFrame(() => {
+      planDistributionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+    })
+  }
+
+  const handleSelectMatrixView = () => {
+    setViewMode('matrix')
+    requestAnimationFrame(() => {
+      matrixSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+    })
+  }
+
+  const clearDraftStorage = () => {
+    try {
+      sessionStorage.removeItem(DRAFT_STORAGE_KEY)
+      localStorage.removeItem(DRAFT_STORAGE_KEY)
+    } catch {}
+    setPendingDraft(null)
+  }
+
+  const syncBuilderFromDraft = (draft) => {
+    if (!draft) return
+    const h = draft.horizon_days === 30 ? 30 : 7
+    setHorizonDays(h)
+
+    const draftCats =
+      Array.isArray(draft.selectedCategories) && draft.selectedCategories.length > 0
+        ? draft.selectedCategories
+        : Array.from(
+            new Set(
+              (draft.rows || []).flatMap((r) =>
+                Array.isArray(r.allocations) ? r.allocations.map((a) => a.category) : []
+              )
+            )
+          )
+    if (draftCats.length > 0) setSelectedCategories(draftCats)
+
+    if (typeof draft.incomeBasis === 'number' && draft.incomeBasis > 0) {
+      setIncomeInput(String(Math.round(draft.incomeBasis * rate)))
+    } else if (Array.isArray(draft.rows) && draft.rows.length > 0) {
+      const totalPlanned = draft.rows.reduce((sum, r) => {
+        const allocs = normalizeAllocations(r, DEFAULT_CATEGORIES)
+        return sum + allocs.reduce((s, a) => s + Number(a.planned || 0), 0)
+      }, 0)
+      if (totalPlanned > 0) setIncomeInput(String(Math.round(totalPlanned * rate)))
+    }
+  }
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    const key = getThemeKey(user?.id)
-    const savedTheme = localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light'
-    setTheme(savedTheme)
-    setIsGpsEnabled(readGpsPreference(user?.id))
-  }, [user?.id])
+    let active = true
 
-  useEffect(() => {
-    const handleStorageChange = () => {
-      const key = getThemeKey(user?.id)
-      setTheme(localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light')
-      setIsGpsEnabled(readGpsPreference(user?.id))
-    }
-    window.addEventListener('storage', handleStorageChange)
-    return () => window.removeEventListener('storage', handleStorageChange)
-  }, [user?.id])
+    async function init() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.push('/auth')
+        return
+      }
+      if (!active) return
 
-  const handleOpenTransactionDetail = (tx) => {
-    setSelectedTransaction(tx)
-  }
+      const uid = session.user.id
+      setUser(session.user)
 
-  const handleCloseTransactionDetail = () => {
-    setSelectedTransaction(null)
-  }
+      const savedTheme =
+        localStorage.getItem(`app_theme_${uid}`) || localStorage.getItem('app_theme') || 'light'
+      setIsDark(savedTheme === 'dark')
 
-  const handleThemeChange = (newTheme) => {
-    setTheme(newTheme)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getThemeKey(user?.id), newTheme)
-      localStorage.setItem('app_theme', newTheme)
-    }
-  }
-
-  const setUserGpsEnabled = (nextEnabled) => {
-    const boolVal = Boolean(nextEnabled)
-    setIsGpsEnabled(boolVal)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getGpsPrefKey(user?.id), String(boolVal))
-      const bridge = window.AndroidApp
-      if (bridge) {
-        const alertTitle = 'FroggyBank'
-        const alertMessage = boolVal
-          ? 'Location access has been enabled.'
-          : 'Location access has been disabled.'
-        try {
-          if (typeof bridge.setGpsEnabledWithAlert === 'function') {
-            bridge.setGpsEnabledWithAlert(boolVal, alertTitle, alertMessage)
-          } else if (typeof bridge.showNotification === 'function') {
-            bridge.showNotification(alertTitle, alertMessage)
-          }
-        } catch (err) {
-          console.error('Failed to send GPS status notification:', err)
+      const cacheKey = `${CACHE_PREFIX}${uid}`
+      let cachedSchedules = []
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]')
+        if (Array.isArray(cached) && cached.length > 0) {
+          cachedSchedules = cached.map(normalizeScheduleRecord)
+          setSchedules(cachedSchedules)
+          setActiveScheduleId(cachedSchedules[0].id)
         }
+      } catch {}
+
+      let parsedDraft = null
+      try {
+        const rawDraft =
+          sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY)
+        if (rawDraft) parsedDraft = JSON.parse(rawDraft)
+      } catch {}
+
+      let hasDraft = false
+      if (parsedDraft?.rows?.length) {
+        hasDraft = true
+        const h = parsedDraft.horizon_days === 30 ? 30 : 7
+        const draftCats =
+          Array.isArray(parsedDraft.selectedCategories) &&
+          parsedDraft.selectedCategories.length > 0
+            ? parsedDraft.selectedCategories
+            : DEFAULT_CATEGORIES
+
+        const draftCurrency = (parsedDraft.currency || currency).toUpperCase()
+        const draftRate = EXCHANGE_RATES[draftCurrency] || 1
+        const rawIncome = Number(parsedDraft.incomeBasis || 0)
+        const incomeInMyr = rawIncome > 0 ? rawIncome / draftRate : 0
+
+        const normalizedDraft = {
+          ...parsedDraft,
+          id: ensureUuid(parsedDraft.id),
+          horizon_days: h,
+          incomeBasis: incomeInMyr,
+          selectedCategories: draftCats,
+          rows: parsedDraft.rows.map((r, idx) => ({
+            ...r,
+            allocations: normalizeAllocations(r, draftCats),
+            periodLabel: r.periodLabel || (h === 30 ? `Week ${idx + 1}` : `Day ${idx + 1}`),
+            rangeLabel: formatPeriodRangeEn(r, h === 30),
+          })),
+        }
+
+        setPendingDraft(normalizedDraft)
+        syncBuilderFromDraft(normalizedDraft)
+        setActiveScheduleId(normalizedDraft.id)
+      }
+
+      const [{ data: schedRows }, { data: txRows }] = await Promise.all([
+        supabase
+          .from('ribbit_schedules')
+          .select('*')
+          .eq('user_id', uid)
+          .order('updated_at', { ascending: false }),
+        supabase
+          .from('transactions')
+          .select('id, amount, type, category, created_at')
+          .eq('user_id', uid)
+          .eq('type', 'expense'),
+      ])
+
+      if (!active) return
+      if (Array.isArray(schedRows) && schedRows.length > 0) {
+        const normalizedRows = schedRows.map(normalizeScheduleRecord)
+        setSchedules(normalizedRows)
+        if (!hasDraft && !draftParam) {
+          setActiveScheduleId((prev) => prev || normalizedRows[0].id)
+        }
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(normalizedRows))
+        } catch {}
+      } else if (cachedSchedules.length === 0 && hasDraft) {
+        setActiveScheduleId(parsedDraft.id)
+      }
+      if (Array.isArray(txRows)) setTransactions(txRows)
+    }
+
+    init()
+    return () => {
+      active = false
+    }
+  }, [router, rate, currency, draftParam])
+
+  const combinedScheduleItems = useMemo(() => {
+    const items = []
+    if (pendingDraft) {
+      items.push({ ...pendingDraft, isDraft: true })
+    }
+    for (const s of schedules) {
+      if (pendingDraft && s.id === pendingDraft.id) continue
+      items.push({ ...s, isDraft: false })
+    }
+    return items
+  }, [pendingDraft, schedules])
+
+  const visibleScheduleItems = useMemo(() => {
+    if (showAllSchedules || combinedScheduleItems.length <= 1) return combinedScheduleItems
+    const selected = combinedScheduleItems.find((s) => s.id === activeScheduleId)
+    return [selected || combinedScheduleItems[0]]
+  }, [combinedScheduleItems, showAllSchedules, activeScheduleId])
+
+  const activeSchedule = useMemo(() => {
+    if (pendingDraft && activeScheduleId === pendingDraft.id) return pendingDraft
+    if (pendingDraft && !activeScheduleId) return pendingDraft
+    return schedules.find((s) => s.id === activeScheduleId) || pendingDraft || schedules[0] || null
+  }, [schedules, activeScheduleId, pendingDraft])
+
+  const isViewingDraft = Boolean(pendingDraft && activeSchedule?.id === pendingDraft.id)
+
+  const computedPeriods = useMemo(() => {
+    if (!activeSchedule?.rows) return []
+    const isMonthly = activeSchedule.horizon_days === 30
+    const fallbackCats = activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+
+    return activeSchedule.rows.map((row, idx) => {
+      const baseAllocations = normalizeAllocations(row, fallbackCats)
+
+      const allocations = baseAllocations.map((alloc) => {
+        const matchedExpense = transactions
+          .filter((tx) => {
+            if (tx.category !== alloc.category) return false
+            const txDate = new Date(tx.created_at)
+            if (Number.isNaN(txDate.getTime())) return false
+            const key = toLocalDateKey(txDate)
+            if (isMonthly) {
+              const start = parseDateKey(row.dateKey)
+              if (!start) return false
+              const end = new Date(start)
+              end.setDate(start.getDate() + 7)
+              return txDate >= start && txDate < end
+            }
+            return key === row.dateKey
+          })
+          .reduce((sum, tx) => sum + Number(tx.amount || 0) * rate, 0)
+
+        const planned = Number(alloc.planned || 0) * rate
+        const actual = Number(matchedExpense.toFixed(2))
+        return {
+          ...alloc,
+          plannedDisplay: planned,
+          actualDisplay: actual,
+          remainingDisplay: planned - actual,
+          status: getStatus(planned, actual),
+        }
+      })
+
+      const plannedTotal = allocations.reduce((s, a) => s + a.plannedDisplay, 0)
+      const actualTotal =
+        typeof row.manualActual === 'number'
+          ? row.manualActual
+          : allocations.reduce((s, a) => s + a.actualDisplay, 0)
+
+      return {
+        ...row,
+        id: row.id || `period-${idx}-${row.dateKey}`,
+        periodLabel: row.periodLabel || (isMonthly ? `Week ${idx + 1}` : `Day ${idx + 1}`),
+        rangeLabel: formatPeriodRangeEn(row, isMonthly),
+        allocations,
+        plannedDisplay: plannedTotal,
+        actualDisplay: actualTotal,
+        remainingDisplay: plannedTotal - actualTotal,
+        status: getStatus(plannedTotal, actualTotal),
+      }
+    })
+  }, [activeSchedule, transactions, rate])
+
+  const categoryBreakdown = useMemo(() => {
+    const map = new Map()
+    for (const p of computedPeriods) {
+      for (const a of p.allocations) {
+        map.set(a.category, (map.get(a.category) || 0) + Number(a.plannedDisplay || 0))
       }
     }
-    if (boolVal && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        () => {},
-        () => {},
-        { enableHighAccuracy: true, timeout: 10000 }
-      )
+    const total = Array.from(map.values()).reduce((s, v) => s + v, 0) || 1
+    return Array.from(map.entries()).map(([category, amount], idx) => ({
+      category,
+      amount,
+      pct: Math.round((amount / total) * 100),
+      color: getCategoryColor(category, idx),
+    }))
+  }, [computedPeriods])
+
+  const activeCategories = useMemo(
+    () => categoryBreakdown.map((c) => c.category),
+    [categoryBreakdown]
+  )
+
+  const totals = useMemo(() => {
+    const planned = computedPeriods.reduce((s, p) => s + p.plannedDisplay, 0)
+    const actual = computedPeriods.reduce((s, p) => s + p.actualDisplay, 0)
+    const income =
+      typeof activeSchedule?.incomeBasis === 'number' && activeSchedule.incomeBasis > 0
+        ? activeSchedule.incomeBasis * rate
+        : 0
+    return { planned, actual, remaining: planned - actual, income }
+  }, [computedPeriods, activeSchedule, rate])
+
+  const persistSchedule = async (scheduleObj, toastPrefix = 'Saved') => {
+    if (!user?.id) return
+    setSaving(true)
+
+    const safeId = ensureUuid(scheduleObj.id)
+    const normalizedHorizon = scheduleObj.horizon_days === 30 ? 30 : 7
+    const normalizedRows = (scheduleObj.rows || []).map((r, idx) => ({
+      ...r,
+      id: r.id || `period-${idx}-${r.dateKey}`,
+      allocations: normalizeAllocations(
+        r,
+        scheduleObj.selectedCategories || DEFAULT_CATEGORIES
+      ),
+    }))
+    const normalizedCats =
+      Array.isArray(scheduleObj.selectedCategories) && scheduleObj.selectedCategories.length > 0
+        ? scheduleObj.selectedCategories
+        : Array.from(
+            new Set(normalizedRows.flatMap((r) => r.allocations.map((a) => a.category)))
+          )
+
+    const stateRecord = normalizeScheduleRecord({
+      id: safeId,
+      user_id: user.id,
+      title: scheduleObj.title,
+      horizon_days: normalizedHorizon,
+      currency: scheduleObj.currency || currency,
+      income_basis: scheduleObj.incomeBasis ?? null,
+      selected_categories: normalizedCats,
+      rows: normalizedRows,
+      updated_at: new Date().toISOString(),
+    })
+
+    const dbRecord = {
+      id: stateRecord.id,
+      user_id: stateRecord.user_id,
+      title: stateRecord.title,
+      horizon_days: stateRecord.horizon_days,
+      currency: stateRecord.currency,
+      income_basis: stateRecord.incomeBasis,
+      selected_categories: stateRecord.selectedCategories,
+      rows: stateRecord.rows,
+      updated_at: stateRecord.updated_at,
+    }
+
+    const cacheKey = `${CACHE_PREFIX}${user.id}`
+    const nextList = [stateRecord, ...schedules.filter((s) => s.id !== stateRecord.id)]
+    setSchedules(nextList)
+    setActiveScheduleId(stateRecord.id)
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(nextList))
+    } catch {}
+
+    const { error } = await supabase
+      .from('ribbit_schedules')
+      .upsert(dbRecord, { onConflict: 'id' })
+    setSaving(false)
+
+    if (error) {
+      showToast("Couldn't sync right now — saved locally.", 'Offline Mode')
+    } else {
+      showToast(`${toastPrefix} "${stateRecord.title}".`, 'Schedule Saved')
     }
   }
 
-  const handleToggleGps = () => {
-    const nextVal = !isGpsEnabled
-    setUserGpsEnabled(nextVal)
-    showToast(
-      nextVal ? 'GPS location tracking turned on.' : 'GPS location tracking turned off.',
-      nextVal ? 'GPS Enabled' : 'GPS Disabled'
+  const startDistributionEditor = () => {
+    const nextDrafts = {}
+    for (const item of categoryBreakdown) {
+      nextDrafts[item.category] = item.pct
+    }
+    setPctDrafts(nextDrafts)
+    setLockedCategories([])
+    setIsEditingDistribution(true)
+  }
+
+  const maxLockableCount = Math.max(0, Object.keys(pctDrafts).length - 2)
+
+  const toggleLockCategory = (cat) => {
+    setLockedCategories((prev) => {
+      if (prev.includes(cat)) return prev.filter((c) => c !== cat)
+      if (prev.length >= maxLockableCount) return prev
+      return [...prev, cat]
+    })
+  }
+
+  const handleAdjustPct = (cat, rawVal) => {
+    const clamped = Math.min(100, Math.max(0, Number(rawVal) || 0))
+    const keys = Object.keys(pctDrafts)
+    const unlockedKeys = keys.filter((k) => k !== cat && !lockedCategories.includes(k))
+
+    setPctDrafts((prev) => {
+      const next = { ...prev, [cat]: clamped }
+      if (unlockedKeys.length === 0) return next
+
+      const lockedSum = keys
+        .filter((k) => k === cat || lockedCategories.includes(k))
+        .reduce((s, k) => s + Math.max(0, Number(next[k]) || 0), 0)
+
+      const remaining = Math.max(0, 100 - lockedSum)
+      const prevUnlockedSum = unlockedKeys.reduce(
+        (s, k) => s + Math.max(0, Number(prev[k]) || 0),
+        0
+      )
+
+      let running = 0
+      unlockedKeys.forEach((k, idx) => {
+        if (idx === unlockedKeys.length - 1) {
+          next[k] = Math.max(0, remaining - running)
+        } else {
+          const share =
+            prevUnlockedSum > 0
+              ? Math.round((Math.max(0, Number(prev[k]) || 0) / prevUnlockedSum) * remaining)
+              : Math.round(remaining / unlockedKeys.length)
+          next[k] = share
+          running += share
+        }
+      })
+      return next
+    })
+  }
+
+  const draftPctSum = useMemo(
+    () =>
+      Object.values(pctDrafts).reduce(
+        (sum, v) => sum + (Number.isFinite(Number(v)) ? Number(v) : 0),
+        0
+      ),
+    [pctDrafts]
+  )
+
+  const handleNormalizePct = () => {
+    const keys = Object.keys(pctDrafts)
+    if (keys.length === 0) return
+    const sum = keys.reduce((s, k) => s + Math.max(0, Number(pctDrafts[k]) || 0), 0)
+    if (sum <= 0) {
+      const equal = Math.floor(100 / keys.length)
+      const next = {}
+      keys.forEach((k, idx) => {
+        next[k] = idx === 0 ? 100 - equal * (keys.length - 1) : equal
+      })
+      setPctDrafts(next)
+      return
+    }
+    let running = 0
+    const next = {}
+    keys.forEach((k, idx) => {
+      if (idx === keys.length - 1) {
+        next[k] = Math.max(0, 100 - running)
+      } else {
+        const val = Math.round((Math.max(0, Number(pctDrafts[k]) || 0) / sum) * 100)
+        next[k] = val
+        running += val
+      }
+    })
+    setPctDrafts(next)
+  }
+
+  const handleSaveDistribution = async () => {
+    if (!activeSchedule || totals.planned <= 0) return
+
+    const updatedRows = activeSchedule.rows.map((r, idx) => {
+      const existingAllocs = normalizeAllocations(
+        r,
+        activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+      )
+      const existingTotalBase = existingAllocs.reduce((s, a) => s + Number(a.planned || 0), 0)
+
+      if (existingAllocs.length === 0 || existingTotalBase <= 0) {
+        return {
+          ...r,
+          id: r.id || `period-${idx}-${r.dateKey}`,
+          allocations: [],
+          planned: 0,
+        }
+      }
+
+      const presentSum = existingAllocs.reduce(
+        (s, a) => s + Math.max(0, Number(pctDrafts[a.category] ?? 0)),
+        0
+      )
+
+      const allocations = existingAllocs.map((a) => {
+        const pct = Math.max(0, Number(pctDrafts[a.category] ?? 0))
+        const share = presentSum > 0 ? pct / presentSum : 1 / existingAllocs.length
+        return {
+          category: a.category,
+          planned: Number((existingTotalBase * share).toFixed(4)),
+        }
+      })
+
+      return {
+        ...r,
+        id: r.id || `period-${idx}-${r.dateKey}`,
+        allocations,
+        planned: Number(allocations.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+      }
+    })
+
+    const remainingCats = Array.from(
+      new Set(
+        updatedRows.flatMap((r) =>
+          Array.isArray(r.allocations) ? r.allocations.map((a) => a.category) : []
+        )
+      )
+    )
+
+    if (isViewingDraft) {
+      const updatedDraft = {
+        ...pendingDraft,
+        selectedCategories:
+          remainingCats.length > 0 ? remainingCats : activeSchedule.selectedCategories,
+        rows: updatedRows,
+      }
+      setPendingDraft(updatedDraft)
+      try {
+        sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updatedDraft))
+      } catch {}
+      showToast('Updated draft distribution.', 'Draft Updated')
+    } else {
+      await persistSchedule(
+        {
+          ...activeSchedule,
+          selectedCategories:
+            remainingCats.length > 0 ? remainingCats : activeSchedule.selectedCategories,
+          rows: updatedRows,
+        },
+        'Updated distribution for'
+      )
+    }
+    setIsEditingDistribution(false)
+    scrollToDistribution()
+  }
+
+  const handleConfirmDraft = async () => {
+    if (!pendingDraft || saving) return
+    const title = pendingDraft.title || `Ribbit ${pendingDraft.horizon_days}-Day Schedule`
+    await persistSchedule(
+      {
+        id: ensureUuid(pendingDraft.id),
+        title,
+        horizon_days: pendingDraft.horizon_days === 30 ? 30 : 7,
+        currency,
+        incomeBasis: pendingDraft.incomeBasis,
+        selectedCategories: pendingDraft.selectedCategories,
+        rows: pendingDraft.rows,
+      },
+      'Saved'
+    )
+    clearDraftStorage()
+  }
+
+  const handleDiscardDraft = () => {
+    clearDraftStorage()
+    if (schedules.length > 0) {
+      setActiveScheduleId(schedules[0].id)
+      showToast('Showing your saved schedule.', 'Draft Discarded')
+    } else {
+      setActiveScheduleId(null)
+      showToast('Set up your plan below.', 'Draft Discarded')
+      setShowBuilder(true)
+    }
+  }
+
+  const handleGenerateFromIntake = async (e) => {
+    e.preventDefault()
+    const totalBase = Math.max(10, parseFloat(incomeInput) || 1700) / rate
+    const rows = buildOutlineRows(horizonDays, totalBase, selectedCategories)
+    const draftObj = normalizeScheduleRecord({
+      id: ensureUuid(),
+      title: `Ribbit ${horizonDays}-Day Schedule`,
+      horizon_days: horizonDays,
+      currency,
+      incomeBasis: totalBase,
+      selectedCategories,
+      rows,
+      updated_at: new Date().toISOString(),
+    })
+    setPendingDraft(draftObj)
+    setActiveScheduleId(draftObj.id)
+    setShowAllSchedules(false)
+    try {
+      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draftObj))
+    } catch {}
+    setShowBuilder(false)
+    showToast('Draft ready — tap Save to keep it.', 'Draft Created')
+  }
+
+  const openPeriodSheet = (period) => {
+    setEditingPeriod(period)
+    setDraftAllocations(
+      period.allocations.map((a) => ({
+        category: a.category,
+        plannedDisplay: a.plannedDisplay.toFixed(2),
+      }))
+    )
+    setRemovedFromPeriod(null)
+    setApplyToAllPeriods(false)
+  }
+
+  const closePeriodSheet = () => {
+    setEditingPeriod(null)
+    setRemovedFromPeriod(null)
+    setApplyToAllPeriods(false)
+  }
+
+  const handleAddCategoryToSheet = () => {
+    const cleanName = newCategoryName.trim()
+    if (!cleanName) return
+    const amt = Math.max(0, parseFloat(newCategoryAmount) || 0).toFixed(2)
+    setDraftAllocations((prev) => {
+      const exists = prev.some((p) => p.category.toLowerCase() === cleanName.toLowerCase())
+      if (exists) {
+        return prev.map((p) =>
+          p.category.toLowerCase() === cleanName.toLowerCase() ? { ...p, plannedDisplay: amt } : p
+        )
+      }
+      return [...prev, { category: cleanName, plannedDisplay: amt }]
+    })
+  }
+
+  const handleRemoveCategoryFromSheet = (category) => {
+    const target = draftAllocations.find((item) => item.category === category)
+    const amountBase = Number(
+      (Math.max(0, parseFloat(target?.plannedDisplay) || 0) / rate).toFixed(4)
+    )
+    setDraftAllocations((prev) => prev.filter((item) => item.category !== category))
+    if (amountBase > 0) {
+      setRemovedFromPeriod((prev) => ({
+        category,
+        amountBase: Number(((prev?.amountBase || 0) + amountBase).toFixed(4)),
+      }))
+    }
+  }
+
+  const handleSavePeriodSheet = async () => {
+    if (!activeSchedule || !editingPeriod) return
+
+    const nextAllocBase = draftAllocations.map((a) => ({
+      category: a.category,
+      planned: Number((Math.max(0, parseFloat(a.plannedDisplay) || 0) / rate).toFixed(4)),
+    }))
+    const keptCategorySet = new Set(nextAllocBase.map((a) => a.category))
+
+    let updatedRows = activeSchedule.rows.map((r, idx) => {
+      const rid = r.id || `period-${idx}-${r.dateKey}`
+      const isTarget = rid === editingPeriod.id
+      const baseAllocs = normalizeAllocations(
+        r,
+        activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+      )
+
+      if (isTarget) {
+        return {
+          ...r,
+          allocations: nextAllocBase,
+          planned: Number(nextAllocBase.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+        }
+      }
+
+      if (applyToAllPeriods) {
+        const filtered = baseAllocs.filter((a) => keptCategorySet.has(a.category))
+        return {
+          ...r,
+          allocations: filtered,
+          planned: Number(filtered.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+        }
+      }
+
+      return r
+    })
+
+    if (removedFromPeriod && !applyToAllPeriods && removedFromPeriod.amountBase > 0) {
+      const donorIndices = updatedRows
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r, idx }) => (r.id || `period-${idx}-${r.dateKey}`) !== editingPeriod.id)
+        .map(({ idx }) => idx)
+
+      if (donorIndices.length > 0) {
+        const perDonorBase = removedFromPeriod.amountBase / donorIndices.length
+        updatedRows = updatedRows.map((r, idx) => {
+          if (!donorIndices.includes(idx)) return r
+          const allocs = normalizeAllocations(
+            r,
+            activeSchedule.selectedCategories || DEFAULT_CATEGORIES
+          )
+          if (allocs.length === 0) return r
+          const perCatBase = perDonorBase / allocs.length
+          const nextAllocs = allocs.map((a) => ({
+            ...a,
+            planned: Number((a.planned + perCatBase).toFixed(4)),
+          }))
+          return {
+            ...r,
+            allocations: nextAllocs,
+            planned: Number(nextAllocs.reduce((s, a) => s + a.planned, 0).toFixed(4)),
+          }
+        })
+      }
+    }
+
+    const remainingCats = Array.from(
+      new Set(
+        updatedRows.flatMap((r) =>
+          Array.isArray(r.allocations) ? r.allocations.map((a) => a.category) : []
+        )
+      )
+    )
+
+    if (isViewingDraft) {
+      const updatedDraft = {
+        ...pendingDraft,
+        selectedCategories: remainingCats,
+        rows: updatedRows,
+      }
+      setPendingDraft(updatedDraft)
+      try {
+        sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updatedDraft))
+      } catch {}
+      showToast(
+        removedFromPeriod && !applyToAllPeriods
+          ? 'Updated draft & redistributed removed budget.'
+          : 'Updated draft period.',
+        'Draft Updated'
+      )
+    } else {
+      await persistSchedule(
+        {
+          ...activeSchedule,
+          selectedCategories: remainingCats,
+          rows: updatedRows,
+        },
+        removedFromPeriod && !applyToAllPeriods ? 'Redistributed & updated' : 'Updated'
+      )
+    }
+
+    setRemovedFromPeriod(null)
+    setEditingPeriod(null)
+  }
+
+  const handleDeleteActiveSchedule = async () => {
+    if (!user?.id || !activeSchedule || saving) return
+    if (isViewingDraft) {
+      handleDiscardDraft()
+      setConfirmDelete(false)
+      return
+    }
+    setSaving(true)
+    const targetId = activeSchedule.id
+    const targetTitle = activeSchedule.title
+    const nextList = schedules.filter((s) => s.id !== targetId)
+    setSchedules(nextList)
+    setActiveScheduleId(nextList[0]?.id || null)
+    setConfirmDelete(false)
+    try {
+      localStorage.setItem(`${CACHE_PREFIX}${user.id}`, JSON.stringify(nextList))
+    } catch {}
+    await supabase.from('ribbit_schedules').delete().eq('id', targetId).eq('user_id', user.id)
+    setSaving(false)
+    showToast(`Deleted "${targetTitle}".`, 'Removed')
+  }
+
+  const toggleCategory = (cat) => {
+    setSelectedCategories((prev) =>
+      prev.includes(cat) ? (prev.length > 1 ? prev.filter((c) => c !== cat) : prev) : [...prev, cat]
     )
   }
 
-  const handleNearbyClick = (e) => {
-    if (!isGpsEnabled) {
-      e.preventDefault()
-      setIsGpsPromptOpen(true)
-    }
-  }
-
-  const displayName = profile?.display_name || user?.email?.split('@')[0] || 'User'
-
-  const openProfileModal = () => {
-    setNameInput(displayName)
-    setIsEditingName(false)
-    setIsProfileOpen(true)
-  }
-
-  const handleSaveDisplayName = async (e) => {
-    e.preventDefault()
-    const trimmed = nameInput.trim()
-    if (!trimmed || !user?.id) return
-
-    setSavingProfile(true)
-    const { data, error } = await supabase
-      .from('profiles')
-      .upsert({ id: user.id, display_name: trimmed }, { onConflict: 'id' })
-      .select()
-      .single()
-
-    if (error) {
-      showToast(error.message || 'Could not update name.', 'Update Failed')
-    } else {
-      setProfile((prev) => ({ ...(prev || {}), ...(data || {}), display_name: trimmed }))
-      setIsEditingName(false)
-      showToast(`Display name updated to ${trimmed}.`, 'Profile Updated')
-    }
-    setSavingProfile(false)
-  }
-
-  const handleSelectRoleStatus = async (nextRole) => {
-    setRoleStatus(nextRole)
-    if (typeof window !== 'undefined' && user?.id) {
-      localStorage.setItem(getRoleKey(user.id), nextRole)
-    }
-
-    if (!user?.id) return
-    const { error } = await supabase
-      .from('profiles')
-      .upsert({ id: user.id, display_name: displayName, role: nextRole }, { onConflict: 'id' })
-
-    if (error) {
-      showToast(`Status set to ${nextRole}.`, 'Status Updated')
-    } else {
-      setProfile((prev) => ({ ...(prev || {}), role: nextRole }))
-      showToast(`Status saved as ${nextRole}.`, 'Status Updated')
-    }
-  }
-
-  const formattedMemberSince = user?.created_at
-    ? `Joined ${new Date(user.created_at).toLocaleDateString('en-US', {
-        month: 'short',
-        year: 'numeric',
-      })}`
-    : 'Member'
-
-  useEffect(() => {
-    const cleanEmail = user?.email?.trim().toLowerCase()
-    if (typeof window === 'undefined' || !window.AndroidApp || !cleanEmail) return
-
-    const resolvedName = (profile?.display_name || cleanEmail.split('@')[0] || 'there').trim()
-
-    try {
-      if (typeof window.AndroidApp.setActiveAccountEmail === 'function') {
-        window.AndroidApp.setActiveAccountEmail(cleanEmail)
-      }
-      if (typeof window.AndroidApp.setActiveAccountName === 'function') {
-        window.AndroidApp.setActiveAccountName(cleanEmail, resolvedName)
-      }
-    } catch (err) {
-      console.error('Failed to sync active account to Android:', err)
-    }
-  }, [user?.email, profile?.display_name])
-
-  const [isPushEnabled, setIsPushEnabled] = useState(false)
-
-  useEffect(() => {
-    async function checkPushStatus() {
-      if (!user?.id) {
-        setIsPushEnabled(false)
-        return
-      }
-
-      if (isAndroidBridgeAvailable()) {
-        const key = getAndroidNotifKey(user.id)
-        const savedAndroidPref = key ? localStorage.getItem(key) : null
-        setIsPushEnabled(savedAndroidPref === 'true')
-        return
-      }
-
-      if ('serviceWorker' in navigator && 'PushManager' in window) {
-        try {
-          const registration = await navigator.serviceWorker.getRegistration()
-          if (registration) {
-            const subscription = await registration.pushManager.getSubscription()
-            const { data } = await supabase
-              .from('push_subscriptions')
-              .select('id')
-              .eq('user_id', user.id)
-              .limit(1)
-            setIsPushEnabled(
-              Boolean(subscription) &&
-                Boolean(data && data.length > 0) &&
-                Notification.permission === 'granted'
-            )
-          } else {
-            setIsPushEnabled(false)
-          }
-        } catch (err) {
-          console.error('Error checking push status:', err)
-          setIsPushEnabled(false)
-        }
-      }
-    }
-
-    if (isSettingsOpen) {
-      checkPushStatus()
-    }
-  }, [isSettingsOpen, user?.id])
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.AndroidApp) return
-    const bridge = window.AndroidApp
-    try {
-      if (!user?.id) {
-        if (typeof bridge.setActiveAccountEmail === 'function') bridge.setActiveAccountEmail('')
-        return
-      }
-      const email = user.email?.trim().toLowerCase()
-      if (!email || typeof bridge.setAccountNotificationsEnabled !== 'function') return
-
-      const saved = localStorage.getItem(getAndroidNotifKey(user.id))
-      if (saved === 'true') bridge.setAccountNotificationsEnabled(email, true)
-      else if (saved === 'false') bridge.setAccountNotificationsEnabled(email, false)
-    } catch (err) {
-      console.error('Failed to sync notification state to Android:', err)
-    }
-  }, [user?.id, user?.email])
-
-  useEffect(() => {
-    let watchId
-    let lastTriggeredPlaceId = null
-
-    async function startGeofenceWatcher() {
-      if (!user?.id || !isGpsEnabled) return
-
-      const { data: places } = await supabase
-        .from('saved_places')
-        .select('*')
-        .eq('user_id', user.id)
-
-      if (!places || places.length === 0) return
-
-      if ('geolocation' in navigator) {
-        watchId = navigator.geolocation.watchPosition(
-          async (position) => {
-            const currentLat = position.coords.latitude
-            const currentLng = position.coords.longitude
-
-            for (const place of places) {
-              const distance = getDistanceInMeters(
-                currentLat,
-                currentLng,
-                place.latitude,
-                place.longitude
-              )
-
-              if (distance <= place.radius_meters && lastTriggeredPlaceId !== place.id) {
-                lastTriggeredPlaceId = place.id
-
-                const geofenceTitle = `FroggyBank Alert: ${place.place_name}`
-                const geofenceBody = `You just entered ${place.place_name}! Tap to log your ${place.category} expense.`
-
-                const key = getAndroidNotifKey(user.id)
-                const nativePref =
-                  key && typeof window !== 'undefined' ? localStorage.getItem(key) : null
-                if (nativePref === 'true') {
-                  triggerNativeNotification(geofenceTitle, geofenceBody)
-                }
-
-                try {
-                  const {
-                    data: { session: pushSession },
-                  } = await supabase.auth.getSession()
-                  await fetch('/api/send-push', {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      Authorization: `Bearer ${pushSession?.access_token || ''}`,
-                    },
-                    body: JSON.stringify({
-                      title: `${geofenceTitle} ðŸ¸ðŸ“`,
-                      body: geofenceBody,
-                    }),
-                  })
-                } catch (pushErr) {
-                  console.error('Geofence web push error:', pushErr)
-                }
-                break
-              }
-            }
-          },
-          (err) => console.error('WatchPosition error:', err),
-          { enableHighAccuracy: true, maximumAge: 30000, timeout: 27000 }
-        )
-      }
-    }
-
-    startGeofenceWatcher()
-
-    return () => {
-      if (watchId) navigator.geolocation.clearWatch(watchId)
-    }
-  }, [user?.id, isGpsEnabled])
-
-  const urlBase64ToUint8Array = (base64String) => {
-    const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
-    const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/')
-    const rawData = window.atob(base64)
-    const outputArray = new Uint8Array(rawData.length)
-    for (let i = 0; i < rawData.length; ++i) {
-      outputArray[i] = rawData.charCodeAt(i)
-    }
-    return outputArray
-  }
-
-  const handleTogglePush = async () => {
-    if (!user?.id) {
-      showToast('Please sign in first to update notifications.', 'Sign In Required')
-      return
-    }
-
-    if (isAndroidBridgeAvailable()) {
-      const key = getAndroidNotifKey(user.id)
-      const cleanEmail = user?.email?.trim().toLowerCase() || null
-
-      if (isPushEnabled) {
-        if (typeof window.AndroidApp.disableNotificationsWithAlert === 'function') {
-          window.AndroidApp.disableNotificationsWithAlert(
-            cleanEmail,
-            'FroggyBank',
-            'Notifications have been disabled.'
-          )
-        } else {
-          triggerNativeNotification('FroggyBank', 'Notifications have been disabled.')
-        }
-        if (key) localStorage.setItem(key, 'false')
-        setIsPushEnabled(false)
-        showToast('Notifications have been disabled.', 'Notifications Disabled')
-      } else {
-        requestNativeNotificationPermission()
-        try {
-          if (cleanEmail && hasAccountReminderBridge()) {
-            window.AndroidApp.setAccountNotificationsEnabled(cleanEmail, true)
-          } else if (typeof window.AndroidApp.setNotificationsEnabled === 'function') {
-            window.AndroidApp.setNotificationsEnabled(true)
-          }
-        } catch (err) {
-          console.error('Failed to enable account notifications in Android:', err)
-        }
-        if (key) localStorage.setItem(key, 'true')
-        setIsPushEnabled(true)
-        triggerNativeNotification('FroggyBank', 'You will now receive notifications.')
-        showToast('You will now receive notifications.', 'Notifications Active')
-      }
-      return
-    }
-
-    if (isPushEnabled) {
-      try {
-        const registration = await navigator.serviceWorker.ready
-        const subscription = await registration.pushManager.getSubscription()
-        if (subscription) {
-          await subscription.unsubscribe()
-        }
-
-        await supabase.from('push_subscriptions').delete().eq('user_id', user.id)
-
-        setIsPushEnabled(false)
-        showToast('Notifications have been disabled.', 'Push Disabled')
-      } catch (err) {
-        console.error('Failed to unsubscribe: ', err)
-        alert('Failed to disable: ' + err.message)
-      }
-    } else {
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        alert('Push messaging is not supported by this browser.')
-        return
-      }
-
-      try {
-        const registration = await navigator.serviceWorker.register('/sw.js')
-
-        const permissionResult = await Notification.requestPermission()
-        if (permissionResult !== 'granted') {
-          alert('Notification permission denied.')
-          return
-        }
-
-        const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
-        if (!vapidPublicKey) {
-          alert('VAPID public key is missing in environment variables.')
-          return
-        }
-
-        const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey)
-
-        const subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: convertedVapidKey,
-        })
-
-        const { error } = await supabase.from('push_subscriptions').insert({
-          user_id: user.id,
-          subscription: subscription,
-        })
-
-        if (error) {
-          console.error('Error saving subscription:', error)
-          alert('Error saving subscription: ' + error.message)
-        } else {
-          setIsPushEnabled(true)
-          showToast('You will now receive notifications.', 'Push Enabled')
-        }
-      } catch (err) {
-        console.error('Failed to subscribe the user: ', err)
-        alert('Failed to subscribe: ' + err.message)
-      }
-    }
-  }
-
-  const [currency, setCurrency] = useState('MYR')
-  const [isCurrencyDropdownOpen, setIsCurrencyDropdownOpen] = useState(false)
-  const dropdownRef = useRef(null)
-
-  useEffect(() => {
-    function handleClickOutside(event) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsCurrencyDropdownOpen(false)
-      }
-      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target)) {
-        setIsSearchDropdownOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
-
-  const blessings = [
-    'Quiet habits build loud financial freedom.',
-    'Count your blessings, not your expenses.',
-    'Small steps lead to big financial freedom.',
-    'May your days be light and your balance bright.',
-    'Every thoughtful choice shapes a wealthier tomorrow.',
-    'Peace of mind starts with clear awareness.',
-    'Every penny saved is a step toward your goals.',
-    'Appreciate what you hold, protect what you earn.',
-  ]
-
-  const [mounted, setMounted] = useState(false)
-  const [blessing, setBlessing] = useState('A little clarity for your everyday.')
-
-  useEffect(() => {
-    setMounted(true)
-    const randomIndex = Math.floor(Math.random() * blessings.length)
-    setBlessing(blessings[randomIndex])
-  }, [])
-
-  const userInitials =
-    displayName
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2) || 'U'
-
-  async function fetchAllTransactions(activeUserId = user?.id) {
-    if (!activeUserId) {
-      setTransactions([])
-      return []
-    }
-
-    const { data, error } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('user_id', activeUserId)
-      .order('created_at', { ascending: false })
-
-    if (error) {
-      console.error('Error fetching transactions:', error)
-      return []
-    }
-
-    const rows = data || []
-    setTransactions(rows)
-    return rows
-  }
-
-  async function fetchSavedPlaces(activeUserId = user?.id) {
-    if (!activeUserId) {
-      setSavedPlaces([])
-      return
-    }
-
-    const { data, error } = await supabase
-      .from('saved_places')
-      .select('*')
-      .eq('user_id', activeUserId)
-
-    if (error) console.error('Error fetching saved places:', error)
-    else setSavedPlaces(data || [])
-  }
-
-  async function fetchGoals(activeUserId = user?.id) {
-    if (!activeUserId) {
-      setGoals([])
-      return
-    }
-
-    const { data, error } = await supabase
-      .from('goals')
-      .select('*')
-      .eq('user_id', activeUserId)
-
-    if (error) console.error('Error fetching goals:', error)
-    else setGoals(data || [])
-  }
-
-  useEffect(() => {
-    if (!user?.id) return
-    fetchAllTransactions(user.id)
-    fetchSavedPlaces(user.id)
-    fetchGoals(user.id)
-  }, [user?.id])
-
-  const handleSearchKeyDown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      setIsSearchDropdownOpen(false)
-      router.push(`/history?currency=${currency}`)
-    }
-  }
-
-  const handleTypeChange = (newType) => {
-    setType(newType)
-    if (newType === 'income') {
-      setCategory('Income')
-    } else {
-      setCategory('Groceries')
-    }
-  }
-
-  async function handleAddTransaction(e) {
-    e.preventDefault()
-    if (!description || !amount || !user) return
-
-    const trimmedDesc = description.trim()
-    const entryCategory = type === 'income' ? 'Income' : category
-
-    setLoading(true)
-    const { error } = await supabase.from('transactions').insert([
-      {
-        user_id: user.id,
-        description: trimmedDesc,
-        amount: parseFloat(amount),
-        type,
-        category: entryCategory,
-        created_at: date ? new Date(date).toISOString() : new Date().toISOString(),
-      },
-    ])
-
-    if (error) {
-      alert('Error adding transaction: ' + error.message)
-    } else {
-      const formattedAmt = `${currentSymbol}${parseFloat(amount).toFixed(2)}`
-      const toastTitle =
-        type === 'income'
-          ? 'New Income Logged'
-          : entryCategory === 'Savings Goals'
-          ? 'Savings Allocated'
-          : 'New Expense Logged'
-
-      showToast(`${trimmedDesc} â€” ${formattedAmt}`, toastTitle)
-
-      setDescription('')
-      setAmount('')
-      await fetchAllTransactions(user.id)
-    }
-    setLoading(false)
-  }
-
-  async function handleDelete(id) {
-    if (!user?.id) return
-    const { error } = await supabase
-      .from('transactions')
-      .delete()
-      .eq('id', id)
-      .eq('user_id', user.id)
-
-    if (error) {
-      alert('Error deleting transaction: ' + error.message)
-    } else {
-      if (selectedTransaction?.id === id) {
-        setSelectedTransaction(null)
-      }
-      showToast('Transaction removed successfully.', 'Removed')
-      await fetchAllTransactions(user.id)
-    }
-  }
-
-  const exchangeRates = {
-    MYR: 1.0,
-    USD: 0.22,
-    CNY: 1.58,
-    JPY: 34.5,
-    GBP: 0.17,
-    THB: 7.9,
-  }
-
-  const currencySymbols = {
-    MYR: 'RM',
-    USD: '$',
-    CNY: 'Â¥',
-    JPY: 'Â¥',
-    GBP: 'Â£',
-    THB: 'à¸¿',
-  }
-
-  const currentRate = exchangeRates[currency] || 1.0
-  const currentSymbol = currencySymbols[currency] || 'RM'
-
-  const trimmedQuery = searchQuery.trim().toLowerCase()
-
-  const combinedSearchOptions = trimmedQuery
-    ? [
-        ...transactions
-          .filter(
-            (t) =>
-              (t.description || '').toLowerCase().includes(trimmedQuery) ||
-              (t.category || '').toLowerCase().includes(trimmedQuery)
-          )
-          .slice(0, 5)
-          .map((t) => ({
-            key: `tx-${t.id}`,
-            kind: 'transaction',
-            title: t.description,
-            meta: `${t.category || 'General'} Â· ${currentSymbol}${Math.abs(
-              Number(t.amount) * currentRate
-            ).toFixed(2)}`,
-            tx: t,
-          })),
-        ...savedPlaces
-          .filter(
-            (p) =>
-              (p.place_name || '').toLowerCase().includes(trimmedQuery) ||
-              (p.category || '').toLowerCase().includes(trimmedQuery)
-          )
-          .slice(0, 5)
-          .map((p) => ({
-            key: `loc-${p.id}`,
-            kind: 'location',
-            title: p.place_name,
-            meta: `Pinned spot Â· ${p.category || 'Saved'} Â· ${p.radius_meters || 60}m`,
-            place: p,
-          })),
-      ]
-    : []
-
-  const totalIncome =
-    transactions
-      .filter((t) => t.type === 'income')
-      .reduce((acc, t) => acc + Number(t.amount), 0) * currentRate
-
-  const totalExpense =
-    transactions
-      .filter((t) => t.type === 'expense')
-      .reduce((acc, t) => acc + Number(t.amount), 0) * currentRate
-
-  const balance = totalIncome - totalExpense
-
-  const rawTotalCurrentSaved = goals.reduce((acc, g) => acc + Number(g.current || 0), 0)
-  const rawTotalTarget = goals.reduce((acc, g) => acc + Number(g.target || 0), 0)
-  const missedGoalCount = goals.filter(isGoalMissed).length
-
-  const totalCurrentSavedScaled = rawTotalCurrentSaved * currentRate
-  const overallPercentage =
-    rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
-  const activeGoalTitles = goals.map((g) => g.title).join(' Â· ') || 'No active goals'
-
-  const getProgressColorHex = (percentage) => {
-    if (percentage < 35) return '#f43f5e'
-    if (percentage < 70) return '#f59e0b'
-    return '#ccf244'
-  }
-
-  const getCategoryIcon = (cat, itemType) => {
-    if (itemType === 'income' || cat === 'Income') return 'ðŸ’¼'
-    switch (cat) {
-      case 'Groceries':
-        return 'ðŸ§º'
-      case 'Food & drink':
-        return 'â˜•'
-      case 'Transport':
-        return 'ðŸš†'
-      case 'Utilities':
-        return 'âš¡'
-      case 'Housing':
-        return 'ðŸ '
-      case 'Entertainment':
-        return 'ðŸŽŸï¸'
-      case 'Savings Goals':
-        return 'ðŸŽ¯'
-      default:
-        return 'ðŸ’¸'
-    }
-  }
-
-  const categoryColors = {
-    Housing: '#6366f1',
-    Utilities: '#f59e0b',
-    Groceries: '#10b981',
-    'Food & drink': '#f43f5e',
-    Transport: '#0ea5e9',
-    Entertainment: '#ec4899',
-    'Savings Goals': '#ccf244',
-    Other: '#a855f7',
-  }
-
-  const expensesList = transactions.filter((t) => t.type === 'expense')
-  const categoryTotals = expensesList.reduce((acc, t) => {
-    const cat = t.category || 'Other'
-    acc[cat] = (acc[cat] || 0) + Number(t.amount) * currentRate
-    return acc
-  }, {})
-
-  const categoryBreakdown = Object.entries(categoryTotals)
-    .map(([catName, amt]) => ({
-      name: catName,
-      amount: amt,
-      percentage: totalExpense > 0 ? (amt / totalExpense) * 100 : 0,
-      color: categoryColors[catName] || '#14b8a6',
-    }))
-    .sort((a, b) => b.amount - a.amount)
-
-  let accumulatedPct = 0
-  const gradientStops = categoryBreakdown.map((item) => {
-    const start = accumulatedPct
-    accumulatedPct += item.percentage
-    return `${item.color} ${start}% ${accumulatedPct}%`
-  })
-  const conicGradientStyle =
-    gradientStops.length > 0
-      ? `conic-gradient(${gradientStops.join(', ')})`
-      : 'conic-gradient(#e5e7eb 0% 100%)'
-
-  const currencyOptions = [
-    { code: 'MYR', country: 'Malaysia', flag: 'MY' },
-    { code: 'USD', country: 'United States', flag: 'US' },
-    { code: 'CNY', country: 'China', flag: 'CN' },
-    { code: 'JPY', country: 'Japan', flag: 'JP' },
-    { code: 'GBP', country: 'United Kingdom', flag: 'GB' },
-    { code: 'THB', country: 'Thailand', flag: 'TH' },
-  ]
-
-  const activeCurrencyMeta = currencyOptions.find((c) => c.code === currency) || currencyOptions[0]
-  const isDark = theme === 'dark'
+  const perPeriodPlanned =
+    computedPeriods.length > 0 ? totals.planned / computedPeriods.length : 0
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
-        isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
+      className={`min-h-screen pb-28 px-3.5 sm:px-4 pt-12 transition-colors ${
+        isDark ? 'bg-[#101613] text-gray-100' : 'bg-[#f4f6ef] text-[#172814]'
       }`}
     >
-      <main className="max-w-md mx-auto px-4 pt-12 space-y-6">
-        {/* Header Section */}
-        <header className="flex justify-between items-start gap-3">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2 truncate">
-              Hi, {mounted ? displayName : 'User'} ðŸ‘‹
-            </h1>
-            <p
-              suppressHydrationWarning={true}
-              className={`text-xs mt-1 leading-relaxed transition-opacity duration-300 ${
-                isDark ? 'text-gray-400' : 'text-gray-500'
-              }`}
-            >
-              {mounted ? blessing : 'A little clarity for your everyday.'}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              className={`w-10 h-10 rounded-full border flex items-center justify-center shadow-sm transition-all duration-200 hover:scale-105 cursor-pointer ${
-                isDark
-                  ? 'bg-[#1e2723] border-gray-700 text-gray-300 hover:bg-[#28342f]'
-                  : 'bg-white border-gray-100 text-gray-600 hover:bg-gray-50'
-              }`}
-              title="FroggyBank Settings"
-              aria-label="Open settings"
-            >
-              <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c-.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={openProfileModal}
-              className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-xs shadow-sm cursor-pointer transition-all hover:scale-105 ${
-                isDark
-                  ? 'bg-[#28342f] text-gray-200 hover:bg-[#32423c]'
-                  : 'bg-[#e8ece5] text-gray-700 hover:bg-[#dde3d9]'
-              }`}
-              title="Profile Review"
-              aria-label="Open profile review"
-            >
-              {mounted ? userInitials : 'U'}
-            </button>
-          </div>
-        </header>
-
-        {/* Instant Search Bar with Integrated Nearby Button & Differentiated Dropdown */}
-        <div ref={searchBoxRef} className="relative">
-          <div
-            className={`relative flex items-center rounded-2xl border shadow-sm transition-all ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 focus-within:border-emerald-600'
-                : 'bg-white border-gray-100 focus-within:border-emerald-500'
-            }`}
-          >
-            <span className="pl-3.5 text-sm shrink-0">ðŸ”</span>
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder="Search transactions or locations..."
-              value={searchQuery}
-              onFocus={() => {
-                if (searchQuery.trim()) setIsSearchDropdownOpen(true)
-              }}
-              onChange={(e) => {
-                const nextVal = e.target.value
-                setSearchQuery(nextVal)
-                setIsSearchDropdownOpen(Boolean(nextVal.trim()))
-              }}
-              onKeyDown={handleSearchKeyDown}
-              className={`w-full min-w-0 px-3 py-3.5 text-xs bg-transparent focus:outline-none ${
-                isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'
-              }`}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('')
-                  setIsSearchDropdownOpen(false)
-                }}
-                className="px-2.5 py-2 text-xs text-gray-400 hover:text-gray-600 cursor-pointer shrink-0"
-                aria-label="Clear search"
-              >
-                âœ•
-              </button>
-            )}
-
-            <div className={`h-5 w-px shrink-0 ${isDark ? 'bg-gray-700' : 'bg-gray-200'}`} />
-
-            <Link
-              href="/nearby"
-              onClick={handleNearbyClick}
-              className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 ${
-                isDark
-                  ? 'text-emerald-400 hover:bg-[#28342f]'
-                  : 'text-emerald-800 hover:bg-gray-50'
-              }`}
-              title="Explore Nearby Places"
-            >
-              <span>ðŸ“</span>
-              <span>Nearby</span>
-            </Link>
-          </div>
-
-          {isSearchDropdownOpen && trimmedQuery && (
-            <div
-              className={`absolute top-full left-0 right-0 mt-2 rounded-2xl border shadow-xl py-1.5 z-40 max-h-72 overflow-y-auto ${
-                isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-              }`}
-            >
-              {combinedSearchOptions.length === 0 ? (
-                <div className="px-3.5 py-3 text-xs text-gray-400">
-                  No matching history or location for &ldquo;{searchQuery.trim()}&rdquo;.
-                </div>
-              ) : (
-                combinedSearchOptions.map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => {
-                      setIsSearchDropdownOpen(false)
-                      if (opt.kind === 'transaction') {
-                        setSearchQuery(opt.title)
-                        handleOpenTransactionDetail(opt.tx)
-                      } else {
-                        const targetUrl = `/nearby?spot=${encodeURIComponent(
-                          opt.place.place_name
-                        )}&category=${encodeURIComponent(opt.place.category || 'Food & drink')}`
-                        if (!isGpsEnabled) {
-                          setIsGpsPromptOpen(true)
-                        } else {
-                          router.push(targetUrl)
-                        }
-                      }
-                    }}
-                    className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
-                      isDark ? 'hover:bg-[#28342f]' : 'hover:bg-gray-50'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                            opt.kind === 'transaction'
-                              ? isDark
-                                ? 'bg-sky-950 text-sky-300'
-                                : 'bg-sky-50 text-sky-700'
-                              : isDark
-                              ? 'bg-lime-950 text-[#ccf244]'
-                              : 'bg-[#ccf244]/50 text-[#1a2e05]'
-                          }`}
-                        >
-                          {opt.kind === 'transaction' ? 'History' : 'Location'}
-                        </span>
-                        <p className="text-xs font-semibold truncate">{opt.title}</p>
-                      </div>
-                      <p className="text-[10px] text-gray-400 mt-0.5 truncate">{opt.meta}</p>
-                    </div>
-                    <span className="text-[11px] text-gray-400 shrink-0">
-                      {opt.kind === 'transaction' ? 'View' : 'Map â†’'}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Top Badges */}
-        <div className="grid grid-cols-2 gap-3.5">
-          <div className="relative min-w-0" ref={dropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsCurrencyDropdownOpen(!isCurrencyDropdownOpen)}
-              className={`w-full backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
-                isDark
-                  ? 'bg-[#1e2723]/90 border-gray-800 hover:bg-[#28342f]'
-                  : 'bg-white/85 border-gray-100 hover:bg-white'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-semibold shrink-0 ${
-                    isDark ? 'bg-[#2a3630] text-gray-300' : 'bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  {activeCurrencyMeta.flag}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold leading-tight truncate">
-                    {activeCurrencyMeta.country}
-                  </p>
-                  <p className="text-[10px] mt-0.5 text-gray-400">{currency}</p>
-                </div>
-              </div>
-              <span className="text-gray-400 text-xs shrink-0">
-                {isCurrencyDropdownOpen ? 'Ë„' : 'Ë…'}
-              </span>
-            </button>
-
-            {isCurrencyDropdownOpen && (
-              <div
-                className={`absolute top-full left-0 mt-2 w-full min-w-40 rounded-2xl border shadow-xl py-1 z-50 overflow-hidden max-h-56 overflow-y-auto ${
-                  isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-                }`}
-              >
-                {currencyOptions.map((item) => (
-                  <button
-                    key={item.code}
-                    type="button"
-                    onClick={() => {
-                      setCurrency(item.code)
-                      setIsCurrencyDropdownOpen(false)
-                    }}
-                    className={`w-full px-3 py-2.5 text-left text-xs flex items-center gap-2.5 transition-colors ${
-                      currency === item.code
-                        ? isDark
-                          ? 'font-bold bg-[#28342f] text-emerald-400'
-                          : 'font-bold bg-gray-50/80 text-emerald-800'
-                        : isDark
-                        ? 'text-gray-300 hover:bg-[#28342f]'
-                        : 'text-gray-700 hover:bg-gray-50'
-                    }`}
-                  >
-                    <span
-                      className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] shrink-0 ${
-                        isDark ? 'bg-[#2e3b35]' : 'bg-gray-100'
-                      }`}
-                    >
-                      {item.flag}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="leading-tight truncate">{item.country}</p>
-                      <p className="text-[9px] text-gray-400">{item.code}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <Link
-            href={`/spending?currency=${currency}`}
-            className={`w-full min-w-0 backdrop-blur-sm px-3.5 py-3 rounded-2xl border shadow-sm flex items-center gap-2.5 text-left transition-all cursor-pointer group ${
-              isDark
-                ? 'bg-[#1e2723]/90 border-gray-800 hover:bg-[#28342f]'
-                : 'bg-white/85 border-gray-100 hover:bg-white'
-            }`}
-          >
-            <div
-              className="w-7 h-7 rounded-full p-0.5 flex items-center justify-center shrink-0"
-              style={{ background: conicGradientStyle }}
-            >
-              <div
-                className={`w-full h-full rounded-full ${
-                  isDark ? 'bg-[#1e2723]' : 'bg-white'
-                }`}
-              />
-            </div>
-            <div className="min-w-0 leading-tight">
-              <p
-                className={`text-xs font-semibold ${
-                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
-                }`}
-              >
-                Monthly
-              </p>
-              <p
-                className={`text-xs font-semibold ${
-                  isDark ? 'group-hover:text-emerald-400' : 'group-hover:text-emerald-800'
-                }`}
-              >
-                spending
-              </p>
-            </div>
-          </Link>
-        </div>
-
-        {/* Balance Card */}
-        <div className="bg-[#ccf244] rounded-3xl p-5 shadow-md shadow-lime-900/10 text-[#1a2e05]">
-          <div className="flex justify-between items-center text-xs font-medium text-[#465a12] mb-2">
-            <span>Available balance</span>
-            <Link
-              href={`/history?currency=${currency}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1a2e05] text-[#ccf244] font-semibold whitespace-nowrap shadow-xs hover:bg-[#234232] transition-colors"
-            >
-              <span>History</span>
-              <span>{'>'}</span>
-            </Link>
-          </div>
-
-          <div className="flex items-baseline flex-wrap gap-2 mb-5">
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums">
-              {currentSymbol}
-              {balance.toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </h2>
-            <span className="text-xs font-semibold tracking-wider text-[#465a12]">{currency}</span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#b2db2a]">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-[#20402c] text-white flex items-center justify-center text-sm shrink-0">
-                +
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] text-[#465a12] font-medium">Income</p>
-                <p className="text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap">
-                  {currentSymbol}
-                  {totalIncome.toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-rose-200/80 text-rose-800 flex items-center justify-center text-sm font-bold shrink-0">
-                âˆ’
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] text-[#465a12] font-medium">Expenses</p>
-                <p className="text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap">
-                  {currentSymbol}
-                  {totalExpense.toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Savings Goals & Budget Schedule Banners */}
-        <div className="scroll-mt-6 space-y-2.5">
-          <Link href="/goals" className="block">
-            <div
-              className={`animate-pulse-subtle px-4 py-3.5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${
-                missedGoalCount > 0
-                  ? isDark
-                    ? 'bg-rose-950/35 border-rose-500/70 text-white hover:bg-rose-950/50'
-                    : 'bg-rose-50/90 border-rose-400 text-[#1c2a23] hover:bg-rose-50'
-                  : isDark
-                    ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
-                    : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-9 h-9 rounded-2xl flex items-center justify-center text-base shrink-0 ${
-                    isDark ? 'bg-[#151c19] text-gray-200' : 'bg-white text-stone-700'
-                  }`}
-                >
-                  ðŸŽ¯
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-bold tracking-tight">Savings Goals</p>
-                    <span
-                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md tabular-nums ${
-                        isDark ? 'text-[#ffffff] bg-[#ccf244]/20' : 'text-[#5d7310] bg-[#ccf244]/40'
-                      }`}
-                    >
-                      {overallPercentage}% Saved
-                    </span>
-                  </div>
-                  <p
-                    className={`text-[11px] mt-0.5 truncate font-medium ${
-                      isDark ? 'text-gray-300' : 'text-gray-500'
-                    }`}
-                  >
-                    {missedGoalCount > 0
-                      ? `${missedGoalCount} overdue Â· ${activeGoalTitles}`
-                      : activeGoalTitles}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 shrink-0">
-                <span className="relative inline-flex text-[11px] font-bold px-3 py-2 rounded-xl bg-[#ccf244] text-[#1a2e05] border border-[#b2db2a] shadow-2xs items-center gap-1 whitespace-nowrap">
-                  <span>Goals</span>
-                  <span>â†’</span>
-                  {missedGoalCount > 0 && (
-                    <span
-                      className="absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold text-white shadow-sm tabular-nums"
-                      aria-label={`${missedGoalCount} missed goals`}
-                    >
-                      {missedGoalCount}
-                    </span>
-                  )}
-                </span>
-
-                <div className="hidden sm:flex items-center gap-2 border-l border-stone-300/40 pl-2.5">
-                  <div
-                    className="w-7 h-7 aspect-square shrink-0 rounded-full p-[2.5px] flex items-center justify-center"
-                    style={{
-                      background: `conic-gradient(${getProgressColorHex(overallPercentage)} ${overallPercentage}%, #e5e7eb 0%)`,
-                    }}
-                  >
-                    <div
-                      className={`w-full h-full aspect-square rounded-full ${
-                        isDark ? 'bg-[#1e2723]' : 'bg-[#f7f4eb]'
-                      }`}
-                    />
-                  </div>
-                  <div className="text-[10px] leading-tight tabular-nums">
-                    <p className={`font-bold ${isDark ? 'text-white' : 'text-gray-800'}`}>
-                      {currentSymbol}
-                      {totalCurrentSavedScaled.toLocaleString('en-US', {
-                        minimumFractionDigits: 0,
-                        maximumFractionDigits: 0,
-                      })}
-                    </p>
-                    <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>saved</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </Link>
-
-                    <Link
-            href={`/ribbit/schedule?currency=${encodeURIComponent(currency)}`}
-            className="block group"
-          >
-            <div
-              className={`px-3.5 py-3 rounded-3xl border shadow-sm flex items-center justify-between gap-2 transition-all ${
-                isDark
-                  ? 'bg-[#1a2621] border-emerald-900/50 text-white hover:bg-[#21312a]'
-                  : 'bg-[#eef6ea] border-[#d3e4cc] text-[#1c2a23] hover:bg-[#e4f0de]'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div
-                  className={`w-8 h-8 rounded-2xl flex items-center justify-center text-sm shrink-0 shadow-2xs ${
-                    isDark ? 'bg-[#121a16] text-[#c4f24b]' : 'bg-white text-emerald-700'
-                  }`}
-                >
-                  ðŸ—“ï¸
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-xs font-bold tracking-tight whitespace-nowrap">
-                    Budget Schedule
-                  </p>
-                  <span
-                    className={`inline-block text-[9px] font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap ${
-                      isDark
-                        ? 'text-[#c4f24b] bg-[#c4f24b]/15'
-                        : 'text-[#3f6212] bg-[#c4f24b]/35'
-                    }`}
-                  >
-                    Planner
-                  </span>
-                  <p
-                    className={`text-[10px] whitespace-nowrap font-medium ${
-                      isDark ? 'text-gray-300' : 'text-gray-600'
-                    }`}
-                  >
-                    Daily &amp; weekly limits
-                  </p>
-                </div>
-              </div>
-
-              <span
-                className={`inline-flex text-[11px] font-bold px-2.5 py-1.5 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap shrink-0 transition-transform group-hover:translate-x-0.5 ${
-                  isDark
-                    ? 'bg-[#23352c] border-emerald-800/70 text-[#c4f24b]'
-                    : 'bg-white border-[#c8dcb8] text-[#1a2e05]'
-                }`}
-              >
-                <span>Schedule</span>
-                <span>â†’</span>
-              </span>
-            </div>
-          </Link>
-        </div>
-
-        {/* New Transaction Form Section */}
-        <div className="space-y-3.5 pt-2 scroll-mt-6">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-lg font-medium tracking-tight">New transaction</h3>
-            <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-600 text-[11px] font-medium flex items-center gap-1 shrink-0">
-              <span>!</span> Reminder ðŸ˜‹
-            </span>
-          </div>
-
-          <form
-            onSubmit={handleAddTransaction}
-            className={`rounded-3xl p-5 border shadow-sm space-y-4 ${
-              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-100'
-            }`}
-          >
-            <div
-              className={`grid grid-cols-2 p-1.5 rounded-2xl text-xs font-medium gap-1 ${
-                isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => handleTypeChange('expense')}
-                className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                  type === 'expense'
-                    ? isDark
-                      ? 'bg-[#3d2426] text-rose-200 shadow-sm font-semibold'
-                      : 'bg-[#fcedeb] text-gray-900 shadow-sm font-semibold'
-                    : 'text-gray-400 hover:text-gray-300'
-                }`}
-              >
-                <span>â†—</span> Expense {type === 'expense' && 'âœ“'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTypeChange('income')}
-                className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                  type === 'income'
-                    ? isDark
-                      ? 'bg-[#1a382b] text-emerald-300 shadow-sm font-semibold'
-                      : 'bg-emerald-50 text-emerald-900 shadow-sm font-semibold'
-                    : 'text-gray-400 hover:text-gray-300'
-                }`}
-              >
-                <span>â†™</span> Income {type === 'income' && 'âœ“'}
-              </button>
-            </div>
-
-            <div>
-              <div className="flex justify-between items-center text-xs text-gray-400 mb-1.5 font-medium">
-                <span>Amount</span>
-                <span>{currency}</span>
-              </div>
-              <div
-                className={`rounded-2xl px-4 py-3 flex items-center gap-2.5 border ${
-                  isDark ? 'bg-[#151c19] border-transparent' : 'bg-[#f8f9f5] border-transparent'
-                }`}
-              >
-                <span className="text-gray-400 font-medium text-lg shrink-0">{currentSymbol}</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="0.00"
-                  value={amount}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    if (val === '' || parseFloat(val) >= 0) setAmount(val)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === '-' || e.key === 'e') e.preventDefault()
-                  }}
-                  className={`w-full min-w-0 bg-transparent text-2xl font-bold tabular-nums focus:outline-none ${
-                    isDark ? 'text-white' : 'text-gray-900'
-                  }`}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="min-w-0">
-                <label className="block text-xs text-gray-400 font-medium mb-1.5">Category</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  disabled={type === 'income'}
-                  className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs font-semibold focus:outline-none ${
-                    isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
-                  } ${type === 'income' ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  {type === 'income' ? (
-                    <option value="Income">Income</option>
-                  ) : (
-                    <>
-                      <option value="Groceries">Groceries</option>
-                      <option value="Food & drink">Food & drink</option>
-                      <option value="Transport">Transport</option>
-                      <option value="Utilities">Utilities</option>
-                      <option value="Housing">Housing</option>
-                      <option value="Entertainment">Entertainment</option>
-                      <option value="Savings Goals">Savings Goals</option>
-                    </>
-                  )}
-                </select>
-              </div>
-
-              <div className="min-w-0">
-                <label className="block text-xs text-gray-400 font-medium mb-1.5">Date</label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs font-semibold tabular-nums focus:outline-none ${
-                    isDark ? 'bg-[#151c19] text-gray-200 scheme-dark' : 'bg-[#f8f9f5] text-gray-700'
-                  }`}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs text-gray-400 font-medium mb-1.5">Description</label>
-              <input
-                type="text"
-                placeholder={type === 'income' ? 'eg. October salary' : 'eg. Weekly groceries'}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className={`w-full min-w-0 border border-transparent rounded-2xl px-3.5 py-3 text-xs placeholder-gray-400 focus:outline-none ${
-                  isDark ? 'bg-[#151c19] text-gray-200' : 'bg-[#f8f9f5] text-gray-700'
-                }`}
-                required
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className={`w-full py-3.5 rounded-2xl text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer ${
-                isDark
-                  ? 'bg-[#225039] text-emerald-100 hover:bg-[#1a3f2d]'
-                  : 'bg-[#234232] text-white hover:bg-[#1a3327]'
-              }`}
-            >
-              {loading ? 'Adding...' : `+ Add ${type}`}
-            </button>
-          </form>
-        </div>
-
-        {/* Footer */}
-        <footer
-          className={`mt-6 pt-3 border-t text-[10px] ${
-            isDark
-              ? 'border-gray-800/70 text-gray-500/80'
-              : 'border-gray-200/80 text-gray-400'
-          }`}
-        >
-          <div className="text-center">
-            <a
-              href="https://github.com/Kentcode245/expense-trackers/blob/main/LICENSE"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`inline-block py-1 underline decoration-dotted underline-offset-2 ${
-                isDark ? 'hover:text-gray-300' : 'hover:text-gray-600'
-              }`}
-            >
-              Open Source Licenses
-            </a>
-          </div>
-        </footer>
-      </main>
-
-      {/* Profile Review Modal */}
-      {isProfileOpen && (
-        <div
-          onClick={() => setIsProfileOpen(false)}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 transition-all ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base shrink-0 bg-[#ccf244] text-[#1a2e05]">
-                  {mounted ? userInitials : 'U'}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Profile Review
-                  </p>
-                  <p className="text-xs text-gray-400 mt-0.5 truncate">
-                    {mounted ? formattedMemberSince : 'Member'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setIsProfileOpen(false)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
-                  isDark
-                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close profile review"
-              >
-                âœ•
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-                    Display Name
-                  </label>
-                  {!isEditingName && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNameInput(displayName)
-                        setIsEditingName(true)
-                      }}
-                      className="text-[11px] font-semibold text-emerald-500 hover:underline cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                  )}
-                </div>
-
-                {isEditingName ? (
-                  <form onSubmit={handleSaveDisplayName} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={nameInput}
-                      onChange={(e) => setNameInput(e.target.value)}
-                      placeholder="Enter display name"
-                      className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl text-xs font-semibold border focus:outline-none ${
-                        isDark
-                          ? 'bg-[#151c19] border-emerald-700 text-white'
-                          : 'bg-[#f8f9f5] border-emerald-400 text-gray-900'
-                      }`}
-                      autoFocus
-                      required
-                    />
-                    <button
-                      type="submit"
-                      disabled={savingProfile}
-                      className="px-3.5 py-2.5 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] disabled:opacity-50 cursor-pointer shrink-0"
-                    >
-                      {savingProfile ? '...' : 'Save'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingName(false)}
-                      className={`px-2.5 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer shrink-0 ${
-                        isDark
-                          ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                ) : (
-                  <div
-                    className={`px-3.5 py-3 rounded-2xl border flex items-center justify-between ${
-                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                    }`}
-                  >
-                    <span className="text-xs font-semibold truncate">{displayName}</span>
-                    <span className="text-[11px] text-gray-400 shrink-0">âœŽ</span>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-2">
-                  Status
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {ROLE_OPTIONS.map((roleOpt) => {
-                    const active = roleStatus === roleOpt
-                    return (
-                      <button
-                        key={roleOpt}
-                        type="button"
-                        onClick={() => handleSelectRoleStatus(roleOpt)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                          active
-                            ? 'bg-[#ccf244] text-[#1a2e05] shadow-2xs'
-                            : isDark
-                            ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
-                            : 'bg-[#f5f6f2] text-gray-600 hover:bg-gray-200/70'
-                        }`}
-                      >
-                        {roleOpt}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div
-                className={`rounded-2xl p-3.5 border space-y-2.5 ${
-                  isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                }`}
-              >
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Email Address
-                  </p>
-                  <p className="text-xs font-semibold mt-0.5 truncate">
-                    {mounted ? user?.email || 'â€”' : 'â€”'}
-                  </p>
-                </div>
-
-                <div className="pt-2 border-t border-gray-700/20">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Member Since
-                  </p>
-                  <p className="text-xs font-semibold mt-0.5">
-                    {mounted
-                      ? user?.created_at
-                        ? new Date(user.created_at).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })
-                        : 'â€”'
-                      : 'â€”'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-1 text-right">
-              <button
-                type="button"
-                onClick={() => setIsProfileOpen(false)}
-                className={`px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
-                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
-                }`}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Transaction Details Modal */}
-      {selectedTransaction && (
-        <div
-          onClick={handleCloseTransactionDetail}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-5 ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
-                    isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
-                  }`}
-                >
-                  {getCategoryIcon(selectedTransaction.category, selectedTransaction.type)}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                    Transaction Details
-                  </p>
-                  <p
-                    className={`text-lg font-bold tabular-nums mt-0.5 ${
-                      selectedTransaction.type === 'income'
-                        ? isDark
-                          ? 'text-emerald-400'
-                          : 'text-emerald-700'
-                        : isDark
-                        ? 'text-rose-400'
-                        : 'text-rose-600'
-                    }`}
-                  >
-                    {selectedTransaction.type === 'income' ? '+' : '-'}
-                    {currentSymbol}
-                    {Math.abs(Number(selectedTransaction.amount) * currentRate).toFixed(2)}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleCloseTransactionDetail}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ${
-                  isDark
-                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close transaction details"
-              >
-                âœ•
-              </button>
-            </div>
-
-            <div
-              className={`rounded-2xl p-4 space-y-3 border ${
-                isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-              }`}
-            >
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                  Name
-                </p>
-                <p
-                  className={`text-sm font-semibold mt-0.5 wrap-break-word ${
-                    isDark ? 'text-gray-100' : 'text-gray-900'
-                  }`}
-                >
-                  {selectedTransaction.description}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-gray-700/20">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Category
-                  </p>
-                  <p
-                    className={`text-xs font-semibold mt-0.5 ${
-                      isDark ? 'text-gray-200' : 'text-gray-800'
-                    }`}
-                  >
-                    {selectedTransaction.category || 'General'}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                    Date
-                  </p>
-                  <p
-                    className={`text-xs font-semibold mt-0.5 tabular-nums ${
-                      isDark ? 'text-gray-200' : 'text-gray-800'
-                    }`}
-                  >
-                    {new Date(selectedTransaction.created_at).toLocaleDateString('en-US', {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleDelete(selectedTransaction.id)}
-                className={`px-4 py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
-                  isDark
-                    ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900/80'
-                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
-                }`}
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                onClick={handleCloseTransactionDetail}
-                className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
-                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
-                }`}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* GPS Off Prompt Modal When Clicking Nearby */}
-      {isGpsPromptOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border space-y-4 ${
-              isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="w-10 h-10 rounded-2xl bg-[#ccf244] text-[#1a2e05] flex items-center justify-center text-lg shrink-0">
-                  ðŸ“
-                </span>
-                <div>
-                  <h2 className="text-base font-bold">GPS is turned off</h2>
-                  <p className="text-[11px] text-gray-400">
-                    Turn on location for live map &amp; nearby spots
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsGpsPromptOpen(false)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#28342f] text-gray-300 hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close GPS prompt"
-              >
-                âœ•
-              </button>
-            </div>
-
-            <p className={`text-xs leading-relaxed ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-              Your GPS toggle is currently off. Turn it on now to view the active map and nearby places, or open Nearby anyway with the map inactive.
-            </p>
-
-            <div className="flex flex-col gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setUserGpsEnabled(true)
-                  setIsGpsPromptOpen(false)
-                  router.push('/nearby')
-                }}
-                className="w-full py-3 rounded-2xl text-xs font-bold bg-[#ccf244] text-[#1a2e05] hover:bg-[#bce431] cursor-pointer"
-              >
-                Turn on GPS &amp; open Nearby
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsGpsPromptOpen(false)
-                  router.push('/nearby')
-                }}
-                className={`w-full py-2.5 rounded-2xl text-xs font-semibold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#151c19] text-gray-300 hover:bg-[#28342f]'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                Continue with map inactive
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Floating In-App Toast Notification */}
       {toast && (
-        <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
+        <div
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 16px)' }}
+          className="fixed right-4 left-4 sm:left-auto z-50 sm:max-w-sm"
+        >
           <div
-            className={`px-4 py-3 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md transition-all ${
+            className={`px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md ${
               isDark
                 ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white'
                 : 'bg-white/95 border-emerald-200 text-gray-900'
             }`}
           >
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={toast.iconSrc || FROG_TOAST_LOGO}
                 alt="FroggyBank logo"
-                className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
+                className="w-7 h-7 rounded-xl object-cover shrink-0 bg-[#ccf244]"
               />
               <div className="min-w-0">
                 <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
-                <p className="text-[10px] text-gray-400 mt-0.5 truncate">{toast.message}</p>
+                <p className="text-[11px] text-gray-400 truncate">{toast.message}</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="text-gray-400 hover:text-gray-200 text-xs ml-2 cursor-pointer shrink-0"
+              className="text-gray-400 text-xs cursor-pointer shrink-0"
               aria-label="Dismiss notification"
             >
-              âœ•
+              ✕
             </button>
           </div>
         </div>
       )}
 
-      {/* Settings Modal */}
-      {isSettingsOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div
-            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border transition-all ${
+      <main className="max-w-5xl mx-auto space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            href="/"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-xs font-semibold shadow-sm shrink-0 whitespace-nowrap transition-all ${
               isDark
-                ? 'bg-[#1e2723] border-gray-800 text-white'
-                : 'bg-white border-gray-100 text-gray-900'
+                ? 'bg-[#1e2723] border-gray-800 text-gray-200 hover:bg-[#28342f]'
+                : 'bg-white border-gray-100 text-gray-700 hover:bg-gray-50'
+            }`}
+            aria-label="Back to dashboard"
+          >
+            <span>←</span>
+            <span>Dashboard</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (pendingDraft) syncBuilderFromDraft(pendingDraft)
+              setShowBuilder(true)
+            }}
+            className="min-h-10 px-4 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            + Schedule
+          </button>
+        </div>
+
+        <header className="flex items-center justify-between gap-2.5 flex-wrap">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight">Your budget plan</h1>
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+              Track daily &amp; weekly limits across periods.
+            </p>
+          </div>
+
+          <div
+            className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
+              isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
             }`}
           >
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-lg font-bold">FroggyBank Settings</h2>
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(false)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
-                  isDark
-                    ? 'bg-[#28342f] text-[#e2e8f0] hover:bg-[#32423c]'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-                aria-label="Close settings"
-              >
-                âœ•
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setViewMode('schedule')}
+              className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+                viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+              }`}
+            >
+              Periods
+            </button>
+            <button
+              type="button"
+              onClick={handleSelectMatrixView}
+              className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+                viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+              }`}
+            >
+              Matrix
+            </button>
+          </div>
+        </header>
 
-            <div className="space-y-4">
+        {/* Saved schedules */}
+        <section
+          className={`rounded-3xl p-4 border space-y-3 ${
+            isDark ? 'bg-[#212018] border-amber-900/40' : 'bg-[#fbf7ea] border-[#ebe2c6]'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold leading-tight">Saved schedules</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Choose a plan to review.</p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {combinedScheduleItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllSchedules((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/10 cursor-pointer whitespace-nowrap"
+                >
+                  {showAllSchedules ? 'Hide' : `Show all (${combinedScheduleItems.length})`}
+                </button>
+              )}
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                  isDark ? 'bg-[#151510] text-amber-300' : 'bg-[#f3ebd0] text-amber-950'
+                }`}
+              >
+                {schedules.length} {schedules.length === 1 ? 'plan' : 'plans'}
+              </span>
+            </div>
+          </div>
+
+          {combinedScheduleItems.length === 0 ? (
+            <p className="text-xs text-gray-500">
+              No plans yet — tap <strong>+ Schedule</strong> to create a draft.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5">
+              {visibleScheduleItems.map((s) => {
+                const isDraft = Boolean(s.isDraft)
+                const isSelected = activeSchedule?.id === s.id
+                const planTotal = (s.rows || []).reduce((sum, r) => {
+                  const allocs = normalizeAllocations(r, s.selectedCategories || DEFAULT_CATEGORIES)
+                  return sum + allocs.reduce((acc, a) => acc + Number(a.planned || 0) * rate, 0)
+                }, 0)
+
+                return (
+                  <div
+                    key={s.id}
+                    className={`rounded-2xl p-3.5 border transition ${
+                      isDraft
+                        ? isDark
+                          ? 'bg-[#25342b] border-[#a8e64d]'
+                          : 'bg-[#f6fae8] border-[#a8e64d]'
+                        : isSelected
+                        ? isDark
+                          ? 'bg-[#1d2b24] border-emerald-700'
+                          : 'bg-white border-emerald-300'
+                        : isDark
+                        ? 'bg-[#161a17] border-gray-800'
+                        : 'bg-white border-gray-200/90'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveScheduleId(s.id)
+                          setConfirmDelete(false)
+                          setIsEditingDistribution(false)
+                        }}
+                        className="text-left min-w-0 flex-1 cursor-pointer"
+                      >
+                        <p
+                          className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                            isDraft
+                              ? 'text-emerald-800 dark:text-emerald-300'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {isDraft ? 'DRAFT · UNSAVED' : isSelected ? 'SELECTED' : 'SAVED'}
+                        </p>
+                        <p className="text-sm font-bold mt-0.5 truncate">{s.title}</p>
+                        <p className="text-xs text-gray-500 mt-0.5 tabular-nums">
+                          {s.horizon_days || 7} days · {formatMoney(symbol, planTotal, 0)}
+                        </p>
+                      </button>
+
+                      {isDraft && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={handleConfirmDraft}
+                            className="min-h-9 px-3 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                          >
+                            {saving ? 'Saving...' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={handleDiscardDraft}
+                            className={`min-h-9 px-2.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                              isDark
+                                ? 'bg-[#151c19] border-gray-700 text-gray-200'
+                                : 'bg-white border-gray-300 text-gray-700'
+                            }`}
+                          >
+                            Discard
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* KPI summary */}
+        <section
+          className={`rounded-3xl p-3.5 sm:p-4 border grid grid-cols-2 sm:grid-cols-4 gap-2.5 ${
+            isDark ? 'bg-[#16231d] border-emerald-900/50' : 'bg-[#eaf4ec] border-[#cfe2d4]'
+          }`}
+        >
+          <div className={`rounded-2xl p-3 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
+            <p className="text-xs font-semibold text-gray-500">Income</p>
+            <p className="text-lg sm:text-xl font-extrabold tabular-nums mt-0.5">
+              {totals.income > 0 ? formatMoney(symbol, totals.income, 0) : 'Not set'}
+            </p>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              {totals.income > 0 ? 'Plan basis' : 'Add income'}
+            </p>
+          </div>
+
+          <div className={`rounded-2xl p-3 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
+            <p className="text-xs font-semibold text-gray-500">Planned</p>
+            <p className="text-lg sm:text-xl font-extrabold tabular-nums mt-0.5">
+              {formatMoney(symbol, totals.planned, 0)}
+            </p>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              {computedPeriods.length} {activeSchedule?.horizon_days === 30 ? 'weeks' : 'days'}
+            </p>
+          </div>
+
+          <div className={`rounded-2xl p-3 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
+            <p className="text-xs font-semibold text-gray-500">Spent</p>
+            <p className="text-lg sm:text-xl font-extrabold tabular-nums mt-0.5">
+              {formatMoney(symbol, totals.actual, 0)}
+            </p>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              {totals.actual > 0 ? 'Logged expenses' : 'No expenses'}
+            </p>
+          </div>
+
+          <div className={`rounded-2xl p-3 ${isDark ? 'bg-[#1d2b24]' : 'bg-white/95'}`}>
+            <p className="text-xs font-semibold text-gray-500">Remaining</p>
+            <p className="text-lg sm:text-xl font-extrabold tabular-nums mt-0.5">
+              {formatMoney(symbol, totals.remaining, 0)}
+            </p>
+            <p className="text-[11px] text-gray-500 mt-0.5">Of planned</p>
+          </div>
+        </section>
+
+        {/* Where your plan goes */}
+        {categoryBreakdown.length > 0 && (
+          <section
+            ref={planDistributionRef}
+            className={`scroll-mt-20 rounded-3xl p-4 border space-y-3 ${
+              isDark ? 'bg-[#161f26] border-sky-950/70' : 'bg-[#edf4f8] border-[#d3e3ec]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
               <div>
-                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-2">
-                  Theme Preference
-                </label>
-                <div
-                  className={`grid grid-cols-2 p-1 rounded-2xl text-xs font-medium ${
-                    isDark ? 'bg-[#151c19]' : 'bg-[#f5f6f2]'
+                <h2 className="text-sm sm:text-base font-bold">Where your plan goes</h2>
+                <p className="text-xs text-gray-500">
+                  Adjust category % for {formatMoney(symbol, totals.planned, 0)}.
+                </p>
+              </div>
+              {!isEditingDistribution ? (
+                <button
+                  type="button"
+                  onClick={startDistributionEditor}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer shrink-0 ${
+                    isDark
+                      ? 'bg-[#1e2723] border-gray-700 text-gray-200'
+                      : 'bg-white border-gray-200 text-gray-800'
                   }`}
                 >
+                  Adjust %
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleThemeChange('light')}
-                    className={`py-3 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                      theme === 'light'
-                        ? 'bg-white text-gray-900 shadow-sm font-semibold'
-                        : 'text-gray-400 hover:text-gray-200'
-                    }`}
+                    onClick={handleNormalizePct}
+                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 cursor-pointer"
                   >
-                    <span>â˜€ï¸</span> Light
+                    100%
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleThemeChange('dark')}
-                    className={`py-3 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                      theme === 'dark'
-                        ? 'bg-[#28342f] text-emerald-400 shadow-sm font-semibold'
-                        : 'text-gray-400 hover:text-gray-200'
-                    }`}
+                    onClick={() => {
+                      setIsEditingDistribution(false)
+                      scrollToDistribution()
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer"
                   >
-                    <span>ðŸŒ™</span> Dark
+                    Cancel
                   </button>
                 </div>
-              </div>
-
-              <div className="pt-2">
-                <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-3">
-                  Location &amp; Alerts
-                </label>
-
-                <div className="space-y-2.5">
-                  <div
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-base">ðŸ“</span>
-                      <div>
-                        <p
-                          className={`text-xs font-semibold ${
-                            isDark ? 'text-gray-200' : 'text-gray-800'
-                          }`}
-                        >
-                          GPS Location
-                        </p>
-                        <p className="text-[10px] text-gray-400">
-                          {isGpsEnabled ? 'Enabled for map & nearby' : 'Turned off (map inactive)'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleToggleGps}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        isGpsEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
-                      }`}
-                      role="switch"
-                      aria-checked={isGpsEnabled}
-                      aria-label="Toggle GPS Location"
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                          isGpsEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                      isDark ? 'bg-[#151c19] border-gray-800' : 'bg-[#f8f9f5] border-gray-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-base">ðŸ””</span>
-                      <div>
-                        <p
-                          className={`text-xs font-semibold ${
-                            isDark ? 'text-gray-200' : 'text-gray-800'
-                          }`}
-                        >
-                          Push Notifications
-                        </p>
-                        <p className="text-[10px] text-gray-400">
-                          {isPushEnabled ? 'Active on this device' : 'Currently turned off'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleTogglePush}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        isPushEnabled ? 'bg-emerald-500' : isDark ? 'bg-gray-700' : 'bg-gray-300'
-                      }`}
-                      role="switch"
-                      aria-checked={isPushEnabled}
-                      aria-label="Toggle Push Notifications"
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                          isPushEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
 
-            <div className="mt-8 flex items-center justify-between gap-2.5">
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                  isDark
-                    ? 'bg-rose-950/70 text-rose-300 hover:bg-rose-900/80'
-                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
-                }`}
-              >
-                Sign Out
-              </button>
+            {!isEditingDistribution ? (
+              <>
+                <div className="h-3 w-full rounded-full overflow-hidden flex bg-black/5 dark:bg-white/10">
+                  {categoryBreakdown.map((item) => (
+                    <div
+                      key={item.category}
+                      style={{
+                        width: `${Math.max(item.pct, 2)}%`,
+                        backgroundColor: item.color,
+                      }}
+                      className="h-full"
+                      title={`${item.category}: ${item.pct}%`}
+                    />
+                  ))}
+                </div>
 
+                <div className="grid grid-cols-2 gap-2">
+                  {categoryBreakdown.map((item) => (
+                    <div
+                      key={item.category}
+                      className={`rounded-2xl p-3 border ${
+                        isDark ? 'bg-[#1c262b] border-gray-800' : 'bg-white border-gray-200/80'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        <p className="text-xs font-semibold text-gray-500 truncate">
+                          {item.category}
+                        </p>
+                      </div>
+                      <p className="text-base font-extrabold tabular-nums mt-1">
+                        {formatMoney(symbol, item.amount, 0)}
+                      </p>
+                      <p className="text-[11px] text-gray-500">{item.pct}% of plan</p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-[11px] text-gray-500">
+                  Keep at least 2 categories unlocked (max {maxLockableCount} locked).
+                </p>
+                <div className="space-y-2">
+                  {categoryBreakdown.map((item, idx) => {
+                    const pct = Number(pctDrafts[item.category] ?? item.pct)
+                    const previewAmount = (totals.planned * Math.max(0, pct)) / 100
+                    const isLocked = lockedCategories.includes(item.category)
+                    const lockDisabled = !isLocked && lockedCategories.length >= maxLockableCount
+                    const color = getCategoryColor(item.category, idx)
+
+                    return (
+                      <div
+                        key={item.category}
+                        className={`rounded-2xl p-3 border space-y-2 ${
+                          isDark ? 'bg-[#1c262b] border-gray-800' : 'bg-white border-gray-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: color }}
+                            />
+                            <span className="font-bold truncate">{item.category}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-gray-500 tabular-nums">
+                              ≈ {formatMoney(symbol, previewAmount, 0)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={lockDisabled}
+                              onClick={() => toggleLockCategory(item.category)}
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer disabled:opacity-40 ${
+                                isLocked
+                                  ? 'bg-[#c4f24b] text-[#172814] border-[#a8e64d]'
+                                  : 'text-gray-500 border-gray-300 dark:border-gray-700'
+                              }`}
+                            >
+                              {isLocked ? 'Locked' : 'Lock'}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={Math.min(100, Math.max(0, pct))}
+                            onChange={(e) => handleAdjustPct(item.category, e.target.value)}
+                            className="flex-1 accent-[#84cc16]"
+                          />
+                          <div className="flex items-center gap-1 shrink-0">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              value={pct}
+                              onChange={(e) => handleAdjustPct(item.category, e.target.value)}
+                              className="w-14 rounded-lg px-1.5 py-1 text-right text-xs font-bold border bg-transparent tabular-nums"
+                            />
+                            <span className="text-xs text-gray-500">%</span>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span
+                    className={`text-xs font-semibold ${
+                      Math.round(draftPctSum) === 100 ? 'text-emerald-600' : 'text-amber-600'
+                    }`}
+                  >
+                    Total: {Math.round(draftPctSum)}%
+                  </span>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleSaveDistribution}
+                    className="min-h-10 px-4 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                  >
+                    {saving ? 'Saving...' : 'Apply distribution'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Matrix or Periods */}
+        {computedPeriods.length === 0 ? (
+          <div
+            className={`rounded-3xl p-8 text-center text-xs text-gray-500 border space-y-3 ${
+              isDark ? 'bg-[#1e2723] border-gray-800' : 'bg-white border-gray-200'
+            }`}
+          >
+            <p>No schedule saved yet.</p>
+            <button
+              type="button"
+              onClick={() => setShowBuilder(true)}
+              className="min-h-10 px-4 rounded-xl font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+            >
+              Set up income &amp; categories
+            </button>
+          </div>
+        ) : viewMode === 'matrix' ? (
+          <section
+            ref={matrixSectionRef}
+            className={`scroll-mt-20 rounded-3xl p-4 border space-y-2.5 ${
+              isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
+            }`}
+          >
+            <div>
+              <h2 className="text-base font-bold tracking-tight">Category matrix</h2>
+              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                Swipe horizontally to compare{' '}
+                {activeSchedule?.horizon_days === 30 ? 'weeks' : 'days'}.
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl border overflow-x-auto ${
+                isDark ? 'bg-[#181920] border-gray-800' : 'bg-white border-gray-200/90'
+              }`}
+            >
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr
+                    className={`border-b text-xs font-semibold ${
+                      isDark
+                        ? 'border-gray-800 text-gray-400'
+                        : 'border-gray-200/80 text-gray-500'
+                    }`}
+                  >
+                    <th
+                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 border-r ${
+                        isDark
+                          ? 'bg-[#141d19] border-gray-800/90 text-gray-300'
+                          : 'bg-[#f1f5ec] border-gray-200/70 text-gray-700'
+                      }`}
+                    >
+                      Category
+                    </th>
+                    {computedPeriods.map((p) => (
+                      <th
+                        key={p.id}
+                        className="py-3 px-3 min-w-[88px] whitespace-nowrap tabular-nums"
+                      >
+                        {p.periodLabel}
+                      </th>
+                    ))}
+                    <th className="py-3 px-3 min-w-[88px] whitespace-nowrap tabular-nums">
+                      Total
+                    </th>
+                  </tr>
+                </thead>
+                <tbody
+                  className={`divide-y text-xs ${
+                    isDark ? 'divide-gray-800/80' : 'divide-gray-200/70'
+                  }`}
+                >
+                  {activeCategories.map((cat, idx) => {
+                    let rowTotal = 0
+                    const color = getCategoryColor(cat, idx)
+                    return (
+                      <tr key={cat}>
+                        <td
+                          className={`py-3 px-3.5 min-w-[128px] font-bold whitespace-nowrap sticky left-0 z-10 border-r ${
+                            isDark
+                              ? 'bg-[#141d19] border-gray-800/90 text-gray-100'
+                              : 'bg-[#f1f5ec] border-gray-200/70 text-[#1c2a23]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: color }}
+                            />
+                            <span>{cat}</span>
+                          </span>
+                        </td>
+                        {computedPeriods.map((p) => {
+                          const match = p.allocations.find((a) => a.category === cat)
+                          const planned = match ? match.plannedDisplay : 0
+                          rowTotal += planned
+                          return (
+                            <td key={p.id} className="py-3 px-3 tabular-nums whitespace-nowrap">
+                              {formatMoney(symbol, planned, 0)}
+                            </td>
+                          )
+                        })}
+                        <td className="py-3 px-3 font-bold tabular-nums whitespace-nowrap">
+                          {formatMoney(symbol, rowTotal, 0)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr
+                    className={`border-t-2 text-xs font-extrabold ${
+                      isDark
+                        ? 'border-emerald-800/70 bg-[#1c2d24] text-[#d9f99d]'
+                        : 'border-[#bdd6a1] bg-[#e4f1d4] text-[#172814]'
+                    }`}
+                  >
+                    <td
+                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 border-r ${
+                        isDark
+                          ? 'bg-[#1c2d24] border-emerald-800/70 text-[#d9f99d]'
+                          : 'bg-[#e4f1d4] border-[#bdd6a1] text-[#172814]'
+                      }`}
+                    >
+                      Total
+                    </td>
+                    {computedPeriods.map((p) => {
+                      const periodSum = p.allocations.reduce(
+                        (sum, a) => sum + Number(a.plannedDisplay || 0),
+                        0
+                      )
+                      return (
+                        <td key={p.id} className="py-3 px-3 tabular-nums whitespace-nowrap">
+                          {formatMoney(symbol, periodSum, 0)}
+                        </td>
+                      )
+                    })}
+                    <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                      {formatMoney(symbol, totals.planned, 0)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        ) : (
+          <section
+            className={`rounded-3xl p-4 border space-y-2.5 ${
+              isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
+            }`}
+          >
+            <div>
+              <h2 className="text-sm sm:text-base font-bold">
+                {activeSchedule?.horizon_days === 30 ? 'Weekly plan' : 'Daily plan'}
+              </h2>
+              <p className="text-xs text-gray-500">
+                {formatMoney(symbol, perPeriodPlanned, 0)} planned each{' '}
+                {activeSchedule?.horizon_days === 30 ? 'week' : 'day'}
+              </p>
+            </div>
+
+            {computedPeriods.map((period) => {
+              const periodTotal = period.plannedDisplay || 1
+              return (
+                <button
+                  key={period.id}
+                  type="button"
+                  onClick={() => openPeriodSheet(period)}
+                  className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer space-y-2.5 ${
+                    isDark
+                      ? 'bg-[#15181d] border-gray-800 hover:border-gray-700'
+                      : 'bg-white border-gray-200/80 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold leading-tight">{period.periodLabel}</p>
+                      <p className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">
+                        {period.rangeLabel}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-bold tabular-nums whitespace-nowrap">
+                        {formatMoney(symbol, period.remainingDisplay, 0)} left
+                      </p>
+                      <span
+                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${period.status.tone}`}
+                      >
+                        {period.status.label}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="h-2 w-full rounded-full overflow-hidden flex bg-black/5 dark:bg-white/10">
+                    {period.allocations.map((alloc, i) => {
+                      const pct = Math.round((alloc.plannedDisplay / periodTotal) * 100)
+                      return (
+                        <div
+                          key={alloc.category}
+                          style={{
+                            width: `${Math.max(pct, 3)}%`,
+                            backgroundColor: getCategoryColor(alloc.category, i),
+                          }}
+                          className="h-full"
+                        />
+                      )
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
+                    <span className="truncate">
+                      {period.allocations.length}{' '}
+                      {period.allocations.length === 1 ? 'category' : 'categories'}
+                    </span>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                      View details →
+                    </span>
+                  </div>
+                </button>
+              )
+            })}
+          </section>
+        )}
+
+        {activeSchedule && (
+          <div className="pt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="min-h-10 px-4 rounded-xl text-xs font-semibold text-rose-500 border border-rose-500/30 cursor-pointer"
+            >
+              {isViewingDraft ? 'Discard draft' : 'Delete schedule'}
+            </button>
+          </div>
+        )}
+      </main>
+
+      {/* Delete / Discard Confirmation Pop-Out Modal */}
+      {confirmDelete && activeSchedule && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-schedule-modal-title"
+        >
+          <div
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl border text-center space-y-4 ${
+              isDark
+                ? 'bg-[#1a221e] border-gray-800 text-gray-100'
+                : 'bg-white border-gray-100 text-[#172814]'
+            }`}
+          >
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+              Confirm removal
+            </p>
+
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center text-2xl mx-auto">
+              ⚠️
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 id="delete-schedule-modal-title" className="text-lg font-extrabold tracking-tight">
+                {isViewingDraft ? 'Discard this draft?' : 'Delete this schedule?'}
+              </h2>
+              <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                Are you sure you want to permanently remove{' '}
+                <strong className={isDark ? 'text-white' : 'text-gray-900'}>
+                  {activeSchedule.title}
+                </strong>
+                ? This action cannot be undone.
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl px-4 py-3 text-xs border ${
+                isDark
+                  ? 'bg-[#131916] border-gray-800 text-gray-300'
+                  : 'bg-[#f6f8f2] border-[#e4eadb] text-gray-700'
+              }`}
+            >
+              <span className="text-gray-500">Plan summary: </span>
+              <strong className="tabular-nums">
+                {activeSchedule.horizon_days || 7} days · {formatMoney(symbol, totals.planned, 0)}
+              </strong>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => setIsSettingsOpen(false)}
-                className={`px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                disabled={saving}
+                onClick={() => setConfirmDelete(false)}
+                className={`min-h-11 rounded-2xl text-xs font-bold border cursor-pointer ${
                   isDark
-                    ? 'bg-[#225039] text-white hover:bg-[#1a3f2d]'
-                    : 'bg-[#234232] text-white hover:bg-[#1a3327]'
+                    ? 'bg-[#131916] border-gray-700 text-gray-200 hover:bg-[#1c2420]'
+                    : 'bg-[#f5f6f4] border-gray-200 text-gray-700 hover:bg-gray-100'
                 }`}
               >
-                Done
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleDeleteActiveSchedule}
+                className="min-h-11 rounded-2xl text-xs font-bold bg-[#e11d48] text-white hover:bg-[#be123c] cursor-pointer shadow-sm"
+              >
+                {saving
+                  ? 'Removing...'
+                  : isViewingDraft
+                  ? 'Confirm discard'
+                  : 'Confirm delete'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      <RibbitWidget
-        user={user}
-        displayName={displayName}
-        isDark={isDark}
-        isGpsEnabled={isGpsEnabled}
-        isPushEnabled={isPushEnabled}
-        theme={theme}
-        currency={currency}
-        isAndroid={isAndroidBridgeAvailable()}
-        spendingSummary={{
-          monthLabel: new Date().toLocaleDateString('en-US', {
-            month: 'short',
-            year: 'numeric',
-          }),
-          currency,
-          totalIncome,
-          totalSpent: totalExpense,
-          monthlyIncome: transactions
-            .filter((t) => {
-              const d = new Date(t.created_at)
-              const now = new Date()
-              return t.type === 'income' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
-            })
-            .reduce((acc, t) => acc + Number(t.amount) * currentRate, 0),
-          monthlyExpense: transactions
-            .filter((t) => {
-              const d = new Date(t.created_at)
-              const now = new Date()
-              return t.type === 'expense' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
-            })
-            .reduce((acc, t) => acc + Number(t.amount) * currentRate, 0),
-          top3Categories: categoryBreakdown.slice(0, 3).map((c) => ({
-            name: c.name,
-            amount: c.amount,
-            percentage: c.percentage,
-          })),
-          goals: goals.map((g) => ({
-            title: g.title,
-            current: Number(g.current || 0) * currentRate,
-            target: Number(g.target || 0) * currentRate,
-            deadline: g.deadline || null,
-          })),
-          recentTransactions: transactions.slice(0, 120).map((t) => ({
-            description: t.description,
-            amount: Number(t.amount || 0) * currentRate,
-            type: t.type,
-            category: t.category || 'Other',
-            created_at: t.created_at,
-          })),
-        }}
-        onToast={(msg, title) => showToast(msg, title)}
-        onLogTransaction={async ({ type: txType, amount: txAmount, category: txCategory, note }) => {
-          if (!user?.id) throw new Error('Please sign in first.')
-          const normalizedType = txType === 'income' ? 'income' : 'expense'
-          const normalizedCategory = normalizedType === 'income' ? 'Income' : txCategory || 'Other'
-          const descriptionText = (note || normalizedCategory).trim()
-          const rawAmount = Number(txAmount) / (currentRate || 1)
-          const { error } = await supabase.from('transactions').insert([
-            {
-              user_id: user.id,
-              description: descriptionText,
-              amount: Number(rawAmount.toFixed(4)),
-              type: normalizedType,
-              category: normalizedCategory,
-              created_at: new Date().toISOString(),
-            },
-          ])
-          if (error) throw new Error(error.message)
-          await fetchAllTransactions(user.id)
-        }}
-        onPinLocation={async (candidate) => {
-          if (!user?.id) throw new Error('Please sign in first.')
-          const { error } = await supabase.from('saved_places').insert([
-            {
-              user_id: user.id,
-              place_name: candidate.name,
-              category: 'Food & drink',
-              latitude: candidate.lat,
-              longitude: candidate.lng,
-              radius_meters: 60,
-            },
-          ])
-          if (error) throw new Error(error.message)
-          await fetchSavedPlaces(user.id)
-        }}
-        onCreateGoal={async ({ title, icon, target, deadline }) => {
-          if (!user?.id) throw new Error('Please sign in first.')
-          const rawTarget = Number(target) / (currentRate || 1)
-          const payload = {
-            user_id: user.id,
-            title,
-            icon: icon || 'ðŸŽ¯',
-            current: 0,
-            target: Number(rawTarget.toFixed(4)),
-            deadline,
-          }
-          let { error } = await supabase.from('goals').insert([payload])
-          if (error && /deadline/i.test(error.message)) {
-            const { deadline: _omit, ...fallbackPayload } = payload
-            const retry = await supabase.from('goals').insert([fallbackPayload])
-            error = retry.error
-          }
-          if (error) throw new Error(error.message)
-          await fetchGoals(user.id)
-        }}
-      />
+      {/* Builder Bottom Sheet */}
+      {showBuilder && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end justify-center">
+          <form
+            onSubmit={handleGenerateFromIntake}
+            className={`w-full max-w-lg max-h-[86vh] flex flex-col rounded-t-3xl overflow-hidden border-t ${
+              isDark
+                ? 'bg-[#171f1b] border-emerald-900/50 text-gray-100'
+                : 'bg-[#fcfdfb] border-gray-200 text-[#172814]'
+            }`}
+          >
+            <div className="px-5 pt-3 pb-3 border-b border-black/5 dark:border-white/10">
+              <div className="w-10 h-1 rounded-full bg-gray-300 dark:bg-gray-700 mx-auto mb-3" />
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold tracking-tight">Build Ribbit Schedule</h2>
+                  <p className="text-[11px] text-gray-500">
+                    Creates a draft first so you can review before saving.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBuilder(false)}
+                  className={`min-h-9 px-3.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    isDark
+                      ? 'bg-[#1f2924] border-gray-700 text-gray-200'
+                      : 'bg-white border-gray-200 text-gray-700'
+                  }`}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3.5 overflow-y-auto flex-1">
+              <div
+                className={`rounded-2xl p-3.5 border grid grid-cols-2 gap-3 ${
+                  isDark ? 'bg-[#162026] border-sky-900/40' : 'bg-[#eef4f8] border-[#d6e4ed]'
+                }`}
+              >
+                <label className="space-y-1.5 text-xs min-w-0">
+                  <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                    Horizon
+                  </span>
+                  <select
+                    value={horizonDays}
+                    onChange={(e) => setHorizonDays(Number(e.target.value) === 30 ? 30 : 7)}
+                    className={`w-full min-h-11 rounded-xl px-3 border text-xs font-semibold ${
+                      isDark
+                        ? 'bg-[#10171b] border-gray-700 text-gray-100'
+                        : 'bg-white border-gray-200 text-gray-900'
+                    }`}
+                  >
+                    <option value={7}>7-day weekly</option>
+                    <option value={30}>30-day monthly</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1.5 text-xs min-w-0">
+                  <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                    Budget ({symbol})
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="10"
+                    step="10"
+                    placeholder="1700"
+                    value={incomeInput}
+                    onChange={(e) => setIncomeInput(e.target.value)}
+                    className={`w-full min-h-11 rounded-xl px-3 border text-sm font-bold tabular-nums ${
+                      isDark
+                        ? 'bg-[#10171b] border-gray-700 text-gray-100'
+                        : 'bg-white border-gray-200 text-gray-900'
+                    }`}
+                  />
+                </label>
+              </div>
+
+              <div
+                className={`rounded-2xl p-3.5 border space-y-2.5 ${
+                  isDark ? 'bg-[#211f17] border-amber-900/40' : 'bg-[#faf6ec] border-[#ece2c8]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-gray-700 dark:text-gray-200">
+                    Categories in every period
+                  </p>
+                  <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                    {selectedCategories.length} selected
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {ALL_CATEGORIES.map((cat) => {
+                    const active = selectedCategories.includes(cat)
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => toggleCategory(cat)}
+                        className={`min-h-9 px-3.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#c4f24b] text-[#172814] border-[#9fd62f] shadow-xs'
+                            : isDark
+                            ? 'bg-[#171918] border-gray-700/80 text-gray-300'
+                            : 'bg-white border-gray-200 text-gray-700'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div
+              className={`px-5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] border-t ${
+                isDark ? 'bg-[#15211a] border-emerald-900/50' : 'bg-[#eff6e8] border-[#d6e6c8]'
+              }`}
+            >
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full min-h-12 rounded-2xl text-sm font-extrabold bg-[#c4f24b] text-[#172814] cursor-pointer active:scale-[0.99] transition"
+              >
+                Create Draft
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Period View Details / Editor Sheet */}
+      {editingPeriod && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
+          <div
+            className={`w-full max-w-lg max-h-[82vh] overflow-y-auto rounded-t-3xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+96px)] sm:pb-6 space-y-3.5 ${
+              isDark ? 'bg-[#1a221e] text-gray-100' : 'bg-white text-gray-900'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold">{editingPeriod.periodLabel}</h2>
+                <p className="text-xs text-gray-500">{editingPeriod.rangeLabel}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closePeriodSheet}
+                className="min-h-9 px-3 rounded-xl text-xs border cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+
+            {removedFromPeriod && !applyToAllPeriods && (
+              <div className="rounded-xl px-3 py-2 text-[11px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                Removed <strong>{removedFromPeriod.category}</strong> ({symbol}
+                {(removedFromPeriod.amountBase * rate).toFixed(0)}) will be redistributed to other
+                periods on save.
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {draftAllocations.map((alloc, i) => (
+                <div
+                  key={alloc.category}
+                  className="flex items-center justify-between gap-2 rounded-xl p-2.5 border border-gray-500/20"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: getCategoryColor(alloc.category, i) }}
+                    />
+                    <span className="text-xs font-semibold truncate">{alloc.category}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs text-gray-500">{symbol}</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="1"
+                      value={alloc.plannedDisplay}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setDraftAllocations((prev) =>
+                          prev.map((item, idx) =>
+                            idx === i ? { ...item, plannedDisplay: val } : item
+                          )
+                        )
+                      }}
+                      className="w-24 min-h-10 rounded-lg px-2.5 border bg-transparent text-right text-sm font-bold tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCategoryFromSheet(alloc.category)}
+                      aria-label={`Remove ${alloc.category}`}
+                      className="w-8 h-10 rounded-lg text-xs font-bold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-2xl p-3 border border-dashed border-emerald-500/40 space-y-2">
+              <p className="text-[11px] font-bold uppercase text-emerald-600">Add expense category</p>
+              <div className="grid grid-cols-5 gap-2">
+                <select
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  className="col-span-3 min-h-10 rounded-xl px-2 border bg-transparent text-xs"
+                >
+                  {ALL_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="1"
+                  value={newCategoryAmount}
+                  onChange={(e) => setNewCategoryAmount(e.target.value)}
+                  className="col-span-2 min-h-10 rounded-xl px-2 border bg-transparent text-xs tabular-nums"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleAddCategoryToSheet}
+                className="w-full min-h-10 rounded-xl text-xs font-bold border border-emerald-500 text-emerald-600 cursor-pointer"
+              >
+                + Add to this period
+              </button>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={applyToAllPeriods}
+                onChange={(e) => setApplyToAllPeriods(e.target.checked)}
+                className="w-4 h-4 accent-[#a8e64d]"
+              />
+              <span>Apply these category amounts to all periods</span>
+            </label>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSavePeriodSheet}
+              className="w-full min-h-12 rounded-2xl text-sm font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save changes'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
+  )
+}
+
+export default function RibbitSchedulePage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#f4f6ef]" />}>
+      <ScheduleContent />
+    </Suspense>
   )
 }
