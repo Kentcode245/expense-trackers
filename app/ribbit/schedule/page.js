@@ -221,7 +221,6 @@ function buildOutlineRows(horizonDays = 7, totalBudget = 1700, categories = DEFA
   })
 }
 
-// 强化状态判定：On track / Over / Pending 视觉对比更清晰
 function getStatus(planned, actual) {
   if (actual <= 0) {
     return {
@@ -1075,9 +1074,338 @@ function ScheduleContent() {
         isDark ? 'bg-[#101613] text-gray-100' : 'bg-[#f4f6ef] text-[#172814]'
       }`}
     >
-      {/* 保留原有 Toast、Header、Saved schedules、KPI、Distribution、Matrix 与 Modal 结构 */}
+      {toast && (
+        <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
+          <div
+            className={`px-4 py-3 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md transition-all ${
+              isDark
+                ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white'
+                : 'bg-white/95 border-emerald-200 text-gray-900'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={toast.iconSrc || FROG_TOAST_LOGO}
+                alt="FroggyBank logo"
+                className="w-8 h-8 rounded-xl object-cover shrink-0 bg-[#ccf244]"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
+                <p className="text-[10px] text-gray-400 mt-0.5 truncate">{toast.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-gray-400 hover:text-gray-200 text-xs ml-2 cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-5xl mx-auto space-y-4">
-        {/* ... 省略与原文件一致的顶部与统计区块 ... */}
+        <header className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link
+              href={`/?currency=${currency}`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 ${
+                isDark
+                  ? 'bg-[#1a241f] border-gray-800 text-gray-200'
+                  : 'bg-white border-gray-200 text-gray-800'
+              }`}
+            >
+              ← Back
+            </Link>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate">
+                Ribbit Schedule
+              </h1>
+              <p className="text-xs text-gray-500 truncate">
+                {activeSchedule ? activeSchedule.title : 'Create your first budget plan'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowBuilder((v) => !v)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer whitespace-nowrap"
+            >
+              {showBuilder ? 'Close builder' : '+ New plan'}
+            </button>
+
+            {activeSchedule && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-rose-300 text-rose-600 dark:border-rose-900 dark:text-rose-300 cursor-pointer whitespace-nowrap"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </header>
+
+        {pendingDraft && (
+          <div
+            className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 flex-wrap ${
+              isDark
+                ? 'bg-[#1a2920] border-emerald-700/70'
+                : 'bg-[#eaf6e6] border-[#b7ddb0]'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                Draft schedule ready — save to keep it
+              </p>
+              <p className="text-[11px] text-gray-600 dark:text-gray-300">
+                {pendingDraft.title} · {pendingDraft.horizon_days === 30 ? 'Monthly (4 weeks)' : 'Weekly (7 days)'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDiscardDraft}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-gray-300 dark:border-gray-700 cursor-pointer"
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirmDraft}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#234232] text-white hover:bg-[#193024] disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? 'Saving...' : 'Save schedule'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {combinedScheduleItems.length > 0 && (
+          <section
+            className={`rounded-3xl p-4 border space-y-2.5 ${
+              isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                Saved schedules ({combinedScheduleItems.length})
+              </h2>
+              {combinedScheduleItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllSchedules((v) => !v)}
+                  className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                >
+                  {showAllSchedules ? 'Show selected' : 'Show all'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {visibleScheduleItems.map((item) => {
+                const isSelected = item.id === activeSchedule?.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveScheduleId(item.id)
+                      setIsEditingDistribution(false)
+                    }}
+                    className={`px-3 py-2 rounded-2xl text-xs font-semibold border transition cursor-pointer flex items-center gap-2 ${
+                      isSelected
+                        ? 'bg-[#c4f24b] text-[#172814] border-[#a8d832]'
+                        : isDark
+                        ? 'bg-[#121815] border-gray-800 text-gray-300'
+                        : 'bg-[#f8f9f5] border-gray-200 text-gray-700'
+                    }`}
+                  >
+                    <span>{item.title}</span>
+                    {item.isDraft && (
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                        Draft
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        )}
+
+        {showBuilder && (
+          <form
+            onSubmit={handleGenerateFromIntake}
+            className={`rounded-3xl p-4 border space-y-4 ${
+              isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold">Build new schedule</h2>
+              <span className="text-xs text-gray-500">{currency}</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Total budget ({symbol})</label>
+                <input
+                  type="number"
+                  min="10"
+                  step="1"
+                  value={incomeInput}
+                  onChange={(e) => setIncomeInput(e.target.value)}
+                  className={`w-full rounded-2xl px-3.5 py-2.5 text-sm font-semibold border ${
+                    isDark ? 'bg-[#121815] border-gray-800' : 'bg-[#f8f9f5] border-gray-200'
+                  }`}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Horizon</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHorizonDays(7)}
+                    className={`py-2.5 rounded-2xl text-xs font-bold border cursor-pointer ${
+                      horizonDays === 7
+                        ? 'bg-[#c4f24b] text-[#172814] border-[#a8d832]'
+                        : isDark
+                        ? 'bg-[#121815] border-gray-800 text-gray-300'
+                        : 'bg-[#f8f9f5] border-gray-200 text-gray-700'
+                    }`}
+                  >
+                    7 Days
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHorizonDays(30)}
+                    className={`py-2.5 rounded-2xl text-xs font-bold border cursor-pointer ${
+                      horizonDays === 30
+                        ? 'bg-[#c4f24b] text-[#172814] border-[#a8d832]'
+                        : isDark
+                        ? 'bg-[#121815] border-gray-800 text-gray-300'
+                        : 'bg-[#f8f9f5] border-gray-200 text-gray-700'
+                    }`}
+                  >
+                    30 Days (4 wks)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-500 mb-1.5">Categories</label>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_CATEGORIES.map((cat) => {
+                  const active = selectedCategories.includes(cat)
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => toggleCategory(cat)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                        active
+                          ? 'bg-[#234232] text-white border-[#234232]'
+                          : isDark
+                          ? 'bg-[#121815] border-gray-800 text-gray-300'
+                          : 'bg-[#f8f9f5] border-gray-200 text-gray-600'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 rounded-2xl text-xs font-bold bg-[#234232] text-white hover:bg-[#193024] cursor-pointer"
+            >
+              Generate draft schedule
+            </button>
+          </form>
+        )}
+
+        {activeSchedule && (
+          <section className="grid grid-cols-3 gap-2.5">
+            <div
+              className={`rounded-2xl p-3.5 border ${
+                isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+              }`}
+            >
+              <p className="text-[11px] text-gray-500">Planned</p>
+              <p className="text-sm sm:text-base font-bold tabular-nums mt-0.5">
+                {formatMoney(symbol, totals.planned, 0)}
+              </p>
+            </div>
+            <div
+              className={`rounded-2xl p-3.5 border ${
+                isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+              }`}
+            >
+              <p className="text-[11px] text-gray-500">Spent</p>
+              <p className="text-sm sm:text-base font-bold tabular-nums mt-0.5">
+                {formatMoney(symbol, totals.actual, 0)}
+              </p>
+            </div>
+            <div
+              className={`rounded-2xl p-3.5 border ${
+                isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+              }`}
+            >
+              <p className="text-[11px] text-gray-500">
+                {totals.remaining < 0 ? 'Over' : 'Left'}
+              </p>
+              <p
+                className={`text-sm sm:text-base font-bold tabular-nums mt-0.5 ${
+                  totals.remaining < 0 ? 'text-rose-600 dark:text-rose-400' : ''
+                }`}
+              >
+                {formatMoney(symbol, Math.abs(totals.remaining), 0)}
+              </p>
+            </div>
+          </section>
+        )}
+
+        {activeSchedule && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setViewMode('schedule')}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-bold border cursor-pointer ${
+                viewMode === 'schedule'
+                  ? 'bg-[#c4f24b] text-[#172814] border-[#a8d832]'
+                  : isDark
+                  ? 'bg-[#18211c] border-gray-800 text-gray-300'
+                  : 'bg-white border-gray-200 text-gray-700'
+              }`}
+            >
+              Period cards
+            </button>
+            <button
+              type="button"
+              onClick={handleSelectMatrixView}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-bold border cursor-pointer ${
+                viewMode === 'matrix'
+                  ? 'bg-[#c4f24b] text-[#172814] border-[#a8d832]'
+                  : isDark
+                  ? 'bg-[#18211c] border-gray-800 text-gray-300'
+                  : 'bg-white border-gray-200 text-gray-700'
+              }`}
+            >
+              Category matrix
+            </button>
+          </div>
+        )}
+
         {viewMode === 'schedule' && computedPeriods.length > 0 && (
           <section
             className={`rounded-3xl p-4 border space-y-2.5 ${
@@ -1174,7 +1502,311 @@ function ScheduleContent() {
             })}
           </section>
         )}
+
+        {viewMode === 'matrix' && computedPeriods.length > 0 && (
+          <section
+            ref={matrixSectionRef}
+            className={`rounded-3xl p-4 border space-y-3 overflow-x-auto ${
+              isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <h2 className="text-sm font-bold">Category matrix</h2>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-gray-500">
+                  <th className="py-2 pr-3">Category</th>
+                  {computedPeriods.map((p) => (
+                    <th key={p.id} className="py-2 px-2 whitespace-nowrap">
+                      {p.periodLabel}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {activeCategories.map((cat) => (
+                  <tr key={cat} className="border-b border-gray-100 dark:border-gray-800/60">
+                    <td className="py-2 pr-3 font-semibold whitespace-nowrap">{cat}</td>
+                    {computedPeriods.map((p) => {
+                      const alloc = p.allocations.find((a) => a.category === cat)
+                      return (
+                        <td key={`${cat}-${p.id}`} className="py-2 px-2 tabular-nums whitespace-nowrap">
+                          {alloc ? formatMoney(symbol, alloc.plannedDisplay, 0) : '—'}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {categoryBreakdown.length > 0 && (
+          <section
+            ref={planDistributionRef}
+            className={`rounded-3xl p-4 border space-y-3 ${
+              isDark ? 'bg-[#18211c] border-gray-800' : 'bg-white border-gray-100'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold">Plan distribution</h2>
+              {!isEditingDistribution ? (
+                <button
+                  type="button"
+                  onClick={startDistributionEditor}
+                  className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                >
+                  Edit %
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleNormalizePct}
+                    className="text-xs font-semibold text-gray-500 cursor-pointer"
+                  >
+                    Normalize
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveDistribution}
+                    className="px-3 py-1 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                  >
+                    Save %
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!isEditingDistribution ? (
+              <div className="space-y-2">
+                {categoryBreakdown.map((item) => (
+                  <div key={item.category} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full inline-block"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        {item.category}
+                      </span>
+                      <span className="tabular-nums text-gray-500">
+                        {item.pct}% · {formatMoney(symbol, item.amount, 0)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${item.pct}%`, backgroundColor: item.color }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-gray-500">
+                  <span>Total share</span>
+                  <span
+                    className={`font-bold tabular-nums ${
+                      Math.round(draftPctSum) === 100
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {Math.round(draftPctSum)}%
+                  </span>
+                </div>
+                {categoryBreakdown.map((item) => {
+                  const locked = lockedCategories.includes(item.category)
+                  const val = pctDrafts[item.category] ?? item.pct
+                  return (
+                    <div key={item.category} className="flex items-center gap-2.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => toggleLockCategory(item.category)}
+                        className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                          locked
+                            ? 'bg-[#234232] text-white border-[#234232]'
+                            : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                        }`}
+                      >
+                        {locked ? '🔒' : '🔓'}
+                      </button>
+                      <span className="w-28 truncate font-semibold">{item.category}</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={val}
+                        onChange={(e) => handleAdjustPct(item.category, e.target.value)}
+                        className="flex-1"
+                      />
+                      <span className="w-10 text-right tabular-nums font-bold">{val}%</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+        )}
       </main>
+
+      {editingPeriod && (
+        <div
+          onClick={closePeriodSheet}
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-3"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-3xl p-5 border shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto ${
+              isDark ? 'bg-[#18211c] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">{editingPeriod.periodLabel}</h3>
+                <p className="text-xs text-gray-500">{editingPeriod.rangeLabel}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closePeriodSheet}
+                className="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-800 text-xs font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {draftAllocations.map((alloc) => (
+                <div key={alloc.category} className="flex items-center gap-2">
+                  <span className="flex-1 text-xs font-semibold truncate">{alloc.category}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={alloc.plannedDisplay}
+                    onChange={(e) =>
+                      setDraftAllocations((prev) =>
+                        prev.map((item) =>
+                          item.category === alloc.category
+                            ? { ...item, plannedDisplay: e.target.value }
+                            : item
+                        )
+                      )
+                    }
+                    className={`w-28 rounded-xl px-2.5 py-1.5 text-xs font-bold tabular-nums border ${
+                      isDark ? 'bg-[#121815] border-gray-800' : 'bg-[#f8f9f5] border-gray-200'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCategoryFromSheet(alloc.category)}
+                    className="px-2 py-1.5 rounded-xl text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 pt-2 border-t border-gray-200 dark:border-gray-800">
+              <select
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                className={`flex-1 rounded-xl px-2.5 py-2 text-xs border ${
+                  isDark ? 'bg-[#121815] border-gray-800' : 'bg-[#f8f9f5] border-gray-200'
+                }`}
+              >
+                {ALL_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={newCategoryAmount}
+                onChange={(e) => setNewCategoryAmount(e.target.value)}
+                className={`w-20 rounded-xl px-2.5 py-2 text-xs border ${
+                  isDark ? 'bg-[#121815] border-gray-800' : 'bg-[#f8f9f5] border-gray-200'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={handleAddCategoryToSheet}
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applyToAllPeriods}
+                onChange={(e) => setApplyToAllPeriods(e.target.checked)}
+              />
+              Apply category removal to all periods
+            </label>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={closePeriodSheet}
+                className="flex-1 py-2.5 rounded-2xl text-xs font-semibold border border-gray-300 dark:border-gray-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePeriodSheet}
+                className="flex-1 py-2.5 rounded-2xl text-xs font-bold bg-[#234232] text-white hover:bg-[#193024] cursor-pointer"
+              >
+                Save changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDelete && activeSchedule && (
+        <div
+          onClick={() => setConfirmDelete(false)}
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl p-5 border shadow-2xl space-y-4 ${
+              isDark ? 'bg-[#18211c] border-gray-800 text-white' : 'bg-white border-gray-100 text-gray-900'
+            }`}
+          >
+            <h3 className="text-base font-bold">Delete schedule?</h3>
+            <p className="text-xs text-gray-500">
+              Remove &ldquo;{activeSchedule.title}&rdquo;. This cannot be undone.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="flex-1 py-2.5 rounded-2xl text-xs font-semibold border border-gray-300 dark:border-gray-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleDeleteActiveSchedule}
+                className="flex-1 py-2.5 rounded-2xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
