@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
@@ -75,6 +75,8 @@ function getRoleKey(userId) {
 }
 
 const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
+const SCHEDULE_CACHE_PREFIX = 'froggybank_ribbit_schedules_'
+const DRAFT_STORAGE_KEY = 'froggybank_ribbit_schedule_draft'
 
 // Goal deadline helper: goals without a deadline are never marked missed
 function isGoalMissed(goal) {
@@ -204,6 +206,10 @@ export default function Home() {
 
   // Savings Goals Live State
   const [goals, setGoals] = useState([])
+
+  // Budget Schedules Live State (for Budget Schedule card progress & segments)
+  const [schedules, setSchedules] = useState([])
+  const [draftSchedule, setDraftSchedule] = useState(null)
 
   // Search State
   const [searchQuery, setSearchQuery] = useState('')
@@ -739,11 +745,62 @@ export default function Home() {
     else setGoals(data || [])
   }
 
+  async function fetchSchedules(activeUserId = user?.id) {
+    if (!activeUserId) {
+      setSchedules([])
+      setDraftSchedule(null)
+      return
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        const rawDraft =
+          sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY)
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft)
+          if (Array.isArray(parsedDraft?.rows) && parsedDraft.rows.length > 0) {
+            setDraftSchedule(parsedDraft)
+          } else {
+            setDraftSchedule(null)
+          }
+        } else {
+          setDraftSchedule(null)
+        }
+      } catch {
+        setDraftSchedule(null)
+      }
+
+      const cacheKey = `${SCHEDULE_CACHE_PREFIX}${activeUserId}`
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]')
+        if (Array.isArray(cached) && cached.length > 0) {
+          setSchedules(cached)
+        }
+      } catch {}
+    }
+
+    const { data, error } = await supabase
+      .from('ribbit_schedules')
+      .select('*')
+      .eq('user_id', activeUserId)
+      .order('updated_at', { ascending: false })
+
+    if (!error && Array.isArray(data)) {
+      setSchedules(data)
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(`${SCHEDULE_CACHE_PREFIX}${activeUserId}`, JSON.stringify(data))
+        } catch {}
+      }
+    }
+  }
+
   useEffect(() => {
     if (!user?.id) return
     fetchAllTransactions(user.id)
     fetchSavedPlaces(user.id)
     fetchGoals(user.id)
+    fetchSchedules(user.id)
   }, [user?.id])
 
   const handleSearchKeyDown = (e) => {
@@ -899,6 +956,112 @@ export default function Home() {
   const overallPercentage =
     rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
   const activeGoalTitles = goals.map((g) => g.title).join(' · ') || 'No active goals'
+
+  // Live Budget Schedule progress & timeline segments (green = past on track, red = over, yellow = today, grey = pending)
+  const scheduleSummary = useMemo(() => {
+    const activePlan = draftSchedule || schedules[0] || null
+    const rows = Array.isArray(activePlan?.rows) ? activePlan.rows : []
+    if (!activePlan || rows.length === 0) return null
+
+    const isMonthly = activePlan.horizon_days === 30
+    const draftCurrency = (activePlan.currency || 'MYR').toUpperCase()
+    const draftRate = exchangeRates[draftCurrency] || 1
+    const isDraftPlan = Boolean(draftSchedule && activePlan === draftSchedule)
+    const scaleFactor = isDraftPlan ? currentRate / draftRate : currentRate
+
+    const now = new Date()
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+
+    let plannedTotal = 0
+    let actualTotal = 0
+    let onTrackCount = 0
+    let overCount = 0
+    let todayRemaining = null
+
+    const segments = rows.map((row, idx) => {
+      const allocs = Array.isArray(row.allocations) ? row.allocations : []
+      const rowPlannedBase =
+        allocs.length > 0
+          ? allocs.reduce((s, a) => s + Number(a.planned || 0), 0)
+          : Number(row.planned || 0)
+      const rowPlanned = rowPlannedBase * scaleFactor
+
+      const rowActual =
+        typeof row.manualActual === 'number'
+          ? row.manualActual * scaleFactor
+          : transactions
+              .filter((tx) => {
+                if (tx.type !== 'expense') return false
+                const txDate = new Date(tx.created_at)
+                if (Number.isNaN(txDate.getTime())) return false
+                const cats = allocs.map((a) => a.category)
+                if (cats.length > 0 && !cats.includes(tx.category)) return false
+                if (isMonthly) {
+                  const [y, m, d] = String(row.dateKey || '').split('-').map(Number)
+                  if (!y || !m || !d) return false
+                  const start = new Date(y, m - 1, d)
+                  const end = new Date(y, m - 1, d + 7)
+                  return txDate >= start && txDate < end
+                }
+                const txKey = `${txDate.getFullYear()}-${String(txDate.getMonth() + 1).padStart(
+                  2,
+                  '0'
+                )}-${String(txDate.getDate()).padStart(2, '0')}`
+                return txKey === row.dateKey
+              })
+              .reduce((s, tx) => s + Number(tx.amount || 0) * currentRate, 0)
+
+      plannedTotal += rowPlanned
+      actualTotal += rowActual
+
+      const [y, m, d] = String(row.dateKey || '').split('-').map(Number)
+      const startMs = y && m && d ? new Date(y, m - 1, d).getTime() : todayStart
+      const endMs = startMs + (isMonthly ? 7 : 1) * 86400000
+
+      const isCurrent = todayKey === row.dateKey || (todayStart >= startMs && todayStart < endMs)
+      const isPast = todayStart >= endMs
+
+      const isOver = rowActual > rowPlanned && rowPlanned > 0
+      if (isOver) overCount += 1
+      else if (isPast || isCurrent) onTrackCount += 1
+
+      if (isCurrent) {
+        todayRemaining = rowPlanned - rowActual
+      }
+
+      let color = '#cbd5e1' // Grey: pending / upcoming
+      if (isCurrent) {
+        color = isOver ? '#f43f5e' : '#eab308' // Yellow: today (red if over)
+      } else if (isPast) {
+        color = isOver ? '#f43f5e' : '#22c55e' // Green: past on track / Red: past over
+      }
+
+      return {
+        id: row.id || `seg-${idx}`,
+        isCurrent,
+        color,
+      }
+    })
+
+    return {
+      isDraftPlan,
+      horizonDays: isMonthly ? 30 : 7,
+      plannedTotal,
+      actualTotal,
+      onTrackCount,
+      overCount,
+      todayRemaining,
+      segments,
+      pillLabel:
+        overCount > 0
+          ? `! ${overCount} ${isMonthly ? 'Weeks' : 'Days'} Over`
+          : `✓ ${onTrackCount}/${rows.length} ${isMonthly ? 'Weeks' : 'Days'} On Track`,
+      isOverAlert: overCount > 0,
+    }
+  }, [draftSchedule, schedules, transactions, currentRate])
 
   const getProgressColorHex = (percentage) => {
     if (percentage < 35) return '#f43f5e'
@@ -1335,8 +1498,8 @@ export default function Home() {
                     ? 'bg-rose-950/35 border-rose-500/70 text-white hover:bg-rose-950/50'
                     : 'bg-rose-50/90 border-rose-400 text-[#1c2a23] hover:bg-rose-50'
                   : isDark
-                    ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
-                    : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
+                  ? 'bg-[#1e2723] border-gray-800 text-white hover:bg-[#24302b]'
+                  : 'bg-[#f7f4eb] border-[#ebe5d5] text-[#1c2a23] hover:bg-[#f2eee2]'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -1388,7 +1551,9 @@ export default function Home() {
                   <div
                     className="w-7 h-7 aspect-square shrink-0 rounded-full p-[2.5px] flex items-center justify-center"
                     style={{
-                      background: `conic-gradient(${getProgressColorHex(overallPercentage)} ${overallPercentage}%, #e5e7eb 0%)`,
+                      background: `conic-gradient(${getProgressColorHex(
+                        overallPercentage
+                      )} ${overallPercentage}%, #e5e7eb 0%)`,
                     }}
                   >
                     <div
@@ -1412,13 +1577,17 @@ export default function Home() {
             </div>
           </Link>
 
-                    <Link
+          <Link
             href={`/ribbit/schedule?currency=${encodeURIComponent(currency)}`}
             className="block group"
           >
             <div
-              className={`px-3.5 py-3 rounded-3xl border shadow-sm flex items-center justify-between gap-2 transition-all ${
-                isDark
+              className={`px-3.5 py-3 rounded-3xl border shadow-sm flex items-center justify-between gap-2.5 transition-all ${
+                scheduleSummary?.isOverAlert
+                  ? isDark
+                    ? 'bg-rose-950/35 border-rose-500/60 text-white hover:bg-rose-950/50'
+                    : 'bg-rose-50/85 border-rose-300 text-[#1c2a23] hover:bg-rose-50'
+                  : isDark
                   ? 'bg-[#1a2621] border-emerald-900/50 text-white hover:bg-[#21312a]'
                   : 'bg-[#eef6ea] border-[#d3e4cc] text-[#1c2a23] hover:bg-[#e4f0de]'
               }`}
@@ -1431,26 +1600,70 @@ export default function Home() {
                 >
                   🗓️
                 </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-xs font-bold tracking-tight whitespace-nowrap">
-                    Budget Schedule
-                  </p>
-                  <span
-                    className={`inline-block text-[9px] font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap ${
-                      isDark
-                        ? 'text-[#c4f24b] bg-[#c4f24b]/15'
-                        : 'text-[#3f6212] bg-[#c4f24b]/35'
-                    }`}
-                  >
-                    Planner
-                  </span>
-                  <p
-                    className={`text-[10px] whitespace-nowrap font-medium ${
-                      isDark ? 'text-gray-300' : 'text-gray-600'
-                    }`}
-                  >
-                    Daily &amp; weekly limits
-                  </p>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-xs font-bold tracking-tight whitespace-nowrap">
+                      Budget Schedule
+                    </p>
+                    <span
+                      className={`inline-block text-[9px] font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap ${
+                        scheduleSummary?.isOverAlert
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : isDark
+                          ? 'text-[#c4f24b] bg-[#c4f24b]/15'
+                          : 'text-[#3f6212] bg-[#c4f24b]/35'
+                      }`}
+                    >
+                      {scheduleSummary ? scheduleSummary.pillLabel : 'Planner'}
+                    </span>
+                    {scheduleSummary?.isDraftPlan && (
+                      <span className="inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                        Draft
+                      </span>
+                    )}
+                  </div>
+
+                  {scheduleSummary ? (
+                    <>
+                      <p
+                        className={`text-[10px] font-medium tabular-nums truncate ${
+                          isDark ? 'text-gray-300' : 'text-gray-600'
+                        }`}
+                      >
+                        {currentSymbol}
+                        {scheduleSummary.actualTotal.toFixed(0)} / {currentSymbol}
+                        {scheduleSummary.plannedTotal.toFixed(0)} spent
+                        {typeof scheduleSummary.todayRemaining === 'number'
+                          ? ` · Today: ${currentSymbol}${Math.max(
+                              0,
+                              scheduleSummary.todayRemaining
+                            ).toFixed(0)} left`
+                          : ''}
+                      </p>
+                      <div className="flex items-center gap-1">
+                        {scheduleSummary.segments.map((seg) => (
+                          <span
+                            key={seg.id}
+                            style={{ backgroundColor: seg.color }}
+                            className={`h-2 flex-1 rounded-full ${
+                              seg.isCurrent ? 'ring-2 ring-amber-400/90' : ''
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <p className="text-[9px] text-gray-500">
+                        Green = past on track · Yellow = today · Grey = pending
+                      </p>
+                    </>
+                  ) : (
+                    <p
+                      className={`text-[10px] whitespace-nowrap font-medium ${
+                        isDark ? 'text-gray-300' : 'text-gray-600'
+                      }`}
+                    >
+                      Daily &amp; weekly limits
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1619,9 +1832,7 @@ export default function Home() {
         {/* Footer */}
         <footer
           className={`mt-6 pt-3 border-t text-[10px] ${
-            isDark
-              ? 'border-gray-800/70 text-gray-500/80'
-              : 'border-gray-200/80 text-gray-400'
+            isDark ? 'border-gray-800/70 text-gray-500/80' : 'border-gray-200/80 text-gray-400'
           }`}
         >
           <div className="text-center">
@@ -2267,14 +2478,22 @@ export default function Home() {
             .filter((t) => {
               const d = new Date(t.created_at)
               const now = new Date()
-              return t.type === 'income' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
+              return (
+                t.type === 'income' &&
+                d.getMonth() === now.getMonth() &&
+                d.getFullYear() === now.getFullYear()
+              )
             })
             .reduce((acc, t) => acc + Number(t.amount) * currentRate, 0),
           monthlyExpense: transactions
             .filter((t) => {
               const d = new Date(t.created_at)
               const now = new Date()
-              return t.type === 'expense' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
+              return (
+                t.type === 'expense' &&
+                d.getMonth() === now.getMonth() &&
+                d.getFullYear() === now.getFullYear()
+              )
             })
             .reduce((acc, t) => acc + Number(t.amount) * currentRate, 0),
           top3Categories: categoryBreakdown.slice(0, 3).map((c) => ({
