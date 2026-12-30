@@ -6,7 +6,6 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import RibbitWidget from '@/components/RibbitWidget'
 
-// Native Android WebView bridge helpers (window.AndroidApp @JavascriptInterface)
 function isAndroidBridgeAvailable() {
   return (
     typeof window !== 'undefined' &&
@@ -50,7 +49,6 @@ function requestNativeNotificationPermission() {
   return false
 }
 
-// Per-user storage keys so separate accounts don't overwrite each other's settings
 function getAndroidNotifKey(userId) {
   return userId ? `android_native_notifications_${userId}` : null
 }
@@ -78,7 +76,6 @@ const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Ot
 const SCHEDULE_CACHE_PREFIX = 'froggybank_ribbit_schedules_'
 const DRAFT_STORAGE_KEY = 'froggybank_ribbit_schedule_draft'
 
-// Goal deadline helper: goals without a deadline are never marked missed
 function isGoalMissed(goal) {
   if (!goal) return false
   if (Number(goal.current || 0) >= Number(goal.target || 0)) return false
@@ -87,7 +84,6 @@ function isGoalMissed(goal) {
   return !Number.isNaN(dueMs) && dueMs < Date.now()
 }
 
-// Distance calculation utility (Haversine formula in meters)
 function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   const R = 6371e3
   const dLat = ((lat2 - lat1) * Math.PI) / 180
@@ -109,7 +105,6 @@ export default function Home() {
   const [profile, setProfile] = useState(null)
   const router = useRouter()
 
-  // Profile Review Modal State
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [isEditingName, setIsEditingName] = useState(false)
   const [nameInput, setNameInput] = useState('')
@@ -117,8 +112,6 @@ export default function Home() {
   const [savingProfile, setSavingProfile] = useState(false)
 
   const searchInputRef = useRef(null)
-
-  // Selected transaction for full details modal (opened from search dropdown)
   const [selectedTransaction, setSelectedTransaction] = useState(null)
 
   async function fetchProfile(userId) {
@@ -189,10 +182,7 @@ export default function Home() {
     router.push('/auth')
   }
 
-  // All transactions (powers main balance, monthly spending chart & search dropdown)
   const [transactions, setTransactions] = useState([])
-
-  // Pinned locations for combined search dropdown
   const [savedPlaces, setSavedPlaces] = useState([])
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false)
   const searchBoxRef = useRef(null)
@@ -204,17 +194,11 @@ export default function Home() {
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0])
   const [loading, setLoading] = useState(false)
 
-  // Savings Goals Live State
   const [goals, setGoals] = useState([])
-
-  // Budget Schedules Live State (for Budget Schedule card progress & segments)
   const [schedules, setSchedules] = useState([])
   const [draftSchedule, setDraftSchedule] = useState(null)
 
-  // Search State
   const [searchQuery, setSearchQuery] = useState('')
-
-  // In-App Toast Notification State
   const [toast, setToast] = useState(null)
 
   const showToast = (message, title = 'Success', iconSrc = FROG_TOAST_LOGO) => {
@@ -224,7 +208,6 @@ export default function Home() {
     }, 3000)
   }
 
-  // Settings, Theme & GPS Toggle State — Synced per user when logged in
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isGpsEnabled, setIsGpsEnabled] = useState(() => readGpsPreference(null))
   const [isGpsPromptOpen, setIsGpsPromptOpen] = useState(false)
@@ -291,13 +274,13 @@ export default function Home() {
           console.error('Failed to send GPS status notification:', err)
         }
       }
-    }
-    if (boolVal && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        () => {},
-        () => {},
-        { enableHighAccuracy: true, timeout: 10000 }
-      )
+      if (boolVal && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+        navigator.geolocation.getCurrentPosition(
+          () => {},
+          () => {},
+          { enableHighAccuracy: true, timeout: 10000 }
+        )
+      }
     }
   }
 
@@ -609,7 +592,6 @@ export default function Home() {
 
       try {
         const registration = await navigator.serviceWorker.register('/sw.js')
-
         const permissionResult = await Notification.requestPermission()
         if (permissionResult !== 'granted') {
           alert('Notification permission denied.')
@@ -623,7 +605,6 @@ export default function Home() {
         }
 
         const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey)
-
         const subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: convertedVapidKey,
@@ -631,7 +612,7 @@ export default function Home() {
 
         const { error } = await supabase.from('push_subscriptions').insert({
           user_id: user.id,
-          subscription: subscription,
+          subscription,
         })
 
         if (error) {
@@ -851,7 +832,6 @@ export default function Home() {
           : 'New Expense Logged'
 
       showToast(`${trimmedDesc} — ${formattedAmt}`, toastTitle)
-
       setDescription('')
       setAmount('')
       await fetchAllTransactions(user.id)
@@ -957,7 +937,6 @@ export default function Home() {
     rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
   const activeGoalTitles = goals.map((g) => g.title).join(' · ') || 'No active goals'
 
-  // Live Budget Schedule progress & timeline segments (green = past on track, red = over, yellow = today, grey = pending)
   const scheduleSummary = useMemo(() => {
     const activePlan = draftSchedule || schedules[0] || null
     const rows = Array.isArray(activePlan?.rows) ? activePlan.rows : []
@@ -1032,11 +1011,11 @@ export default function Home() {
         todayRemaining = rowPlanned - rowActual
       }
 
-      let color = '#cbd5e1' // Grey: pending / upcoming
+      let color = '#cbd5e1'
       if (isCurrent) {
-        color = isOver ? '#f43f5e' : '#eab308' // Yellow: today (red if over)
+        color = isOver ? '#f43f5e' : '#eab308'
       } else if (isPast) {
-        color = isOver ? '#f43f5e' : '#22c55e' // Green: past on track / Red: past over
+        color = isOver ? '#f43f5e' : '#22c55e'
       }
 
       return {
@@ -1196,7 +1175,7 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Instant Search Bar with Integrated Nearby Button & Differentiated Dropdown */}
+        {/* Search Bar */}
         <div ref={searchBoxRef} className="relative">
           <div
             className={`relative flex items-center rounded-2xl border shadow-sm transition-all ${
@@ -1237,9 +1216,7 @@ export default function Home() {
                 ✕
               </button>
             )}
-
             <div className={`h-5 w-px shrink-0 ${isDark ? 'bg-gray-700' : 'bg-gray-200'}`} />
-
             <Link
               href="/nearby"
               onClick={handleNearbyClick}
@@ -1608,16 +1585,16 @@ export default function Home() {
                     <span
                       className={`inline-block text-[9px] font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap ${
                         scheduleSummary?.isOverAlert
-                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          ? 'bg-rose-600 text-white'
                           : isDark
-                          ? 'text-[#c4f24b] bg-[#c4f24b]/15'
-                          : 'text-[#3f6212] bg-[#c4f24b]/35'
+                          ? 'text-[#c4f24b] bg-[#c4f24b]/20'
+                          : 'text-[#172814] bg-[#c4f24b]'
                       }`}
                     >
                       {scheduleSummary ? scheduleSummary.pillLabel : 'Planner'}
                     </span>
                     {scheduleSummary?.isDraftPlan && (
-                      <span className="inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                      <span className="inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white whitespace-nowrap">
                         Draft
                       </span>
                     )}
@@ -1626,18 +1603,21 @@ export default function Home() {
                   {scheduleSummary ? (
                     <>
                       <p
-                        className={`text-[10px] font-medium tabular-nums truncate ${
-                          isDark ? 'text-gray-300' : 'text-gray-600'
+                        className={`text-[10px] font-semibold tabular-nums truncate ${
+                          isDark ? 'text-gray-200' : 'text-gray-700'
                         }`}
                       >
                         {currentSymbol}
                         {scheduleSummary.actualTotal.toFixed(0)} / {currentSymbol}
                         {scheduleSummary.plannedTotal.toFixed(0)} spent
                         {typeof scheduleSummary.todayRemaining === 'number'
-                          ? ` · Today: ${currentSymbol}${Math.max(
-                              0,
-                              scheduleSummary.todayRemaining
-                            ).toFixed(0)} left`
+                          ? scheduleSummary.todayRemaining < 0
+                            ? ` · Today: ${currentSymbol}${Math.abs(
+                                scheduleSummary.todayRemaining
+                              ).toFixed(0)} over`
+                            : ` · Today: ${currentSymbol}${scheduleSummary.todayRemaining.toFixed(
+                                0
+                              )} left`
                           : ''}
                       </p>
                       <div className="flex items-center gap-1">
@@ -1651,9 +1631,6 @@ export default function Home() {
                           />
                         ))}
                       </div>
-                      <p className="text-[9px] text-gray-500">
-                        Green = past on track · Yellow = today · Grey = pending
-                      </p>
                     </>
                   ) : (
                     <p
@@ -1667,21 +1644,36 @@ export default function Home() {
                 </div>
               </div>
 
-              <span
-                className={`inline-flex text-[11px] font-bold px-2.5 py-1.5 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap shrink-0 transition-transform group-hover:translate-x-0.5 ${
-                  isDark
-                    ? 'bg-[#23352c] border-emerald-800/70 text-[#c4f24b]'
-                    : 'bg-white border-[#c8dcb8] text-[#1a2e05]'
-                }`}
-              >
-                <span>Schedule</span>
-                <span>→</span>
-              </span>
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                {typeof scheduleSummary?.todayRemaining === 'number' && (
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md tabular-nums whitespace-nowrap ${
+                      scheduleSummary.todayRemaining < 0
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-emerald-700 text-white'
+                    }`}
+                  >
+                    {scheduleSummary.todayRemaining < 0
+                      ? `${currentSymbol}${Math.abs(scheduleSummary.todayRemaining).toFixed(0)} over`
+                      : `${currentSymbol}${scheduleSummary.todayRemaining.toFixed(0)} left`}
+                  </span>
+                )}
+                <span
+                  className={`inline-flex text-[11px] font-bold px-2.5 py-1.5 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap transition-transform group-hover:translate-x-0.5 ${
+                    isDark
+                      ? 'bg-[#23352c] border-emerald-800/70 text-[#c4f24b]'
+                      : 'bg-white border-[#c8dcb8] text-[#1a2e05]'
+                  }`}
+                >
+                  <span>Schedule</span>
+                  <span>→</span>
+                </span>
+              </div>
             </div>
           </Link>
         </div>
 
-        {/* New Transaction Form Section */}
+        {/* New Transaction Form */}
         <div className="space-y-3.5 pt-2 scroll-mt-6">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-lg font-medium tracking-tight">New transaction</h3>
@@ -1878,7 +1870,6 @@ export default function Home() {
                   </p>
                 </div>
               </div>
-
               <button
                 type="button"
                 onClick={() => setIsProfileOpen(false)}
@@ -2080,7 +2071,6 @@ export default function Home() {
                   </p>
                 </div>
               </div>
-
               <button
                 type="button"
                 onClick={handleCloseTransactionDetail}
@@ -2175,7 +2165,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* GPS Off Prompt Modal When Clicking Nearby */}
+      {/* GPS Off Prompt Modal */}
       {isGpsPromptOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
           <div
@@ -2227,7 +2217,6 @@ export default function Home() {
               >
                 Turn on GPS &amp; open Nearby
               </button>
-
               <button
                 type="button"
                 onClick={() => {
@@ -2247,7 +2236,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* Floating In-App Toast Notification */}
+      {/* Toast */}
       {toast && (
         <div className="fixed top-5 right-5 left-5 sm:left-auto z-50">
           <div
@@ -2440,7 +2429,6 @@ export default function Home() {
               >
                 Sign Out
               </button>
-
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}

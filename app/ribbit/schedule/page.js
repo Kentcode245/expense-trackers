@@ -221,25 +221,26 @@ function buildOutlineRows(horizonDays = 7, totalBudget = 1700, categories = DEFA
   })
 }
 
+// High-contrast pills so text is always readable over tinted cards
 function getStatus(planned, actual) {
   if (actual <= 0) {
     return {
       key: 'pending',
       label: 'Pending',
-      tone: 'text-gray-600 bg-gray-100 dark:bg-gray-800 dark:text-gray-300',
+      tone: 'bg-slate-700 text-white dark:bg-slate-200 dark:text-slate-900',
     }
   }
   if (actual > planned) {
     return {
       key: 'over',
       label: '▲ Over budget',
-      tone: 'text-rose-700 bg-rose-500/15 dark:text-rose-300',
+      tone: 'bg-rose-600 text-white dark:bg-rose-500 dark:text-white',
     }
   }
   return {
     key: 'on_track',
     label: '✓ On track',
-    tone: 'text-emerald-800 bg-emerald-500/20 dark:text-emerald-200',
+    tone: 'bg-emerald-700 text-white dark:bg-emerald-400 dark:text-slate-950',
   }
 }
 
@@ -620,6 +621,7 @@ function ScheduleContent() {
     if (todayPeriod) {
       const isOver = todayPeriod.remainingDisplay < 0
       return {
+        active: true,
         label: isOver
           ? `${formatMoney(symbol, Math.abs(todayPeriod.remainingDisplay), 0)} over`
           : `${formatMoney(symbol, todayPeriod.remainingDisplay, 0)} left`,
@@ -628,21 +630,14 @@ function ScheduleContent() {
         period: todayPeriod,
       }
     }
-    if (perPeriodPlanned > 0) {
-      return {
-        label: `${formatMoney(symbol, perPeriodPlanned, 0)} left`,
-        sub: activeSchedule?.horizon_days === 30 ? 'Weekly allowance' : 'Daily allowance',
-        isOver: false,
-        period: null,
-      }
-    }
     return {
-      label: 'No plan',
-      sub: 'Tap + Schedule',
+      active: false,
+      label: computedPeriods.length > 0 ? 'No active today' : 'No plan',
+      sub: computedPeriods.length > 0 ? 'Outside current dates' : 'Tap + Schedule',
       isOver: false,
       period: null,
     }
-  }, [todayPeriod, perPeriodPlanned, symbol, activeSchedule?.horizon_days])
+  }, [todayPeriod, computedPeriods.length, symbol])
 
   const persistSchedule = async (scheduleObj, toastPrefix = 'Saved') => {
     if (!user?.id) return
@@ -1188,35 +1183,6 @@ function ScheduleContent() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Mobile-visible Today budget left pill */}
-            <button
-              type="button"
-              onClick={() => {
-                if (todayBudgetSummary.period) {
-                  setViewMode('schedule')
-                  openPeriodSheet(todayBudgetSummary.period)
-                } else {
-                  setShowBuilder(true)
-                }
-              }}
-              className={`px-3 py-1.5 rounded-xl border text-left cursor-pointer whitespace-nowrap ${
-                todayBudgetSummary.isOver
-                  ? isDark
-                    ? 'bg-rose-950/60 border-rose-500/50 text-rose-200'
-                    : 'bg-rose-50 border-rose-300 text-rose-700'
-                  : isDark
-                  ? 'bg-[#17281f] border-emerald-500/40 text-emerald-200'
-                  : 'bg-[#eef8ea] border-emerald-300 text-emerald-900'
-              }`}
-            >
-              <span className="text-[10px] font-bold uppercase tracking-wide opacity-80 mr-1">
-                Today
-              </span>
-              <span className="text-xs font-extrabold tabular-nums">
-                {todayBudgetSummary.label}
-              </span>
-            </button>
-
             <div
               className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
                 isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
@@ -1760,35 +1726,35 @@ function ScheduleContent() {
                   {activeSchedule?.horizon_days === 30 ? 'week' : 'day'}
                 </p>
               </div>
-              <span
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
-                  todayBudgetSummary.isOver
-                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                    : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
-                }`}
-              >
-                Today: {todayBudgetSummary.label}
-              </span>
+              {todayBudgetSummary.active && (
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold tabular-nums shrink-0 ${
+                    todayBudgetSummary.isOver
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-emerald-700 text-white dark:bg-emerald-400 dark:text-slate-950'
+                  }`}
+                >
+                  Today: {todayBudgetSummary.label}
+                </span>
+              )}
             </div>
 
-            {/* Status summary strip */}
+            {/* High-contrast status summary strip */}
             <div
-              className={`rounded-2xl px-3.5 py-2 border text-xs flex items-center gap-1.5 flex-wrap ${
+              className={`rounded-2xl px-3.5 py-2 border text-xs flex items-center gap-2 flex-wrap ${
                 isDark
-                  ? 'bg-[#161920] border-gray-800 text-gray-300'
-                  : 'bg-white border-gray-200/80 text-gray-600'
+                  ? 'bg-[#161920] border-gray-800 text-gray-200'
+                  : 'bg-white border-gray-200/80 text-gray-700'
               }`}
             >
               <span className="font-semibold text-gray-500">Status:</span>
-              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+              <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-700 text-white dark:bg-emerald-400 dark:text-slate-950">
                 {statusCounts.onTrack} On Track
               </span>
-              <span className="text-gray-400">·</span>
-              <span className="font-semibold text-gray-600 dark:text-gray-300">
+              <span className="px-2 py-0.5 rounded-md font-bold bg-slate-700 text-white dark:bg-slate-200 dark:text-slate-900">
                 {statusCounts.pending} Pending
               </span>
-              <span className="text-gray-400">·</span>
-              <span className="font-bold text-rose-600 dark:text-rose-400">
+              <span className="px-2 py-0.5 rounded-md font-bold bg-rose-600 text-white">
                 {statusCounts.over} Over
               </span>
             </div>
@@ -1802,15 +1768,15 @@ function ScheduleContent() {
 
               const cardTone = isOver
                 ? isDark
-                  ? 'bg-rose-950/35 border-rose-500/60 hover:border-rose-400'
-                  : 'bg-rose-50/90 border-rose-300 hover:border-rose-400'
+                  ? 'bg-rose-950/45 border-rose-500/70 hover:border-rose-400'
+                  : 'bg-rose-50 border-rose-400 hover:border-rose-500'
                 : isOnTrack
                 ? isDark
-                  ? 'bg-[#192c22] border-emerald-500/55 hover:border-emerald-400'
-                  : 'bg-[#eef8ea] border-emerald-300 hover:border-emerald-400'
+                  ? 'bg-[#192c22] border-emerald-500/60 hover:border-emerald-400'
+                  : 'bg-[#eaf6e6] border-emerald-400 hover:border-emerald-500'
                 : isDark
-                ? 'bg-[#15181d] border-gray-800 hover:border-gray-700'
-                : 'bg-white border-gray-200/80 hover:border-gray-300'
+                ? 'bg-[#16191f] border-slate-700 hover:border-slate-500'
+                : 'bg-white border-slate-300 hover:border-slate-400'
 
               return (
                 <button
@@ -1829,14 +1795,14 @@ function ScheduleContent() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-gray-500 mt-0.5 whitespace-nowrap">
+                      <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 whitespace-nowrap">
                         {period.rangeLabel}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
                       <p
                         className={`text-xs font-extrabold tabular-nums whitespace-nowrap ${
-                          isOver ? 'text-rose-600 dark:text-rose-400' : ''
+                          isOver ? 'text-rose-700 dark:text-rose-300' : ''
                         }`}
                       >
                         {isOver
@@ -1844,7 +1810,7 @@ function ScheduleContent() {
                           : `${formatMoney(symbol, period.remainingDisplay, 0)} left`}
                       </p>
                       <span
-                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${period.status.tone}`}
+                        className={`inline-block mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${period.status.tone}`}
                       >
                         {period.status.label}
                       </span>
@@ -1852,16 +1818,16 @@ function ScheduleContent() {
                   </div>
 
                   {isOver || isOnTrack ? (
-                    <div className="h-2 w-full rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
+                    <div className="h-2 w-full rounded-full overflow-hidden bg-black/15 dark:bg-white/15">
                       <div
                         style={{ width: `${Math.max(spentPct, 8)}%` }}
                         className={`h-full rounded-full transition-all ${
-                          isOver ? 'bg-rose-500' : 'bg-emerald-500'
+                          isOver ? 'bg-rose-600' : 'bg-emerald-600'
                         }`}
                       />
                     </div>
                   ) : (
-                    <div className="h-2 w-full rounded-full overflow-hidden flex bg-black/5 dark:bg-white/10">
+                    <div className="h-2 w-full rounded-full overflow-hidden flex bg-black/10 dark:bg-white/10">
                       {period.allocations.map((alloc, i) => {
                         const pct = Math.round((alloc.plannedDisplay / periodTotal) * 100)
                         return (
@@ -1878,23 +1844,23 @@ function ScheduleContent() {
                     </div>
                   )}
 
-                  <p className="text-[11px] text-gray-600 dark:text-gray-300 tabular-nums">
+                  <p className="text-[11px] font-semibold text-gray-700 dark:text-gray-200 tabular-nums">
                     {period.allocations.length}{' '}
                     {period.allocations.length === 1 ? 'category' : 'categories'} ·{' '}
                     {formatMoney(symbol, period.actualDisplay, 0)} spent of{' '}
                     {formatMoney(symbol, period.plannedDisplay, 0)}
                   </p>
 
-                  <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
+                  <div className="flex items-center justify-between gap-2 text-xs text-gray-600 dark:text-gray-300">
                     <span className="truncate">
                       {period.allocations.length}{' '}
                       {period.allocations.length === 1 ? 'category' : 'categories'}
                     </span>
                     <span
-                      className={`font-semibold whitespace-nowrap shrink-0 ${
+                      className={`font-bold whitespace-nowrap shrink-0 ${
                         isOver
                           ? 'text-rose-700 dark:text-rose-300'
-                          : 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-emerald-800 dark:text-emerald-300'
                       }`}
                     >
                       View details →
@@ -1911,7 +1877,7 @@ function ScheduleContent() {
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="min-h-10 px-4 rounded-xl text-xs font-semibold text-rose-500 border border-rose-500/30 cursor-pointer"
+              className="min-h-10 px-4 rounded-xl text-xs font-semibold text-rose-600 border border-rose-500/40 cursor-pointer"
             >
               {isViewingDraft ? 'Discard draft' : 'Delete schedule'}
             </button>
@@ -1919,7 +1885,7 @@ function ScheduleContent() {
         )}
       </main>
 
-      {/* Delete / Discard Confirmation Pop-Out Modal */}
+      {/* Delete / Discard Confirmation Modal */}
       {confirmDelete && activeSchedule && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
@@ -1937,11 +1903,9 @@ function ScheduleContent() {
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
               Confirm removal
             </p>
-
             <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center text-2xl mx-auto">
               ⚠️
             </div>
-
             <div className="space-y-1.5">
               <h2 id="delete-schedule-modal-title" className="text-lg font-extrabold tracking-tight">
                 {isViewingDraft ? 'Discard this draft?' : 'Delete this schedule?'}
@@ -1954,7 +1918,6 @@ function ScheduleContent() {
                 ? This action cannot be undone.
               </p>
             </div>
-
             <div
               className={`rounded-2xl px-4 py-3 text-xs border ${
                 isDark
@@ -1967,7 +1930,6 @@ function ScheduleContent() {
                 {activeSchedule.horizon_days || 7} days · {formatMoney(symbol, totals.planned, 0)}
               </strong>
             </div>
-
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
