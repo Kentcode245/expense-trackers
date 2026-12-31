@@ -1848,9 +1848,9 @@ function ScheduleContent() {
               const activeMetaTone = 'text-[#0f1f0c] dark:text-white'
               const pendingMetaTone = 'text-slate-500 dark:text-slate-400'
               const metaTextTone = isToday
-                ? activeMetaTone
+                ? 'text-black dark:text-white'
                 : isPending
-                ? pendingMetaTone
+                ? 'text-slate-500 dark:text-slate-400'
                 : 'text-emerald-950 dark:text-emerald-100'
 
               const categoryCountLabel = `${period.allocations.length} ${
@@ -1924,19 +1924,23 @@ function ScheduleContent() {
                   )}
 
                   <p className={`text-[11px] font-semibold tabular-nums ${metaTextTone}`}>
-                    {categoryCountLabel}{' '}
+                    {period.allocations.length}{' '}
+                    {period.allocations.length === 1 ? 'category' : 'categories'}{' '}
                     {formatAdaptiveMoney(symbol, period.actualDisplay, 8)} spent of{' '}
                     {formatMoney(symbol, period.plannedDisplay, 0)}
                   </p>
 
                   <div className={`flex items-center justify-between gap-2 text-xs ${metaTextTone}`}>
-                    <span className="truncate font-medium">{categoryCountLabel}</span>
+                    <span className="truncate font-medium">
+                      {period.allocations.length}{' '}
+                      {period.allocations.length === 1 ? 'category' : 'categories'}
+                    </span>
                     <span
                       className={`font-bold whitespace-nowrap shrink-0 ${
-                        isOver
+                        isToday
+                          ? 'text-black dark:text-white'
+                          : isOver
                           ? 'text-rose-700 dark:text-rose-300'
-                          : isToday
-                          ? 'text-[#0f1f0c] dark:text-white'
                           : isPending
                           ? 'text-slate-500 dark:text-slate-400'
                           : 'text-emerald-800 dark:text-emerald-300'
