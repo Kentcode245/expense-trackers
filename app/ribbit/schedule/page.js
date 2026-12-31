@@ -677,28 +677,6 @@ function ScheduleContent() {
   const perPeriodPlanned =
     computedPeriods.length > 0 ? totals.planned / computedPeriods.length : 0
 
-  const todayBudgetSummary = useMemo(() => {
-    if (todayPeriod) {
-      const isOver = todayPeriod.remainingDisplay < 0
-      return {
-        active: true,
-        label: isOver
-          ? `${formatMoney(symbol, Math.abs(todayPeriod.remainingDisplay), 0)} over`
-          : `${formatMoney(symbol, todayPeriod.remainingDisplay, 0)} left`,
-        sub: `${todayPeriod.periodLabel} · ${formatMoney(symbol, todayPeriod.actualDisplay, 0)} / ${formatMoney(symbol, todayPeriod.plannedDisplay, 0)}`,
-        isOver,
-        period: todayPeriod,
-      }
-    }
-    return {
-      active: false,
-      label: computedPeriods.length > 0 ? 'No active today' : 'No plan',
-      sub: computedPeriods.length > 0 ? 'Outside current dates' : 'Tap + Schedule',
-      isOver: false,
-      period: null,
-    }
-  }, [todayPeriod, computedPeriods.length, symbol])
-
   const findOverlappingSchedule = (candidate, ignoreId = null) => {
     return (
       schedules.find((existing) => {
@@ -1865,9 +1843,19 @@ function ScheduleContent() {
                 ? 'bg-[#16191f] border-slate-700 hover:border-slate-500'
                 : 'bg-white border-slate-300 hover:border-slate-400'
 
-              const metaTextTone = isPending
-                ? 'text-slate-500 dark:text-slate-400'
-                : 'text-[#172814] dark:text-gray-100'
+              // Active/Today period: solid black in light mode, crisp white in dark mode.
+              // Pending / non-active periods: muted grey.
+              const activeMetaTone = 'text-[#0f1f0c] dark:text-white'
+              const pendingMetaTone = 'text-slate-500 dark:text-slate-400'
+              const metaTextTone = isToday
+                ? activeMetaTone
+                : isPending
+                ? pendingMetaTone
+                : 'text-emerald-950 dark:text-emerald-100'
+
+              const categoryCountLabel = `${period.allocations.length} ${
+                period.allocations.length === 1 ? 'category' : 'categories'
+              }`
 
               return (
                 <button
@@ -1936,21 +1924,19 @@ function ScheduleContent() {
                   )}
 
                   <p className={`text-[11px] font-semibold tabular-nums ${metaTextTone}`}>
-                    {period.allocations.length}{' '}
-                    {period.allocations.length === 1 ? 'category' : 'categories'}{' '}
+                    {categoryCountLabel}{' '}
                     {formatAdaptiveMoney(symbol, period.actualDisplay, 8)} spent of{' '}
                     {formatMoney(symbol, period.plannedDisplay, 0)}
                   </p>
 
                   <div className={`flex items-center justify-between gap-2 text-xs ${metaTextTone}`}>
-                    <span className="truncate font-medium">
-                      {period.allocations.length}{' '}
-                      {period.allocations.length === 1 ? 'category' : 'categories'}
-                    </span>
+                    <span className="truncate font-medium">{categoryCountLabel}</span>
                     <span
                       className={`font-bold whitespace-nowrap shrink-0 ${
                         isOver
                           ? 'text-rose-700 dark:text-rose-300'
+                          : isToday
+                          ? 'text-[#0f1f0c] dark:text-white'
                           : isPending
                           ? 'text-slate-500 dark:text-slate-400'
                           : 'text-emerald-800 dark:text-emerald-300'
