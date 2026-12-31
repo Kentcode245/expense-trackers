@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, Suspense } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
@@ -567,6 +567,13 @@ function ScheduleContent() {
 
   const [user, setUser] = useState(null)
   const [isDark, setIsDark] = useState(false)
+
+  // Apply the saved theme before the first paint, without waiting for Supabase
+  useLayoutEffect(() => {
+    try {
+      setIsDark(localStorage.getItem('app_theme') === 'dark')
+    } catch {}
+  }, [])
   const [schedules, setSchedules] = useState([])
   const [activeScheduleId, setActiveScheduleId] = useState(null)
   const [transactions, setTransactions] = useState([])
@@ -1620,8 +1627,15 @@ function ScheduleContent() {
                         </p>
                         <p className="text-sm font-bold mt-0.5 break-words">{s.title}</p>
                         <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">
-                          {s.horizon_days || 7}-day · {formatDayMonthSpaced(span.startKey)} –{' '}
-                          {formatDayMonthSpaced(span.endKey)} · {formatMoney(symbol, planTotal, 0)}
+                          <span className="inline-block whitespace-nowrap mr-2">
+                            {s.horizon_days || 7}-day
+                          </span>
+                          <span className="inline-block whitespace-nowrap mr-2">
+                            {formatDayMonthSpaced(span.startKey)} – {formatDayMonthSpaced(span.endKey)}
+                          </span>
+                          <span className="inline-block whitespace-nowrap">
+                            {formatMoney(symbol, planTotal, 0)}
+                          </span>
                         </p>
                       </button>
 
@@ -1925,8 +1939,11 @@ function ScheduleContent() {
             <div>
               <h2 className="text-base font-bold tracking-tight">Category matrix</h2>
               <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                Swipe horizontally to compare{' '}
+                Swipe sideways to compare{' '}
                 {activeSchedule?.horizon_days === 30 ? 'weeks' : 'days'}.
+                <span className="hidden portrait:block font-semibold">
+                  📱↻ Tip: turn your phone sideways (landscape) to see more of the table.
+                </span>
               </p>
             </div>
 
@@ -2069,13 +2086,13 @@ function ScheduleContent() {
             </div>
 
             <div
-              className={`rounded-2xl px-3.5 py-2 border text-xs flex items-center gap-2 flex-wrap ${
+              className={`rounded-2xl px-3.5 py-2 border text-xs grid grid-cols-3 gap-2 ${
                 isDark
                   ? 'bg-[#161920] border-gray-800 text-gray-200'
                   : 'bg-white border-gray-200/80 text-gray-700'
               }`}
             >
-              <span className="font-semibold text-gray-500">Status:</span>
+              <span className="col-span-3 font-semibold text-gray-500">Status:</span>
               {[
                 ['on_track', 'On Track'],
                 ['pending', 'Pending'],
@@ -2084,7 +2101,7 @@ function ScheduleContent() {
               ]
                 .filter(([key]) => (isViewingDraft ? key === 'draft' : key !== 'draft'))
                 .map(([key, label]) => (
-                  <span key={key} className={`px-2 py-0.5 rounded-md font-bold ${STATUS[key].tone}`}>
+                  <span key={key} className={`px-1 py-1 rounded-md font-bold text-center ${STATUS[key].tone}`}>
                     {statusCounts[key]} {label}
                   </span>
                 ))}
@@ -2189,8 +2206,6 @@ function ScheduleContent() {
                   )}
 
                   <p className={`text-[11px] font-semibold tabular-nums ${metaTextTone}`}>
-                    {period.allocations.length}{' '}
-                    {period.allocations.length === 1 ? 'category' : 'categories'}{' '}
                     {formatAdaptiveMoney(symbol, period.actualDisplay, 8)} spent of{' '}
                     {formatMoney(symbol, period.plannedDisplay, 0)}
                   </p>
@@ -2620,9 +2635,21 @@ function ScheduleContent() {
   )
 }
 
+// Loading screen also shows on a full reload, before React runs, so it reads the theme itself
+const BOOT_THEME_SCRIPT = `try{if(localStorage.getItem('app_theme')==='dark')document.getElementById('schedule-boot').style.background='#101613'}catch(e){}`
+
+function ScheduleFallback() {
+  return (
+    <>
+      <div id="schedule-boot" suppressHydrationWarning className="min-h-screen bg-[#f4f6ef]" />
+      <script dangerouslySetInnerHTML={{ __html: BOOT_THEME_SCRIPT }} />
+    </>
+  )
+}
+
 export default function RibbitSchedulePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#f4f6ef]" />}>
+    <Suspense fallback={<ScheduleFallback />}>
       <ScheduleContent />
     </Suspense>
   )
