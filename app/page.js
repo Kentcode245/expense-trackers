@@ -74,7 +74,6 @@ function getRoleKey(userId) {
 
 const ROLE_OPTIONS = ['Student', 'Employee', 'Freelancer', 'Business Owner', 'Other']
 const SCHEDULE_CACHE_PREFIX = 'froggybank_ribbit_schedules_'
-const DRAFT_STORAGE_KEY = 'froggybank_ribbit_schedule_draft'
 
 function isGoalMissed(goal) {
   if (!goal) return false
@@ -196,7 +195,6 @@ export default function Home() {
 
   const [goals, setGoals] = useState([])
   const [schedules, setSchedules] = useState([])
-  const [draftSchedule, setDraftSchedule] = useState(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [toast, setToast] = useState(null)
@@ -726,36 +724,13 @@ export default function Home() {
     else setGoals(data || [])
   }
 
-  function syncDraftScheduleFromStorage() {
-    if (typeof window === 'undefined') return
-    try {
-      const rawDraft =
-        sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY)
-      if (!rawDraft) {
-        setDraftSchedule(null)
-        return
-      }
-      const parsedDraft = JSON.parse(rawDraft)
-      if (Array.isArray(parsedDraft?.rows) && parsedDraft.rows.length > 0) {
-        setDraftSchedule(parsedDraft)
-      } else {
-        setDraftSchedule(null)
-      }
-    } catch {
-      setDraftSchedule(null)
-    }
-  }
-
   async function fetchSchedules(activeUserId = user?.id) {
     if (!activeUserId) {
       setSchedules([])
-      setDraftSchedule(null)
       return
     }
 
     if (typeof window !== 'undefined') {
-      syncDraftScheduleFromStorage()
-
       const cacheKey = `${SCHEDULE_CACHE_PREFIX}${activeUserId}`
       try {
         const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]')
@@ -787,19 +762,6 @@ export default function Home() {
     fetchSavedPlaces(user.id)
     fetchGoals(user.id)
     fetchSchedules(user.id)
-  }, [user?.id])
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !user?.id) return
-    const handleRefreshDraft = () => {
-      syncDraftScheduleFromStorage()
-    }
-    window.addEventListener('focus', handleRefreshDraft)
-    document.addEventListener('visibilitychange', handleRefreshDraft)
-    return () => {
-      window.removeEventListener('focus', handleRefreshDraft)
-      document.removeEventListener('visibilitychange', handleRefreshDraft)
-    }
   }, [user?.id])
 
   const handleSearchKeyDown = (e) => {
@@ -955,17 +917,13 @@ export default function Home() {
     rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
   const activeGoalTitles = goals.map((g) => g.title).join(' · ') || 'No active goals'
 
+  // Only saved schedules are shown on the dashboard card (drafts are never shown or marked on-track).
   const scheduleSummary = useMemo(() => {
-    const activePlan = draftSchedule || schedules[0] || null
+    const activePlan = schedules[0] || null
     const rows = Array.isArray(activePlan?.rows) ? activePlan.rows : []
     if (!activePlan || rows.length === 0) return null
 
     const isMonthly = activePlan.horizon_days === 30
-    const draftCurrency = (activePlan.currency || 'MYR').toUpperCase()
-    const draftRate = exchangeRates[draftCurrency] || 1
-    const isDraftPlan = Boolean(draftSchedule && activePlan === draftSchedule)
-    const scaleFactor = isDraftPlan ? currentRate / draftRate : currentRate
-
     const now = new Date()
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
       now.getDate()
@@ -976,7 +934,6 @@ export default function Home() {
     let actualTotal = 0
     let onTrackCount = 0
     let overCount = 0
-    let todayRemaining = null
 
     const segments = rows.map((row, idx) => {
       const allocs = Array.isArray(row.allocations) ? row.allocations : []
@@ -984,11 +941,11 @@ export default function Home() {
         allocs.length > 0
           ? allocs.reduce((s, a) => s + Number(a.planned || 0), 0)
           : Number(row.planned || 0)
-      const rowPlanned = rowPlannedBase * scaleFactor
+      const rowPlanned = rowPlannedBase * currentRate
 
       const rowActual =
         typeof row.manualActual === 'number'
-          ? row.manualActual * scaleFactor
+          ? row.manualActual * currentRate
           : transactions
               .filter((tx) => {
                 if (tx.type !== 'expense') return false
@@ -1025,10 +982,6 @@ export default function Home() {
       if (isOver) overCount += 1
       else if (isPast || isCurrent) onTrackCount += 1
 
-      if (isCurrent) {
-        todayRemaining = rowPlanned - rowActual
-      }
-
       let color = '#cbd5e1'
       if (isCurrent) {
         color = isOver ? '#f43f5e' : '#eab308'
@@ -1044,13 +997,11 @@ export default function Home() {
     })
 
     return {
-      isDraftPlan,
       horizonDays: isMonthly ? 30 : 7,
       plannedTotal,
       actualTotal,
       onTrackCount,
       overCount,
-      todayRemaining,
       segments,
       pillLabel:
         overCount > 0
@@ -1058,7 +1009,7 @@ export default function Home() {
           : `✓ ${onTrackCount}/${rows.length} ${isMonthly ? 'Weeks' : 'Days'} On Track`,
       isOverAlert: overCount > 0,
     }
-  }, [draftSchedule, schedules, transactions, currentRate])
+  }, [schedules, transactions, currentRate])
 
   const getProgressColorHex = (percentage) => {
     if (percentage < 35) return '#f43f5e'
@@ -1595,7 +1546,7 @@ export default function Home() {
                 >
                   🗓️
                 </div>
-                <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <p className="text-xs font-bold tracking-tight whitespace-nowrap">
                       Budget Schedule
@@ -1611,32 +1562,18 @@ export default function Home() {
                     >
                       {scheduleSummary ? scheduleSummary.pillLabel : 'Planner'}
                     </span>
-                    {scheduleSummary?.isDraftPlan && (
-                      <span className="inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white whitespace-nowrap">
-                        Draft
-                      </span>
-                    )}
                   </div>
 
                   {scheduleSummary ? (
                     <>
                       <p
-                        className={`text-[10px] font-semibold tabular-nums truncate ${
-                          isDark ? 'text-gray-200' : 'text-gray-700'
+                        className={`text-[9px] font-semibold tabular-nums truncate ${
+                          isDark ? 'text-gray-300' : 'text-gray-600'
                         }`}
                       >
                         {currentSymbol}
-                        {scheduleSummary.actualTotal.toFixed(0)} / {currentSymbol}
+                        {scheduleSummary.actualTotal.toFixed(0)}/{currentSymbol}
                         {scheduleSummary.plannedTotal.toFixed(0)} spent
-                        {typeof scheduleSummary.todayRemaining === 'number'
-                          ? scheduleSummary.todayRemaining < 0
-                            ? ` · Today: ${currentSymbol}${Math.abs(
-                                scheduleSummary.todayRemaining
-                              ).toFixed(0)} over`
-                            : ` · Today: ${currentSymbol}${scheduleSummary.todayRemaining.toFixed(
-                                0
-                              )} left`
-                          : ''}
                       </p>
                       <div className="flex items-center gap-1">
                         {scheduleSummary.segments.map((seg) => (
@@ -1662,31 +1599,16 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-1 shrink-0">
-                {typeof scheduleSummary?.todayRemaining === 'number' && (
-                  <span
-                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md tabular-nums whitespace-nowrap ${
-                      scheduleSummary.todayRemaining < 0
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-emerald-700 text-white'
-                    }`}
-                  >
-                    {scheduleSummary.todayRemaining < 0
-                      ? `${currentSymbol}${Math.abs(scheduleSummary.todayRemaining).toFixed(0)} over`
-                      : `${currentSymbol}${scheduleSummary.todayRemaining.toFixed(0)} left`}
-                  </span>
-                )}
-                <span
-                  className={`inline-flex text-[11px] font-bold px-2.5 py-1.5 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap transition-transform group-hover:translate-x-0.5 ${
-                    isDark
-                      ? 'bg-[#23352c] border-emerald-800/70 text-[#c4f24b]'
-                      : 'bg-white border-[#c8dcb8] text-[#1a2e05]'
-                  }`}
-                >
-                  <span>Schedule</span>
-                  <span>→</span>
-                </span>
-              </div>
+              <span
+                className={`inline-flex text-[11px] font-bold px-2.5 py-1.5 rounded-xl border shadow-2xs items-center gap-1 whitespace-nowrap shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                  isDark
+                    ? 'bg-[#23352c] border-emerald-800/70 text-[#c4f24b]'
+                    : 'bg-white border-[#c8dcb8] text-[#1a2e05]'
+                }`}
+              >
+                <span>Schedule</span>
+                <span>→</span>
+              </span>
             </div>
           </Link>
         </div>
