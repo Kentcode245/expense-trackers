@@ -1843,15 +1843,13 @@ function ScheduleContent() {
                 ? 'bg-[#16191f] border-slate-700 hover:border-slate-500'
                 : 'bg-white border-slate-300 hover:border-slate-400'
 
-              // Active/Today period: solid black in light mode, crisp white in dark mode.
-              // Pending / non-active periods: muted grey.
-              const activeMetaTone = 'text-[#0f1f0c] dark:text-white'
-              const pendingMetaTone = 'text-slate-500 dark:text-slate-400'
+              // Follow the app's own theme (isDark), not the phone's (Tailwind `dark:`).
+              // Today: black in light mode, white in dark mode. Pending: greyish.
               const metaTextTone = isToday
-                ? 'text-black dark:text-white'
+                ? isDark ? 'text-white' : 'text-black'
                 : isPending
-                ? 'text-slate-500 dark:text-slate-400'
-                : 'text-emerald-950 dark:text-emerald-100'
+                ? isDark ? 'text-slate-400' : 'text-slate-500'
+                : isDark ? 'text-emerald-100' : 'text-emerald-950'
 
               const categoryCountLabel = `${period.allocations.length} ${
                 period.allocations.length === 1 ? 'category' : 'categories'
@@ -1874,7 +1872,7 @@ function ScheduleContent() {
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] sm:text-xs leading-snug text-gray-600 dark:text-gray-400 mt-0.5">
+                      <p className={`text-[11px] sm:text-xs leading-snug mt-0.5 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
                         {period.rangeLabel}
                       </p>
                     </div>
@@ -1937,13 +1935,7 @@ function ScheduleContent() {
                     </span>
                     <span
                       className={`font-bold whitespace-nowrap shrink-0 ${
-                        isToday
-                          ? 'text-black dark:text-white'
-                          : isOver
-                          ? 'text-rose-700 dark:text-rose-300'
-                          : isPending
-                          ? 'text-slate-500 dark:text-slate-400'
-                          : 'text-emerald-800 dark:text-emerald-300'
+                        isDark ? 'text-emerald-300' : 'text-emerald-600'
                       }`}
                     >
                       View details →
