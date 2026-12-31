@@ -554,6 +554,8 @@ function ScheduleContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const matrixSectionRef = useRef(null)
+  const periodsSectionRef = useRef(null)
+  const calendarSectionRef = useRef(null)
   const planDistributionRef = useRef(null)
   const toastTimerRef = useRef(null)
 
@@ -622,13 +624,12 @@ function ScheduleContent() {
     })
   }
 
-  const handleSelectMatrixView = () => {
-    setViewMode('matrix')
+  // Switch tab, then scroll once the new section is on screen
+  const handleSelectView = (view) => {
+    setViewMode(view)
+    const ref = { schedule: periodsSectionRef, matrix: matrixSectionRef, calendar: calendarSectionRef }[view]
     requestAnimationFrame(() => {
-      matrixSectionRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      })
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
   }
 
@@ -1504,7 +1505,7 @@ function ScheduleContent() {
             >
               <button
                 type="button"
-                onClick={() => setViewMode('schedule')}
+                onClick={() => handleSelectView('schedule')}
                 className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
                   viewMode === 'schedule' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
                 }`}
@@ -1513,7 +1514,7 @@ function ScheduleContent() {
               </button>
               <button
                 type="button"
-                onClick={handleSelectMatrixView}
+                onClick={() => handleSelectView('matrix')}
                 className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
                   viewMode === 'matrix' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
                 }`}
@@ -1522,7 +1523,7 @@ function ScheduleContent() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode('calendar')}
+                onClick={() => handleSelectView('calendar')}
                 className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
                   viewMode === 'calendar' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
                 }`}
@@ -1899,6 +1900,7 @@ function ScheduleContent() {
             </button>
           </div>
         ) : viewMode === 'calendar' ? (
+          <div ref={calendarSectionRef} className="scroll-mt-20">
           <ScheduleCalendar
             items={combinedScheduleItems}
             activeSchedule={activeSchedule}
@@ -1908,10 +1910,11 @@ function ScheduleContent() {
             isDark={isDark}
             onOpen={(id) => {
               setActiveScheduleId(id)
-              setViewMode('schedule')
+              handleSelectView('schedule')
               setIsEditingDistribution(false)
             }}
           />
+          </div>
         ) : viewMode === 'matrix' ? (
           <section
             ref={matrixSectionRef}
@@ -2043,7 +2046,8 @@ function ScheduleContent() {
           </section>
         ) : (
           <section
-            className={`rounded-3xl p-4 border space-y-2.5 ${
+            ref={periodsSectionRef}
+            className={`scroll-mt-20 rounded-3xl p-4 border space-y-2.5 ${
               isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
             }`}
           >

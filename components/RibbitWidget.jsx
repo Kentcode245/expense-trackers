@@ -94,8 +94,8 @@ const FAQ_ITEMS = [
   { id: 'commands', label: '/ribbit', question: '/ribbit', answer: null },
   {
     id: 'schedule',
-    label: 'Budget schedule',
-    question: '__OPEN_SCHEDULE_7D__',
+    label: 'Plan a budget schedule',
+    question: '__OPEN_SCHEDULE__',
     answer: null,
   },
   {
@@ -134,8 +134,7 @@ Once you flip these once, they usually stick across updates—and if anything st
 
 const DEFAULT_WELCOME_CHIPS = [
   { label: 'Where did my money go?', prompt: 'Where did my money go this month?' },
-  { label: '7-day budget schedule', prompt: '__OPEN_SCHEDULE_7D__' },
-  { label: '30-day budget schedule', prompt: '__OPEN_SCHEDULE_30D__' },
+  { label: 'Plan a budget schedule', prompt: '__OPEN_SCHEDULE__' },
   { label: 'Can I afford RM250?', prompt: 'Can I afford RM250?' },
   { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
   { label: 'Pin a location', prompt: '__PIN_PROMPT__' },
@@ -146,6 +145,7 @@ const WELCOME_TEXT =
 
 const RIBBIT_COMMANDS_TEXT = `Ribbit! 🐸 Available commands:
 - /ribbit — Show this command list
+- /schedule — Plan a budget schedule (7 or 30 days)
 - /schedule7d — Start 7-day weekly budget schedule setup
 - /schedule30d — Start 30-day monthly budget schedule setup`
 
@@ -589,14 +589,16 @@ export default function RibbitWidget({
     setIsFullScreen(false)
   }
 
-  const startScheduleIntake = (horizonDays = 7) => {
+  // No horizon given: ask 7 or 30 days first
+  const startScheduleIntake = (horizonDays) => {
     const horizon = horizonDays === 30 ? 30 : 7
+    const askHorizon = !horizonDays
     const msgId = `sched-intake-${Date.now()}`
 
     setScheduleDrafts((prev) => ({
       ...prev,
       [msgId]: {
-        step: 'categories',
+        step: askHorizon ? 'horizon' : 'categories',
         horizonDays: horizon,
         categories: [...DEFAULT_SCHEDULE_CATEGORIES],
         income: '',
@@ -609,7 +611,9 @@ export default function RibbitWidget({
       {
         id: msgId,
         role: 'ribbit',
-        text: `Ribbit! 🐸 Let's build your **${horizon}-day budget schedule**. First, tick the expense categories you want in every day/week (defaults are already checked—feel free to uncheck any):`,
+        text: askHorizon
+          ? "Ribbit! 🐸 Let's plan your budget schedule. First, how long should it be?"
+          : `Ribbit! 🐸 Let's build your **${horizon}-day budget schedule**. Tick the expense categories you want in every day/week (defaults are already checked—feel free to uncheck any):`,
         scheduleIntake: {
           horizonDays: horizon,
           state: 'active',
@@ -878,6 +882,10 @@ export default function RibbitWidget({
       setShowArchivePanel((prev) => !prev)
       return
     }
+    if (chip.prompt === '__OPEN_SCHEDULE__') {
+      startScheduleIntake()
+      return
+    }
     if (chip.prompt === '__OPEN_SCHEDULE_7D__') {
       startScheduleIntake(7)
       return
@@ -931,6 +939,10 @@ export default function RibbitWidget({
       setShowArchivePanel((prev) => !prev)
       return
     }
+    if (trimmed === '__OPEN_SCHEDULE__') {
+      startScheduleIntake()
+      return
+    }
     if (trimmed === '__OPEN_SCHEDULE_7D__') {
       startScheduleIntake(7)
       return
@@ -954,8 +966,7 @@ export default function RibbitWidget({
           role: 'ribbit',
           text: RIBBIT_COMMANDS_TEXT,
           chips: [
-            { label: '7-day budget schedule', prompt: '__OPEN_SCHEDULE_7D__' },
-            { label: '30-day budget schedule', prompt: '__OPEN_SCHEDULE_30D__' },
+            { label: 'Plan a budget schedule', prompt: '__OPEN_SCHEDULE__' },
           ],
         },
       ])
@@ -965,6 +976,10 @@ export default function RibbitWidget({
     const scheduleMatch = trimmed.match(/^\/schedule([^\s]*)$/i)
     if (scheduleMatch) {
       const suffix = (scheduleMatch[1] || '').trim().toLowerCase()
+      if (!suffix) {
+        startScheduleIntake()
+        return
+      }
       if (suffix === '7d') {
         startScheduleIntake(7)
         return
@@ -982,8 +997,7 @@ export default function RibbitWidget({
           role: 'ribbit',
           text: `Ribbit! 🐸 "${trimmed}" isn't valid—use **/schedule7d** for weekly or **/schedule30d** for monthly, or tap an option below.`,
           chips: [
-            { label: '7-day budget schedule', prompt: '__OPEN_SCHEDULE_7D__' },
-            { label: '30-day budget schedule', prompt: '__OPEN_SCHEDULE_30D__' },
+            { label: 'Plan a budget schedule', prompt: '__OPEN_SCHEDULE__' },
           ],
         },
       ])
@@ -1763,7 +1777,7 @@ export default function RibbitWidget({
                       )}
                     </div>
 
-                    {/* 4-Step Schedule Intake Card */}
+                    {/* 5-Step Schedule Intake Card */}
                     {msg.role === 'ribbit' && msg.scheduleIntake && schedDraft && (
                       <div
                         className={`mt-1 w-full max-w-[95%] rounded-2xl p-2.5 border space-y-2 ${
@@ -1776,15 +1790,52 @@ export default function RibbitWidget({
                           <p className="text-[11px] font-semibold text-emerald-500">
                             Opened {schedDraft.horizonDays}-day schedule builder ✅
                           </p>
+                        ) : schedDraft.step === 'horizon' ? (
+                          <>
+                            <span className="text-[10px] font-bold uppercase text-emerald-500">
+                              Step 1 · 7 or 30 days?
+                            </span>
+                            <div className="grid grid-cols-2 gap-2">
+                              {[7, 30].map((days) => (
+                                <button
+                                  key={days}
+                                  type="button"
+                                  onClick={() =>
+                                    updateScheduleDraft(msg.id, {
+                                      step: 'categories',
+                                      horizonDays: days,
+                                    })
+                                  }
+                                  className={`min-h-12 rounded-xl px-2 py-1.5 border cursor-pointer text-xs font-bold ${
+                                    isDark
+                                      ? 'bg-[#151c19] border-emerald-800 text-gray-100'
+                                      : 'bg-white border-emerald-300 text-black'
+                                  }`}
+                                >
+                                  {days} days
+                                  <span className="block text-[10px] font-medium">
+                                    {days === 7 ? 'Daily limits' : 'Weekly limits'}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </>
                         ) : schedDraft.step === 'categories' ? (
                           <>
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
-                                Step 1 · Expense Categories
+                                Step 2 · Expense Categories
                               </span>
                               <span className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-black'}`}>
                                 {schedDraft.categories.length} selected
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => updateScheduleDraft(msg.id, { step: 'horizon' })}
+                                className={`text-[10px] cursor-pointer ${isDark ? 'text-gray-400' : 'text-black'}`}
+                              >
+                                ← {schedDraft.horizonDays} days
+                              </button>
                             </div>
 
                             <div className="flex flex-col gap-1">
@@ -1831,7 +1882,7 @@ export default function RibbitWidget({
                           <>
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
-                                Step 2 · Income / Budget ({activeCurrency})
+                                Step 3 · Income / Budget ({activeCurrency})
                               </span>
                               <button
                                 type="button"
@@ -1879,7 +1930,7 @@ export default function RibbitWidget({
                           <>
                             <div className="flex items-center justify-between gap-2 flex-wrap">
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
-                                Step 3 · Starting Date
+                                Step 4 · Starting Date
                               </span>
                               <button
                                 type="button"
@@ -1965,7 +2016,7 @@ export default function RibbitWidget({
                           <>
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
-                                Step 4 · Confirm Outline
+                                Step 5 · Confirm Outline
                               </span>
                               <button
                                 type="button"

@@ -957,7 +957,7 @@ export default function Home() {
                   const [y, m, d] = String(row.dateKey || '').split('-').map(Number)
                   if (!y || !m || !d) return false
                   const start = new Date(y, m - 1, d)
-                  const end = new Date(y, m - 1, d + 7)
+                  const end = new Date(y, m - 1, d + (idx === 3 ? 9 : 7))
                   return txDate >= start && txDate < end
                 }
                 const txKey = `${txDate.getFullYear()}-${String(txDate.getMonth() + 1).padStart(
@@ -973,7 +973,7 @@ export default function Home() {
 
       const [y, m, d] = String(row.dateKey || '').split('-').map(Number)
       const startMs = y && m && d ? new Date(y, m - 1, d).getTime() : todayStart
-      const endMs = startMs + (isMonthly ? 7 : 1) * 86400000
+      const endMs = startMs + (isMonthly ? (idx === 3 ? 9 : 7) : 1) * 86400000
 
       const isCurrent = todayKey === row.dateKey || (todayStart >= startMs && todayStart < endMs)
       const isPast = todayStart >= endMs
@@ -982,9 +982,9 @@ export default function Home() {
       if (isOver) overCount += 1
       else if (isPast || isCurrent) onTrackCount += 1
 
-      let color = '#cbd5e1'
+      let color = '#2563eb'
       if (isCurrent) {
-        color = isOver ? '#f43f5e' : '#eab308'
+        color = isOver ? '#f43f5e' : '#22c55e'
       } else if (isPast) {
         color = isOver ? '#f43f5e' : '#22c55e'
       }
