@@ -917,9 +917,8 @@ export default function Home() {
     rawTotalTarget > 0 ? Math.min(Math.round((rawTotalCurrentSaved / rawTotalTarget) * 100), 100) : 0
   const activeGoalTitles = goals.map((g) => g.title).join(' · ') || 'No active goals'
 
-  // Only saved schedules are shown on the dashboard card (drafts are never shown or marked on-track).
+  // Only saved current/upcoming schedules are shown on the dashboard card; otherwise fall back to normal state.
   const scheduleSummary = useMemo(() => {
-    // Show the plan covering today; if none, the next upcoming one; else the latest ended one
     const pad = (n) => String(n).padStart(2, '0')
     const toKey = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
     const today = toKey(new Date())
@@ -939,10 +938,7 @@ export default function Home() {
     const upcoming = spans
       .filter((x) => x.start > today)
       .sort((a, b) => a.start.localeCompare(b.start))[0]
-    const ended = spans
-      .filter((x) => x.end < today)
-      .sort((a, b) => b.end.localeCompare(a.end))[0]
-    const activePlan = (current || upcoming || ended)?.plan || null
+    const activePlan = (current || upcoming)?.plan || null
     const rows = Array.isArray(activePlan?.rows) ? activePlan.rows : []
     if (!activePlan || rows.length === 0) return null
 
