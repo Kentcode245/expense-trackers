@@ -221,7 +221,6 @@ function buildOutlineRows(horizonDays = 7, totalBudget = 1700, categories = DEFA
   })
 }
 
-// High-contrast pills so text is always readable over tinted cards
 function getStatus(planned, actual) {
   if (actual <= 0) {
     return {
@@ -402,7 +401,11 @@ function ScheduleContent() {
       } catch {}
 
       let hasDraft = false
-      if (parsedDraft?.rows?.length) {
+      const draftMatchesParam =
+        !draftParam ||
+        String(parsedDraft?.id || '').trim() === String(draftParam).trim()
+
+      if (parsedDraft?.rows?.length && draftMatchesParam) {
         hasDraft = true
         const h = parsedDraft.horizon_days === 30 ? 30 : 7
         const draftCats =
@@ -433,6 +436,8 @@ function ScheduleContent() {
         setPendingDraft(normalizedDraft)
         syncBuilderFromDraft(normalizedDraft)
         setActiveScheduleId(normalizedDraft.id)
+      } else if (parsedDraft && draftParam && !draftMatchesParam) {
+        clearDraftStorage()
       }
 
       const [{ data: schedRows }, { data: txRows }] = await Promise.all([
@@ -459,7 +464,7 @@ function ScheduleContent() {
           localStorage.setItem(cacheKey, JSON.stringify(normalizedRows))
         } catch {}
       } else if (cachedSchedules.length === 0 && hasDraft) {
-        setActiveScheduleId(parsedDraft.id)
+        setActiveScheduleId(ensureUuid(parsedDraft.id))
       }
       if (Array.isArray(txRows)) setTransactions(txRows)
     }
@@ -1739,7 +1744,6 @@ function ScheduleContent() {
               )}
             </div>
 
-            {/* High-contrast status summary strip */}
             <div
               className={`rounded-2xl px-3.5 py-2 border text-xs flex items-center gap-2 flex-wrap ${
                 isDark

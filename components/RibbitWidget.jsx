@@ -6,6 +6,24 @@ import { useRouter } from 'next/navigation'
 const RIBBIT_AVATAR = '/frog_logo_512.png'
 const SCHEDULE_DRAFT_KEY = 'froggybank_ribbit_schedule_draft'
 
+const CURRENCY_SYMBOLS = {
+  MYR: 'RM',
+  USD: '$',
+  CNY: '¥',
+  JPY: '¥',
+  GBP: '£',
+  THB: '฿',
+}
+
+const EXCHANGE_RATES = {
+  MYR: 1.0,
+  USD: 0.22,
+  CNY: 1.58,
+  JPY: 34.5,
+  GBP: 0.17,
+  THB: 7.9,
+}
+
 const DISENGAGE_OR_ACK_EXACT_PATTERN =
   /^(?:no\s*thanks|no\s*thank\s*you|nope|nah|i'?m\s*good|all\s*good|never\s*mind|nvm|bye|goodbye|later|stop|nothing\s*else|that'?s\s*all|ok|okay|k|kk|cool|got\s*it|noted|alright|aight|sounds\s*good|sure|nice|great|awesome|thanks|thank\s*you|ty|thx)[.!?]*$/i
 
@@ -23,6 +41,19 @@ function withFrogEmoji(text = '') {
   const str = String(text || '').trim()
   if (!str) return '🐸'
   return str.includes('🐸') ? str : `${str} 🐸`
+}
+
+function getCurrencySymbol(code = 'MYR') {
+  const upper = String(code || 'MYR').toUpperCase()
+  return CURRENCY_SYMBOLS[upper] || upper
+}
+
+function convertCurrencyAmount(amount, fromCurrency, toCurrency) {
+  const num = Number(amount)
+  if (!Number.isFinite(num)) return 0
+  const fromRate = EXCHANGE_RATES[String(fromCurrency || 'MYR').toUpperCase()] || 1
+  const toRate = EXCHANGE_RATES[String(toCurrency || 'MYR').toUpperCase()] || 1
+  return (num / fromRate) * toRate
 }
 
 const EXPENSE_CATEGORIES = [
@@ -246,6 +277,11 @@ export default function RibbitWidget({
   onToast,
 }) {
   const router = useRouter()
+  const activeCurrency = EXCHANGE_RATES[String(currency || 'MYR').toUpperCase()]
+    ? String(currency).toUpperCase()
+    : 'MYR'
+  const currencySymbol = getCurrencySymbol(activeCurrency)
+
   const archiveAccountId = user?.id || user?.email || 'guest'
   const archiveStorageKey = `froggybank_ribbit_archive_${archiveAccountId}`
 
@@ -257,6 +293,7 @@ export default function RibbitWidget({
   const [loadingChat, setLoadingChat] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
   const [pinningKey, setPinningKey] = useState(null)
+  const [pinCategories, setPinCategories] = useState({})
   const [copiedKey, setCopiedKey] = useState(null)
   const [goalDrafts, setGoalDrafts] = useState({})
   const [creatingGoalMsgId, setCreatingGoalMsgId] = useState(null)
@@ -313,6 +350,9 @@ export default function RibbitWidget({
       setCanEscalate(false)
       setHiddenChipsByMsg({})
       setScheduleDrafts({})
+      setGoalDrafts({})
+      setTxDrafts({})
+      setPinCategories({})
       setMessages([
         {
           id: 'welcome',
@@ -549,7 +589,7 @@ export default function RibbitWidget({
         categories: draft.categories,
         incomeAmount: amount,
       }),
-      currency,
+      currency: activeCurrency,
       incomeBasis: amount,
       createdAt: Date.now(),
     }
@@ -572,7 +612,7 @@ export default function RibbitWidget({
     setIsOpen(false)
     setIsFullScreen(false)
 
-    const url = `/ribbit/schedule?currency=${encodeURIComponent(currency)}&draft=${encodeURIComponent(payload.id)}`
+    const url = `/ribbit/schedule?currency=${encodeURIComponent(activeCurrency)}&draft=${encodeURIComponent(payload.id)}`
     router.push(url)
   }
 
@@ -585,6 +625,10 @@ export default function RibbitWidget({
     setCasualCount(0)
     setShowArchivePanel(false)
     setHiddenChipsByMsg({})
+    setScheduleDrafts({})
+    setGoalDrafts({})
+    setTxDrafts({})
+    setPinCategories({})
 
     const hasHistory = messages.some((m) => !String(m.id || '').startsWith('welcome'))
     let nextSummary = memorySummary
@@ -654,7 +698,7 @@ export default function RibbitWidget({
         chips: [
           { label: "Pin McDonald's Bandar Puteri", prompt: "Pin McDonald's Bandar Puteri" },
           { label: 'Pin IOI Puchong Jaya LRT', prompt: 'Pin IOI Puchong Jaya LRT' },
-          { label: 'Log an expense', prompt: 'Spent RM18.50 on lunch' },
+          { label: 'Log an expense', prompt: `Spent ${currencySymbol}18.50 on lunch` },
         ],
       },
     ])
@@ -679,7 +723,7 @@ export default function RibbitWidget({
           amount: amountMatch ? Number(amountMatch[1]) : '',
           category: isIncome ? 'Income' : 'Food & drink',
           note: noteMatch ? noteMatch[1].trim() : '',
-          currency,
+          currency: activeCurrency,
           state: 'pending',
         },
       },
@@ -716,7 +760,7 @@ export default function RibbitWidget({
     isGpsEnabled,
     isPushEnabled,
     theme: isDark ? 'dark' : 'light',
-    currency,
+    currency: activeCurrency,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
     ...(userCoords ? { lat: userCoords.lat, lng: userCoords.lng } : {}),
   })
@@ -871,6 +915,7 @@ export default function RibbitWidget({
                   data.proposedAction.type === 'income'
                     ? 'Income'
                     : data.proposedAction.category || 'Food & drink',
+                currency: data.proposedAction.currency || activeCurrency,
                 state: 'pending',
               }
             : null
@@ -1006,7 +1051,10 @@ export default function RibbitWidget({
             : m
         )
       )
-      onToast?.(`Created "${draft.title}" (${currency} ${targetNum.toFixed(2)}).`, 'Goal Created')
+      onToast?.(
+        `Created "${draft.title}" (${currencySymbol}${targetNum.toFixed(2)}).`,
+        'Goal Created'
+      )
     } catch (err) {
       onToast?.(err?.message || 'Could not create goal.', 'Error')
     } finally {
@@ -1034,7 +1082,7 @@ export default function RibbitWidget({
         amount: msg.txAction?.amount ? String(msg.txAction.amount) : '',
         category: msg.txAction?.category || defaultCategory,
         note: msg.txAction?.note || '',
-        currency: msg.txAction?.currency || currency,
+        currency: msg.txAction?.currency || activeCurrency,
       }
     }
     return {
@@ -1070,16 +1118,21 @@ export default function RibbitWidget({
       return
     }
     const category = draft.type === 'income' ? 'Income' : draft.category
+    const draftCurr = String(draft.currency || activeCurrency).toUpperCase()
+    const normalizedAmount =
+      draftCurr === activeCurrency
+        ? amountNum
+        : Number(convertCurrencyAmount(amountNum, draftCurr, activeCurrency).toFixed(2))
 
     setLoggingTxMsgId(msg.id)
     try {
       if (typeof onLogTransaction === 'function') {
         await onLogTransaction({
           type: draft.type,
-          amount: amountNum,
+          amount: normalizedAmount,
           category,
           note: draft.note.trim() || category,
-          currency: draft.currency || currency,
+          currency: activeCurrency,
         })
       }
       setMessages((prev) =>
@@ -1091,16 +1144,16 @@ export default function RibbitWidget({
                   ...m.txAction,
                   state: 'logged',
                   type: draft.type,
-                  amount: amountNum,
+                  amount: normalizedAmount,
                   category,
-                  currency: draft.currency || currency,
+                  currency: activeCurrency,
                 },
               }
             : m
         )
       )
       onToast?.(
-        `Logged ${draft.type}: ${draft.currency || currency} ${amountNum.toFixed(2)}.`,
+        `Logged ${draft.type}: ${getCurrencySymbol(activeCurrency)}${normalizedAmount.toFixed(2)}.`,
         'Logged'
       )
     } catch (err) {
@@ -1146,11 +1199,12 @@ export default function RibbitWidget({
   const handleConfirmPinCandidate = async (msgId, candidate, idx) => {
     if (!candidate || pinningKey) return
     const key = `${msgId}-${idx}`
+    const chosenCategory = pinCategories[key] || candidate.category || 'Food & drink'
     setPinningKey(key)
 
     try {
       if (typeof onPinLocation === 'function') {
-        await onPinLocation(candidate)
+        await onPinLocation({ ...candidate, category: chosenCategory })
       }
       setMessages((prev) =>
         prev.map((m) =>
@@ -1166,7 +1220,7 @@ export default function RibbitWidget({
             : m
         )
       )
-      onToast?.(`Pinned "${candidate.name}".`, 'Pinned')
+      onToast?.(`Pinned "${candidate.name}" (${chosenCategory}).`, 'Pinned')
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -1329,7 +1383,7 @@ export default function RibbitWidget({
                     Ribbit · FroggyBank AI
                   </h3>
                   <p className="text-[10px] text-gray-400 truncate">
-                    Quick FAQ, chat &amp; Gmail feedback
+                    Quick FAQ, chat &amp; Gmail feedback · {activeCurrency}
                   </p>
                 </div>
               </div>
@@ -1598,7 +1652,7 @@ export default function RibbitWidget({
                           <>
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
-                                Step 2 · Income / Budget
+                                Step 2 · Income / Budget ({activeCurrency})
                               </span>
                               <button
                                 type="button"
@@ -1611,7 +1665,7 @@ export default function RibbitWidget({
 
                             <div className="relative">
                               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
-                                RM
+                                {currencySymbol}
                               </span>
                               <input
                                 type="number"
@@ -1665,7 +1719,8 @@ export default function RibbitWidget({
                               <p>
                                 <span className="text-gray-400">Income / Budget:</span>{' '}
                                 <strong>
-                                  {currency} {Number(schedDraft.income || 0).toFixed(2)}
+                                  {currencySymbol}
+                                  {Number(schedDraft.income || 0).toFixed(2)} {activeCurrency}
                                 </strong>
                               </p>
                               <p>
@@ -1694,7 +1749,8 @@ export default function RibbitWidget({
                       >
                         {msg.txAction.state === 'logged' ? (
                           <p className="text-[11px] font-semibold text-emerald-600">
-                            Logged {msg.txAction.currency} {Number(msg.txAction.amount).toFixed(2)} ✅
+                            Logged {getCurrencySymbol(msg.txAction.currency)}
+                            {Number(msg.txAction.amount).toFixed(2)} ✅
                           </p>
                         ) : msg.txAction.state === 'dismissed' ? (
                           <p className="text-[11px] text-gray-400">Dismissed.</p>
@@ -1711,6 +1767,9 @@ export default function RibbitWidget({
                                 <option value="expense">expense</option>
                                 <option value="income">income</option>
                               </select>
+                              <span className="text-[10px] font-semibold text-gray-400">
+                                {getTxDraft(msg).currency}
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => handleDismissTxAction(msg.id)}
@@ -1724,7 +1783,7 @@ export default function RibbitWidget({
                                 type="number"
                                 min="0.01"
                                 step="0.01"
-                                placeholder="Amount"
+                                placeholder={`Amount (${getCurrencySymbol(getTxDraft(msg).currency)})`}
                                 value={getTxDraft(msg).amount}
                                 onChange={(e) => updateTxDraft(msg.id, msg, { amount: e.target.value })}
                                 className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
@@ -1794,7 +1853,7 @@ export default function RibbitWidget({
                               type="number"
                               min="1"
                               step="0.01"
-                              placeholder={`Target (${currency})`}
+                              placeholder={`Target (${currencySymbol})`}
                               value={getGoalDraft(msg).target}
                               onChange={(e) => updateGoalDraft(msg.id, msg, { target: e.target.value })}
                               className="w-full rounded-lg px-2 py-1 text-[11px] border bg-transparent"
@@ -1882,34 +1941,57 @@ export default function RibbitWidget({
                             {msg.pinAction.candidates.map((cand, idx) => {
                               const rowKey = `${msg.id}-${idx}`
                               const distLabel = getDistanceLabel(cand)
+                              const chosenCategory =
+                                pinCategories[rowKey] || cand.category || 'Food & drink'
                               return (
                                 <div
                                   key={rowKey}
-                                  className="rounded-xl p-1.5 border flex items-center justify-between gap-1.5"
+                                  className="rounded-xl p-1.5 border space-y-1.5"
                                 >
-                                  <div className="min-w-0">
-                                    <p className="text-[11px] font-bold truncate">
-                                      {cand.name} {distLabel ? `· ${distLabel}` : ''}
-                                    </p>
-                                    <p className="text-[9.5px] text-gray-400 truncate">{cand.address}</p>
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <div className="min-w-0">
+                                      <p className="text-[11px] font-bold truncate">
+                                        {cand.name} {distLabel ? `· ${distLabel}` : ''}
+                                      </p>
+                                      <p className="text-[9.5px] text-gray-400 truncate">
+                                        {cand.address}
+                                      </p>
+                                    </div>
+                                    <div className="flex gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyAddress(cand.address, rowKey)}
+                                        className="px-1.5 py-1 rounded text-[10px] border cursor-pointer"
+                                      >
+                                        {copiedKey === rowKey ? '✓' : 'Copy'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(pinningKey)}
+                                        onClick={() => handleConfirmPinCandidate(msg.id, cand, idx)}
+                                        className="px-2 py-1 rounded text-[10px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                                      >
+                                        Pin
+                                      </button>
+                                    </div>
                                   </div>
-                                  <div className="flex gap-1 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyAddress(cand.address, rowKey)}
-                                      className="px-1.5 py-1 rounded text-[10px] border cursor-pointer"
-                                    >
-                                      {copiedKey === rowKey ? '✓' : 'Copy'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(pinningKey)}
-                                      onClick={() => handleConfirmPinCandidate(msg.id, cand, idx)}
-                                      className="px-2 py-1 rounded text-[10px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
-                                    >
-                                      Pin
-                                    </button>
-                                  </div>
+                                  <select
+                                    value={chosenCategory}
+                                    onChange={(e) =>
+                                      setPinCategories((prev) => ({
+                                        ...prev,
+                                        [rowKey]: e.target.value,
+                                      }))
+                                    }
+                                    aria-label={`Category for ${cand.name}`}
+                                    className="w-full rounded-lg px-1.5 py-1 text-[10px] border bg-transparent"
+                                  >
+                                    {EXPENSE_CATEGORIES.map((cat) => (
+                                      <option key={cat} value={cat}>
+                                        {cat}
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
                               )
                             })}
@@ -1969,7 +2051,7 @@ export default function RibbitWidget({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder='Type /ribbit or "Spent RM18 on lunch"...'
+                placeholder={`Type /ribbit or "Spent ${currencySymbol}18 on lunch"...`}
                 className={`flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs outline-none border ${
                   isDark
                     ? 'bg-[#151c19] border-gray-700 text-gray-100'

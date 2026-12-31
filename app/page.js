@@ -726,6 +726,26 @@ export default function Home() {
     else setGoals(data || [])
   }
 
+  function syncDraftScheduleFromStorage() {
+    if (typeof window === 'undefined') return
+    try {
+      const rawDraft =
+        sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY)
+      if (!rawDraft) {
+        setDraftSchedule(null)
+        return
+      }
+      const parsedDraft = JSON.parse(rawDraft)
+      if (Array.isArray(parsedDraft?.rows) && parsedDraft.rows.length > 0) {
+        setDraftSchedule(parsedDraft)
+      } else {
+        setDraftSchedule(null)
+      }
+    } catch {
+      setDraftSchedule(null)
+    }
+  }
+
   async function fetchSchedules(activeUserId = user?.id) {
     if (!activeUserId) {
       setSchedules([])
@@ -734,22 +754,7 @@ export default function Home() {
     }
 
     if (typeof window !== 'undefined') {
-      try {
-        const rawDraft =
-          sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY)
-        if (rawDraft) {
-          const parsedDraft = JSON.parse(rawDraft)
-          if (Array.isArray(parsedDraft?.rows) && parsedDraft.rows.length > 0) {
-            setDraftSchedule(parsedDraft)
-          } else {
-            setDraftSchedule(null)
-          }
-        } else {
-          setDraftSchedule(null)
-        }
-      } catch {
-        setDraftSchedule(null)
-      }
+      syncDraftScheduleFromStorage()
 
       const cacheKey = `${SCHEDULE_CACHE_PREFIX}${activeUserId}`
       try {
@@ -782,6 +787,19 @@ export default function Home() {
     fetchSavedPlaces(user.id)
     fetchGoals(user.id)
     fetchSchedules(user.id)
+  }, [user?.id])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return
+    const handleRefreshDraft = () => {
+      syncDraftScheduleFromStorage()
+    }
+    window.addEventListener('focus', handleRefreshDraft)
+    document.addEventListener('visibilitychange', handleRefreshDraft)
+    return () => {
+      window.removeEventListener('focus', handleRefreshDraft)
+      document.removeEventListener('visibilitychange', handleRefreshDraft)
+    }
   }, [user?.id])
 
   const handleSearchKeyDown = (e) => {
@@ -2529,7 +2547,7 @@ export default function Home() {
             {
               user_id: user.id,
               place_name: candidate.name,
-              category: 'Food & drink',
+              category: candidate.category || 'Food & drink',
               latitude: candidate.lat,
               longitude: candidate.lng,
               radius_meters: 60,
