@@ -919,7 +919,30 @@ export default function Home() {
 
   // Only saved schedules are shown on the dashboard card (drafts are never shown or marked on-track).
   const scheduleSummary = useMemo(() => {
-    const activePlan = schedules[0] || null
+    // Show the plan covering today; if none, the next upcoming one; else the latest ended one
+    const pad = (n) => String(n).padStart(2, '0')
+    const toKey = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
+    const today = toKey(new Date())
+    const spans = schedules
+      .filter((plan) => plan?.rows?.length && plan.rows[0].dateKey)
+      .map((plan) => {
+        const start = plan.rows[0].dateKey
+        const last = plan.rows[plan.rows.length - 1]
+        let end = last.endKey
+        if (!end) {
+          const [y, m, d] = String(last.dateKey).split('-').map(Number)
+          end = toKey(new Date(y, m - 1, d + (plan.horizon_days === 30 ? 6 : 0)))
+        }
+        return { plan, start, end }
+      })
+    const current = spans.find((x) => x.start <= today && today <= x.end)
+    const upcoming = spans
+      .filter((x) => x.start > today)
+      .sort((a, b) => a.start.localeCompare(b.start))[0]
+    const ended = spans
+      .filter((x) => x.end < today)
+      .sort((a, b) => b.end.localeCompare(a.end))[0]
+    const activePlan = (current || upcoming || ended)?.plan || null
     const rows = Array.isArray(activePlan?.rows) ? activePlan.rows : []
     if (!activePlan || rows.length === 0) return null
 
