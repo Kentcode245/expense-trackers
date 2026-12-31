@@ -140,6 +140,59 @@ function formatPeriodRangeEn(row, isMonthly) {
   return `${formatDayMonthSpaced(startKey, false)}–${formatDayMonthSpaced(endKey, false)}`
 }
 
+
+const todayDateKey = () => toLocalDateKey(new Date())
+
+function shiftDateKey(key, days) {
+  const [y, m, d] = String(key).split('-').map(Number)
+  return toLocalDateKey(new Date(y, m - 1, d + days))
+}
+
+// First booked span touching [startKey, startKey + horizon - 1], or null
+function findSpanClash(spans, startKey, horizon) {
+  const endKey = shiftDateKey(startKey, horizon - 1)
+  return spans.find((s) => startKey <= s.endKey && endKey >= s.startKey) || null
+}
+
+// First date on or after fromKey where the whole horizon is free
+function firstFreeStart(spans, horizon, fromKey = todayDateKey()) {
+  let key = fromKey
+  let clash = findSpanClash(spans, key, horizon)
+  while (clash) {
+    key = shiftDateKey(clash.endKey, 1)
+    clash = findSpanClash(spans, key, horizon)
+  }
+  return key
+}
+
+function describeClash(clash, startKey, horizon) {
+  const range = `${formatDayMonthSpaced(clash.startKey)}–${formatDayMonthSpaced(clash.endKey)}`
+  return startKey >= clash.startKey && startKey <= clash.endKey
+    ? `${formatDayMonthSpaced(startKey)} is already occupied by "${clash.title}" (${range}).`
+    : `A ${horizon}-day plan from ${formatDayMonthSpaced(startKey)} would run into "${clash.title}" (${range}).`
+}
+
+// Older 30-day plans stopped at day 28: extend the last week only if days 29–30 are free
+function extendLegacyPlans(list) {
+  const spans = list.map((s) => ({ id: s.id, ...getScheduleDateSpan(s) }))
+  return list.map((s) => {
+    if (s.horizon_days !== 30 || !s.rows?.length) return s
+    const span = getScheduleDateSpan(s)
+    const fullEnd = shiftDateKey(span.startKey, 29)
+    if (span.endKey >= fullEnd) return s
+    const taken = spans.some(
+      (o) => o.id !== s.id && o.startKey <= fullEnd && o.endKey > span.endKey
+    )
+    if (taken) return s
+    const rows = s.rows.map((r, i) => (i === s.rows.length - 1 ? { ...r, endKey: fullEnd } : r))
+    return { ...s, rows }
+  })
+}
+
+function getRowEndKey(row, isMonthly) {
+  return row.endKey || (isMonthly ? shiftDateKey(row.dateKey, 6) : row.dateKey)
+}
+
 function getScheduleDateSpan(schedule) {
   const horizon = schedule?.horizon_days === 30 ? 30 : 7
   const rows = Array.isArray(schedule?.rows) ? schedule.rows : []
@@ -227,12 +280,14 @@ function buildOutlineRows(
   return Array.from({ length: periodCount }, (_, idx) => {
     const startDate = new Date(baseStart.getFullYear(), baseStart.getMonth(), baseStart.getDate())
     startDate.setDate(startDate.getDate() + (isMonthly ? idx * 7 : idx))
+    // 30-day plans: weeks of 7, 7, 7 and 9 days = exactly 30
+    const dayCount = isMonthly ? (idx === 3 ? 9 : 7) : 1
     const endDate = new Date(startDate)
-    endDate.setDate(startDate.getDate() + (isMonthly ? 6 : 0))
+    endDate.setDate(startDate.getDate() + dayCount - 1)
 
     const dateKey = toLocalDateKey(startDate)
     const endKey = toLocalDateKey(endDate)
-    const periodBudget = totalBudget / periodCount
+    const periodBudget = (totalBudget * dayCount) / (isMonthly ? 30 : 7)
 
     const allocations = activeCats.map((category) => ({
       category,
@@ -255,26 +310,73 @@ function buildOutlineRows(
   })
 }
 
-function getStatus(planned, actual) {
-  if (actual <= 0) {
+// One status rule and one colour per status, used by cards, counts and calendar
+const STATUS = {
+  pending: { key: 'pending', label: 'Pending', tone: 'bg-blue-600 text-white', cell: 'bg-blue-600 text-white' },
+  on_track: { key: 'on_track', label: '✓ On track', tone: 'bg-emerald-700 text-white', cell: 'bg-emerald-600 text-white' },
+  over: { key: 'over', label: '▲ Over budget', tone: 'bg-rose-600 text-white', cell: 'bg-rose-600 text-white' },
+  draft: {
+    key: 'draft',
+    label: 'Drafting',
+    tone: 'bg-amber-300 text-slate-950 border border-dashed border-amber-700',
+    cell: 'bg-amber-300 text-slate-950 border-2 border-dashed border-amber-700',
+  },
+}
+
+function getStatus(planned, actual, startKey, isDraft = false) {
+  if (isDraft) return STATUS.draft
+  if (startKey > todayDateKey()) return STATUS.pending
+  return actual > planned + 0.005 ? STATUS.over : STATUS.on_track
+}
+
+function computePeriods(schedule, transactions, rate, isDraft) {
+  if (!schedule?.rows) return []
+  const isMonthly = schedule.horizon_days === 30
+  const fallbackCats = schedule.selectedCategories || DEFAULT_CATEGORIES
+
+  return schedule.rows.map((row, idx) => {
+    const endKey = getRowEndKey(row, isMonthly)
+    const allocations = normalizeAllocations(row, fallbackCats).map((alloc) => {
+      const matched = transactions
+        .filter((tx) => {
+          if (tx.category !== alloc.category) return false
+          const txDate = new Date(tx.created_at)
+          if (Number.isNaN(txDate.getTime())) return false
+          const key = toLocalDateKey(txDate)
+          return key >= row.dateKey && key <= endKey
+        })
+        .reduce((sum, tx) => sum + Number(tx.amount || 0) * rate, 0)
+
+      const planned = Number(alloc.planned || 0) * rate
+      const actual = Number(matched.toFixed(2))
+      return {
+        ...alloc,
+        plannedDisplay: planned,
+        actualDisplay: actual,
+        remainingDisplay: planned - actual,
+        status: getStatus(planned, actual, row.dateKey, isDraft),
+      }
+    })
+
+    const plannedTotal = allocations.reduce((s, a) => s + a.plannedDisplay, 0)
+    const actualTotal =
+      typeof row.manualActual === 'number'
+        ? row.manualActual
+        : allocations.reduce((s, a) => s + a.actualDisplay, 0)
+
     return {
-      key: 'pending',
-      label: 'Pending',
-      tone: 'bg-slate-700 text-white dark:bg-slate-200 dark:text-slate-900',
+      ...row,
+      endKey,
+      id: row.id || `period-${idx}-${row.dateKey}`,
+      periodLabel: row.periodLabel || (isMonthly ? `Week ${idx + 1}` : `Day ${idx + 1}`),
+      rangeLabel: formatPeriodRangeEn({ ...row, endKey }, isMonthly),
+      allocations,
+      plannedDisplay: plannedTotal,
+      actualDisplay: actualTotal,
+      remainingDisplay: plannedTotal - actualTotal,
+      status: getStatus(plannedTotal, actualTotal, row.dateKey, isDraft),
     }
-  }
-  if (actual > planned) {
-    return {
-      key: 'over',
-      label: '▲ Over budget',
-      tone: 'bg-rose-600 text-white dark:bg-rose-500 dark:text-white',
-    }
-  }
-  return {
-    key: 'on_track',
-    label: '✓ On track',
-    tone: 'bg-emerald-700 text-white dark:bg-emerald-400 dark:text-slate-950',
-  }
+  })
 }
 
 function formatMoney(symbol, value, decimals = 2) {
@@ -291,6 +393,161 @@ function formatAdaptiveMoney(symbol, value, maxChars = 8) {
   if (!hasCents) return formatMoney(symbol, num, 0)
   const withDecimals = formatMoney(symbol, num, 2)
   return withDecimals.length > maxChars ? formatMoney(symbol, num, 0) : withDecimals
+}
+
+function ScheduleCalendar({ items, activeSchedule, transactions, rate, symbol, isDark, onOpen }) {
+  // date -> what occupies it. Saved plans are applied after the draft, so they win.
+  const dayMap = useMemo(() => {
+    const map = {}
+    const ordered = [...items].sort((a, b) => Number(b.isDraft) - Number(a.isDraft))
+    for (const item of ordered) {
+      for (const p of computePeriods(item, transactions, rate, item.isDraft)) {
+        for (let key = p.dateKey; key <= p.endKey; key = shiftDateKey(key, 1)) {
+          map[key] = { item, period: p }
+        }
+      }
+    }
+    return map
+  }, [items, transactions, rate])
+
+  const months = useMemo(
+    () => Array.from(new Set(Object.keys(dayMap).map((k) => k.slice(0, 7)))).sort(),
+    [dayMap]
+  )
+
+  const today = todayDateKey()
+  const [month, setMonth] = useState(null)
+  const [selected, setSelected] = useState(null)
+
+  const preferred = activeSchedule ? getScheduleDateSpan(activeSchedule) : null
+  const preferredKey =
+    preferred && today >= preferred.startKey && today <= preferred.endKey
+      ? today
+      : preferred?.startKey || today
+  const shown = months.includes(month)
+    ? month
+    : months.includes(preferredKey.slice(0, 7))
+    ? preferredKey.slice(0, 7)
+    : months[0] || today.slice(0, 7)
+
+  const [year, monthNumber] = shown.split('-').map(Number)
+  const leading = new Date(year, monthNumber - 1, 1).getDay()
+  const dayCount = new Date(year, monthNumber, 0).getDate()
+  const position = months.indexOf(shown)
+  const detail = selected && selected.startsWith(shown) ? dayMap[selected] : null
+  const muted = isDark ? 'text-gray-300' : 'text-black'
+
+  const move = (step) => {
+    setMonth(months[position + step])
+    setSelected(null)
+  }
+
+  return (
+    <section
+      className={`rounded-3xl p-3 border space-y-3 ${
+        isDark ? 'bg-[#1f1c29] border-violet-950/60' : 'bg-[#f4f1fa] border-[#e2daf2]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => move(-1)}
+          disabled={position <= 0}
+          aria-label="Previous scheduled month"
+          className="w-10 h-10 rounded-xl border border-gray-400/40 font-bold cursor-pointer disabled:opacity-30"
+        >
+          ‹
+        </button>
+        <h2 className="text-sm font-bold text-center">
+          {MONTHS_EN[monthNumber - 1]} {year}
+        </h2>
+        <button
+          type="button"
+          onClick={() => move(1)}
+          disabled={position < 0 || position >= months.length - 1}
+          aria-label="Next scheduled month"
+          className="w-10 h-10 rounded-xl border border-gray-400/40 font-bold cursor-pointer disabled:opacity-30"
+        >
+          ›
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 text-center">
+        {WEEKDAYS_EN.map((d) => (
+          <span key={d} className={`text-[10px] font-bold ${muted}`}>
+            {d}
+          </span>
+        ))}
+        {Array.from({ length: leading }, (_, i) => (
+          <span key={`blank-${i}`} />
+        ))}
+        {Array.from({ length: dayCount }, (_, i) => {
+          const key = `${shown}-${String(i + 1).padStart(2, '0')}`
+          const entry = dayMap[key]
+          const status = entry?.period.status
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setSelected(key)}
+              aria-label={`${formatDayMonthSpaced(key)}, ${status ? status.label : 'free'}`}
+              className={`aspect-square min-w-0 rounded-lg flex flex-col items-center justify-center text-xs font-bold leading-none cursor-pointer ${
+                status ? status.cell : muted
+              } ${key === today ? (isDark ? 'ring-2 ring-white' : 'ring-2 ring-black') : ''} ${
+                key === selected ? 'scale-90' : ''
+              }`}
+            >
+              {i + 1}
+              {status?.key === 'draft' && <span className="text-[9px] mt-0.5">D</span>}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+        {[
+          ['pending', 'Pending'],
+          ['on_track', 'On track'],
+          ['over', 'Over budget'],
+          ['draft', 'D = Drafting'],
+        ].map(([key, label]) => (
+          <span key={key} className={`px-2 py-1 rounded-md ${STATUS[key].tone}`}>
+            {label}
+          </span>
+        ))}
+      </div>
+
+      {selected && selected.startsWith(shown) && (
+        <div
+          className={`rounded-2xl p-3 border text-xs space-y-1.5 break-words ${
+            isDark ? 'bg-[#161920] border-gray-800' : 'bg-white border-gray-200'
+          }`}
+        >
+          {detail ? (
+            <>
+              <p className="font-bold">{detail.item.title}</p>
+              <p className={muted}>
+                {detail.period.periodLabel} · {detail.period.rangeLabel}
+              </p>
+              <p className={muted}>
+                {formatAdaptiveMoney(symbol, detail.period.actualDisplay, 10)} spent of{' '}
+                {formatMoney(symbol, detail.period.plannedDisplay, 0)} · {detail.period.status.label}
+              </p>
+              <button
+                type="button"
+                onClick={() => onOpen(detail.item.id)}
+                className="w-full min-h-10 rounded-xl font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+              >
+                View this plan
+              </button>
+            </>
+          ) : (
+            <p className={muted}>{formatDayMonthSpaced(selected, true)} is free.</p>
+          )}
+        </div>
+      )}
+    </section>
+  )
 }
 
 function ScheduleContent() {
@@ -341,7 +598,7 @@ function ScheduleContent() {
     setToast({ title, message, iconSrc })
     toastTimerRef.current = setTimeout(() => {
       setToast(null)
-    }, 3000)
+    }, 4500)
   }
 
   const scrollToTopSmooth = () => {
@@ -381,6 +638,14 @@ function ScheduleContent() {
       localStorage.removeItem(DRAFT_STORAGE_KEY)
     } catch {}
     setPendingDraft(null)
+  }
+
+  const storeDraft = (draft) => {
+    try {
+      const serialized = JSON.stringify({ ...draft, userId: user?.id })
+      sessionStorage.setItem(DRAFT_STORAGE_KEY, serialized)
+      localStorage.setItem(DRAFT_STORAGE_KEY, serialized)
+    } catch {}
   }
 
   const syncBuilderFromDraft = (draft) => {
@@ -439,7 +704,7 @@ function ScheduleContent() {
       try {
         const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]')
         if (Array.isArray(cached) && cached.length > 0) {
-          cachedSchedules = cached.map(normalizeScheduleRecord)
+          cachedSchedules = extendLegacyPlans(cached.map(normalizeScheduleRecord))
           setSchedules(cachedSchedules)
           setActiveScheduleId(cachedSchedules[0].id)
         }
@@ -452,9 +717,14 @@ function ScheduleContent() {
         if (rawDraft) parsedDraft = JSON.parse(rawDraft)
       } catch {}
 
+      if (parsedDraft?.userId && parsedDraft.userId !== uid) parsedDraft = null
+
       let hasDraft = false
       const draftMatchesParam =
-        !draftParam || String(parsedDraft?.id || '').trim() === String(draftParam).trim()
+        !draftParam ||
+        [parsedDraft?.id, parsedDraft?.sourceId].some(
+          (id) => String(id || '').trim() === String(draftParam).trim()
+        )
 
       if (parsedDraft?.rows?.length && draftMatchesParam) {
         hasDraft = true
@@ -473,6 +743,7 @@ function ScheduleContent() {
         const normalizedDraft = {
           ...parsedDraft,
           id: ensureUuid(parsedDraft.id),
+          sourceId: parsedDraft.sourceId || parsedDraft.id,
           horizon_days: h,
           incomeBasis: incomeInMyr,
           selectedCategories: draftCats,
@@ -506,7 +777,7 @@ function ScheduleContent() {
 
       if (!active) return
       if (Array.isArray(schedRows) && schedRows.length > 0) {
-        const normalizedRows = schedRows.map(normalizeScheduleRecord)
+        const normalizedRows = extendLegacyPlans(schedRows.map(normalizeScheduleRecord))
         setSchedules(normalizedRows)
         if (!hasDraft && !draftParam) {
           setActiveScheduleId((prev) => prev || normalizedRows[0].id)
@@ -556,92 +827,23 @@ function ScheduleContent() {
     [activeSchedule]
   )
 
-  const computedPeriods = useMemo(() => {
-    if (!activeSchedule?.rows) return []
-    const isMonthly = activeSchedule.horizon_days === 30
-    const fallbackCats = activeSchedule.selectedCategories || DEFAULT_CATEGORIES
-
-    return activeSchedule.rows.map((row, idx) => {
-      const baseAllocations = normalizeAllocations(row, fallbackCats)
-
-      const allocations = baseAllocations.map((alloc) => {
-        const matchedExpense = transactions
-          .filter((tx) => {
-            if (tx.category !== alloc.category) return false
-            const txDate = new Date(tx.created_at)
-            if (Number.isNaN(txDate.getTime())) return false
-            const key = toLocalDateKey(txDate)
-            if (isMonthly) {
-              const start = parseDateKey(row.dateKey)
-              if (!start) return false
-              const end = new Date(start)
-              end.setDate(start.getDate() + 7)
-              return txDate >= start && txDate < end
-            }
-            return key === row.dateKey
-          })
-          .reduce((sum, tx) => sum + Number(tx.amount || 0) * rate, 0)
-
-        const planned = Number(alloc.planned || 0) * rate
-        const actual = Number(matchedExpense.toFixed(2))
-        return {
-          ...alloc,
-          plannedDisplay: planned,
-          actualDisplay: actual,
-          remainingDisplay: planned - actual,
-          status: getStatus(planned, actual),
-        }
-      })
-
-      const plannedTotal = allocations.reduce((s, a) => s + a.plannedDisplay, 0)
-      const actualTotal =
-        typeof row.manualActual === 'number'
-          ? row.manualActual
-          : allocations.reduce((s, a) => s + a.actualDisplay, 0)
-
-      return {
-        ...row,
-        id: row.id || `period-${idx}-${row.dateKey}`,
-        periodLabel: row.periodLabel || (isMonthly ? `Week ${idx + 1}` : `Day ${idx + 1}`),
-        rangeLabel: formatPeriodRangeEn(row, isMonthly),
-        allocations,
-        plannedDisplay: plannedTotal,
-        actualDisplay: actualTotal,
-        remainingDisplay: plannedTotal - actualTotal,
-        status: getStatus(plannedTotal, actualTotal),
-      }
-    })
-  }, [activeSchedule, transactions, rate])
+  const computedPeriods = useMemo(
+    () => computePeriods(activeSchedule, transactions, rate, isViewingDraft),
+    [activeSchedule, transactions, rate, isViewingDraft]
+  )
 
   const statusCounts = useMemo(() => {
-    let onTrack = 0
-    let pending = 0
-    let over = 0
-    for (const p of computedPeriods) {
-      if (p.status.key === 'over') over += 1
-      else if (p.status.key === 'on_track') onTrack += 1
-      else pending += 1
-    }
-    return { onTrack, pending, over }
+    const counts = { on_track: 0, pending: 0, over: 0, draft: 0 }
+    for (const p of computedPeriods) counts[p.status.key] += 1
+    return counts
   }, [computedPeriods])
 
   const todayKey = useMemo(() => toLocalDateKey(new Date()), [])
 
-  const todayPeriod = useMemo(() => {
-    if (computedPeriods.length === 0) return null
-    const isMonthly = activeSchedule?.horizon_days === 30
-    const now = new Date()
-
-    const exact = computedPeriods.find((p) => {
-      if (!isMonthly) return p.dateKey === todayKey
-      const start = parseDateKey(p.dateKey)
-      if (!start) return false
-      const end = new Date(start)
-      end.setDate(start.getDate() + 7)
-      return now >= start && now < end
-    })
-    return exact || null
-  }, [computedPeriods, activeSchedule?.horizon_days, todayKey])
+  const todayPeriod = useMemo(
+    () => computedPeriods.find((p) => todayKey >= p.dateKey && todayKey <= p.endKey) || null,
+    [computedPeriods, todayKey]
+  )
 
   const categoryBreakdown = useMemo(() => {
     const map = new Map()
@@ -676,6 +878,42 @@ function ScheduleContent() {
 
   const perPeriodPlanned =
     computedPeriods.length > 0 ? totals.planned / computedPeriods.length : 0
+
+  // The builder replaces the unsaved draft, so only saved plans block it
+  const bookedSpans = useMemo(
+    () => schedules.map((s) => ({ title: s.title, ...getScheduleDateSpan(s) })),
+    [schedules]
+  )
+
+  // Default / repair the start date so it never sits on a booked range
+  useEffect(() => {
+    if (!showBuilder) return
+    setStartDateInput((prev) => {
+      const key = prev && prev >= todayDateKey() ? prev : todayDateKey()
+      return findSpanClash(bookedSpans, key, horizonDays)
+        ? firstFreeStart(bookedSpans, horizonDays, key)
+        : key
+    })
+  }, [showBuilder, horizonDays, bookedSpans])
+
+  const pickStartDate = (key) => {
+    if (!key) return
+    // Ignore half-typed years
+    if (key < '2000') return setStartDateInput(key)
+    const clash = findSpanClash(bookedSpans, key, horizonDays)
+    if (!clash) return setStartDateInput(key)
+    const next = firstFreeStart(bookedSpans, horizonDays, key)
+    setStartDateInput(next)
+    showToast(
+      `${describeClash(clash, key, horizonDays)} Moved to ${formatDayMonthSpaced(next)}.`,
+      'Date Occupied'
+    )
+  }
+
+  const quickDates = [
+    { label: 'Today', key: todayDateKey() },
+    { label: 'Tomorrow', key: shiftDateKey(todayDateKey(), 1) },
+  ]
 
   const findOverlappingSchedule = (candidate, ignoreId = null) => {
     return (
@@ -912,9 +1150,7 @@ function ScheduleContent() {
         rows: updatedRows,
       }
       setPendingDraft(updatedDraft)
-      try {
-        sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updatedDraft))
-      } catch {}
+      storeDraft(updatedDraft)
       showToast('Updated draft distribution.', 'Draft Updated')
     } else {
       await persistSchedule(
@@ -964,6 +1200,11 @@ function ScheduleContent() {
 
   const handleGenerateFromIntake = async (e) => {
     e.preventDefault()
+    const clash = findSpanClash(bookedSpans, startDateInput, horizonDays)
+    if (clash) {
+      showToast(describeClash(clash, startDateInput, horizonDays), 'Date Occupied')
+      return
+    }
     const totalBase = Math.max(10, parseFloat(incomeInput) || 1700) / rate
     const rows = buildOutlineRows(horizonDays, totalBase, selectedCategories, startDateInput)
     const draftObj = normalizeScheduleRecord({
@@ -990,9 +1231,7 @@ function ScheduleContent() {
     setPendingDraft(draftObj)
     setActiveScheduleId(draftObj.id)
     setShowAllSchedules(false)
-    try {
-      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draftObj))
-    } catch {}
+    storeDraft(draftObj)
     setShowBuilder(false)
     showToast('Draft ready — tap Save to keep it.', 'Draft Created')
   }
@@ -1125,9 +1364,7 @@ function ScheduleContent() {
         rows: updatedRows,
       }
       setPendingDraft(updatedDraft)
-      try {
-        sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(updatedDraft))
-      } catch {}
+      storeDraft(updatedDraft)
       showToast(
         removedFromPeriod && !applyToAllPeriods
           ? 'Updated draft & redistributed removed budget.'
@@ -1180,14 +1417,14 @@ function ScheduleContent() {
 
   return (
     <div
-      className={`min-h-screen pb-28 px-3.5 sm:px-4 pt-12 transition-colors ${
+      className={`min-h-screen pb-[calc(env(safe-area-inset-bottom,0px)+7rem)] px-3.5 sm:px-4 pt-[calc(env(safe-area-inset-top,0px)+3rem)] transition-colors ${
         isDark ? 'bg-[#101613] text-gray-100' : 'bg-[#f4f6ef] text-[#172814]'
       }`}
     >
       {toast && (
         <div
           style={{ top: 'calc(env(safe-area-inset-top, 0px) + 16px)' }}
-          className="fixed right-4 left-4 sm:left-auto z-50 sm:max-w-sm"
+          className="fixed right-4 left-4 sm:left-auto z-[70] sm:max-w-sm"
         >
           <div
             className={`px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md ${
@@ -1203,8 +1440,8 @@ function ScheduleContent() {
                 className="w-7 h-7 rounded-xl object-cover shrink-0 bg-[#ccf244]"
               />
               <div className="min-w-0">
-                <p className="text-xs font-bold leading-tight truncate">{toast.title}</p>
-                <p className="text-[11px] text-gray-400 truncate">{toast.message}</p>
+                <p className="text-xs font-bold leading-tight break-words">{toast.title}</p>
+                <p className={`text-[11px] break-words ${isDark ? 'text-gray-300' : 'text-black'}`}>{toast.message}</p>
               </div>
             </div>
             <button
@@ -1259,9 +1496,9 @@ function ScheduleContent() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <div
-              className={`inline-flex rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
+              className={`grid grid-cols-3 w-full sm:w-auto rounded-xl border p-0.5 text-xs font-semibold shrink-0 ${
                 isDark ? 'bg-[#1a221e] border-gray-800' : 'bg-white border-gray-200'
               }`}
             >
@@ -1282,6 +1519,15 @@ function ScheduleContent() {
                 }`}
               >
                 Matrix
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('calendar')}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer whitespace-nowrap ${
+                  viewMode === 'calendar' ? 'bg-[#c4f24b] text-[#172814]' : 'text-gray-500'
+                }`}
+              >
+                Calendar
               </button>
             </div>
           </div>
@@ -1305,7 +1551,7 @@ function ScheduleContent() {
                 <button
                   type="button"
                   onClick={() => setShowAllSchedules((prev) => !prev)}
-                  className="px-2.5 py-1 rounded-full text-[10px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/10 cursor-pointer whitespace-nowrap"
+                  className={isDark ? 'px-2.5 py-1 rounded-full text-[10px] font-semibold bg-amber-500/10 cursor-pointer whitespace-nowrap text-amber-300' : 'px-2.5 py-1 rounded-full text-[10px] font-semibold text-amber-800 bg-amber-500/10 cursor-pointer whitespace-nowrap'}
                 >
                   {showAllSchedules ? 'Hide' : `Show all (${combinedScheduleItems.length})`}
                 </button>
@@ -1365,8 +1611,8 @@ function ScheduleContent() {
                         <p
                           className={`text-[10px] font-extrabold uppercase tracking-wider ${
                             isDraft
-                              ? 'text-emerald-800 dark:text-emerald-300'
-                              : 'text-emerald-700 dark:text-emerald-400'
+                              ? isDark ? 'text-emerald-300' : 'text-emerald-800'
+                              : isDark ? 'text-emerald-400' : 'text-emerald-700'
                           }`}
                         >
                           {isDraft ? 'DRAFT · UNSAVED' : isSelected ? 'SELECTED' : 'SAVED'}
@@ -1483,7 +1729,7 @@ function ScheduleContent() {
                   <button
                     type="button"
                     onClick={handleNormalizePct}
-                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                    className={isDark ? 'px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/40 cursor-pointer text-emerald-300' : 'px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/40 text-emerald-700 cursor-pointer'}
                   >
                     100%
                   </button>
@@ -1503,7 +1749,7 @@ function ScheduleContent() {
 
             {!isEditingDistribution ? (
               <>
-                <div className="h-3 w-full rounded-full overflow-hidden flex bg-black/5 dark:bg-white/10">
+                <div className={isDark ? 'h-3 w-full rounded-full overflow-hidden flex bg-white/10' : 'h-3 w-full rounded-full overflow-hidden flex bg-black/5'}>
                   {categoryBreakdown.map((item) => (
                     <div
                       key={item.category}
@@ -1530,7 +1776,7 @@ function ScheduleContent() {
                           className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: item.color }}
                         />
-                        <p className="text-xs font-semibold text-gray-500 truncate">
+                        <p className="text-xs font-semibold text-gray-500 break-words">
                           {item.category}
                         </p>
                       </div>
@@ -1568,7 +1814,7 @@ function ScheduleContent() {
                               className="w-2.5 h-2.5 rounded-full shrink-0"
                               style={{ backgroundColor: color }}
                             />
-                            <span className="font-bold truncate">{item.category}</span>
+                            <span className="font-bold break-words min-w-0">{item.category}</span>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-gray-500 tabular-nums">
@@ -1581,7 +1827,7 @@ function ScheduleContent() {
                               className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer disabled:opacity-40 ${
                                 isLocked
                                   ? 'bg-[#c4f24b] text-[#172814] border-[#a8e64d]'
-                                  : 'text-gray-500 border-gray-300 dark:border-gray-700'
+                                  : isDark ? 'text-gray-500 border-gray-700' : 'text-gray-500 border-gray-300'
                               }`}
                             >
                               {isLocked ? 'Locked' : 'Lock'}
@@ -1652,6 +1898,20 @@ function ScheduleContent() {
               Set up income &amp; categories
             </button>
           </div>
+        ) : viewMode === 'calendar' ? (
+          <ScheduleCalendar
+            items={combinedScheduleItems}
+            activeSchedule={activeSchedule}
+            transactions={transactions}
+            rate={rate}
+            symbol={symbol}
+            isDark={isDark}
+            onOpen={(id) => {
+              setActiveScheduleId(id)
+              setViewMode('schedule')
+              setIsEditingDistribution(false)
+            }}
+          />
         ) : viewMode === 'matrix' ? (
           <section
             ref={matrixSectionRef}
@@ -1812,36 +2072,39 @@ function ScheduleContent() {
               }`}
             >
               <span className="font-semibold text-gray-500">Status:</span>
-              <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-700 text-white dark:bg-emerald-400 dark:text-slate-950">
-                {statusCounts.onTrack} On Track
-              </span>
-              <span className="px-2 py-0.5 rounded-md font-bold bg-slate-700 text-white dark:bg-slate-200 dark:text-slate-900">
-                {statusCounts.pending} Pending
-              </span>
-              <span className="px-2 py-0.5 rounded-md font-bold bg-rose-600 text-white">
-                {statusCounts.over} Over
-              </span>
+              {[
+                ['on_track', 'On Track'],
+                ['pending', 'Pending'],
+                ['over', 'Over'],
+                ['draft', 'Drafting'],
+              ]
+                .filter(([key]) => (isViewingDraft ? key === 'draft' : key !== 'draft'))
+                .map(([key, label]) => (
+                  <span key={key} className={`px-2 py-0.5 rounded-md font-bold ${STATUS[key].tone}`}>
+                    {statusCounts[key]} {label}
+                  </span>
+                ))}
             </div>
 
             {computedPeriods.map((period) => {
               const periodTotal = period.plannedDisplay || 1
               const isOver = period.remainingDisplay < 0
-              const isOnTrack = period.actualDisplay > 0 && !isOver
-              const isPending = period.actualDisplay <= 0
+              const isOnTrack = period.status.key === 'on_track'
+              const isPending = period.status.key === 'pending'
+              const hasSpend = period.actualDisplay > 0
               const isToday = period.id === todayPeriod?.id
               const spentPct = Math.min(100, Math.round((period.actualDisplay / periodTotal) * 100))
 
-              const cardTone = isOver
-                ? isDark
-                  ? 'bg-rose-950/45 border-rose-500/70 hover:border-rose-400'
-                  : 'bg-rose-50 border-rose-400 hover:border-rose-500'
+              const cardTone = isToday
+                ? // Today is always highlighted, saved or draft
+                  isOver
+                  ? isDark ? 'bg-rose-950/45 border-rose-400 ring-2 ring-rose-400' : 'bg-rose-50 border-rose-500 ring-2 ring-rose-500'
+                  : isDark ? 'bg-[#192c22] border-emerald-400 ring-2 ring-emerald-400' : 'bg-[#eaf6e6] border-emerald-500 ring-2 ring-emerald-500'
+                : isOver
+                ? isDark ? 'bg-rose-950/45 border-rose-500/70' : 'bg-rose-50 border-rose-400'
                 : isOnTrack
-                ? isDark
-                  ? 'bg-[#192c22] border-emerald-500/60 hover:border-emerald-400'
-                  : 'bg-[#eaf6e6] border-emerald-400 hover:border-emerald-500'
-                : isDark
-                ? 'bg-[#16191f] border-slate-700 hover:border-slate-500'
-                : 'bg-white border-slate-300 hover:border-slate-400'
+                ? isDark ? 'bg-[#192c22] border-emerald-500/60' : 'bg-[#eaf6e6] border-emerald-400'
+                : isDark ? 'bg-[#16191f] border-slate-700' : 'bg-white border-slate-300'
 
               // Follow the app's own theme (isDark), not the phone's (Tailwind `dark:`).
               // Today: black in light mode, white in dark mode. Pending: greyish.
@@ -1879,7 +2142,7 @@ function ScheduleContent() {
                     <div className="text-right shrink-0">
                       <p
                         className={`text-xs font-extrabold tabular-nums whitespace-nowrap ${
-                          isOver ? 'text-rose-700 dark:text-rose-300' : ''
+                          isOver ? (isDark ? 'text-rose-300' : 'text-rose-700') : ''
                         }`}
                       >
                         {isOver
@@ -1894,8 +2157,8 @@ function ScheduleContent() {
                     </div>
                   </div>
 
-                  {isOver || isOnTrack ? (
-                    <div className="h-2 w-full rounded-full overflow-hidden bg-black/15 dark:bg-white/15">
+                  {hasSpend ? (
+                    <div className={isDark ? 'h-2 w-full rounded-full overflow-hidden bg-white/15' : 'h-2 w-full rounded-full overflow-hidden bg-black/15'}>
                       <div
                         style={{ width: `${Math.max(spentPct, 8)}%` }}
                         className={`h-full rounded-full transition-all ${
@@ -1904,7 +2167,7 @@ function ScheduleContent() {
                       />
                     </div>
                   ) : (
-                    <div className="h-2 w-full rounded-full overflow-hidden flex bg-black/10 dark:bg-white/10">
+                    <div className={isDark ? 'h-2 w-full rounded-full overflow-hidden flex bg-white/10' : 'h-2 w-full rounded-full overflow-hidden flex bg-black/10'}>
                       {period.allocations.map((alloc, i) => {
                         const pct = Math.round((alloc.plannedDisplay / periodTotal) * 100)
                         return (
@@ -1929,7 +2192,7 @@ function ScheduleContent() {
                   </p>
 
                   <div className={`flex items-center justify-between gap-2 text-xs ${metaTextTone}`}>
-                    <span className="truncate font-medium">
+                    <span className="font-medium">
                       {period.allocations.length}{' '}
                       {period.allocations.length === 1 ? 'category' : 'categories'}
                     </span>
@@ -1975,7 +2238,7 @@ function ScheduleContent() {
                 : 'bg-white border-gray-100 text-[#172814]'
             }`}
           >
-            <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+            <p className={isDark ? 'text-[11px] font-extrabold uppercase tracking-wider text-rose-400' : 'text-[11px] font-extrabold uppercase tracking-wider text-rose-600'}>
               Confirm removal
             </p>
             <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center text-2xl mx-auto">
@@ -1985,7 +2248,7 @@ function ScheduleContent() {
               <h2 id="delete-schedule-modal-title" className="text-lg font-extrabold tracking-tight">
                 {isViewingDraft ? 'Discard this draft?' : 'Delete this schedule?'}
               </h2>
-              <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              <p className={isDark ? 'text-xs leading-relaxed text-gray-400' : 'text-xs leading-relaxed text-gray-500'}>
                 Are you sure you want to permanently remove{' '}
                 <strong className={isDark ? 'text-white' : 'text-gray-900'}>
                   {activeSchedule.title}
@@ -2040,18 +2303,18 @@ function ScheduleContent() {
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end justify-center">
           <form
             onSubmit={handleGenerateFromIntake}
-            className={`w-full max-w-lg max-h-[86vh] flex flex-col rounded-t-3xl overflow-hidden border-t ${
+            className={`w-full max-w-lg max-h-[86dvh] flex flex-col rounded-t-3xl overflow-hidden border-t ${
               isDark
                 ? 'bg-[#171f1b] border-emerald-900/50 text-gray-100'
                 : 'bg-[#fcfdfb] border-gray-200 text-[#172814]'
             }`}
           >
-            <div className="px-5 pt-3 pb-3 border-b border-black/5 dark:border-white/10">
-              <div className="w-10 h-1 rounded-full bg-gray-300 dark:bg-gray-700 mx-auto mb-3" />
+            <div className={isDark ? 'px-5 pt-3 pb-3 border-b border-white/10' : 'px-5 pt-3 pb-3 border-b border-black/5'}>
+              <div className={isDark ? 'w-10 h-1 rounded-full mx-auto mb-3 bg-gray-700' : 'w-10 h-1 rounded-full bg-gray-300 mx-auto mb-3'} />
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-extrabold tracking-tight">Build Ribbit Schedule</h2>
-                  <p className="text-[11px] text-gray-500">
+                  <p className={`text-[11px] ${isDark ? 'text-gray-400' : 'text-black'}`}>
                     Creates a draft first; overlapping dates are blocked.
                   </p>
                 </div>
@@ -2076,7 +2339,7 @@ function ScheduleContent() {
                 }`}
               >
                 <label className="space-y-1.5 text-xs min-w-0">
-                  <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                  <span className={isDark ? 'block text-[11px] font-semibold whitespace-nowrap text-gray-300' : 'block text-[11px] font-semibold text-black whitespace-nowrap'}>
                     Horizon
                   </span>
                   <select
@@ -2094,7 +2357,7 @@ function ScheduleContent() {
                 </label>
 
                 <label className="space-y-1.5 text-xs min-w-0">
-                  <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                  <span className={isDark ? 'block text-[11px] font-semibold whitespace-nowrap text-gray-300' : 'block text-[11px] font-semibold text-black whitespace-nowrap'}>
                     Budget ({symbol})
                   </span>
                   <input
@@ -2114,33 +2377,45 @@ function ScheduleContent() {
                 </label>
 
                 <div className="col-span-2 space-y-1.5 text-xs min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={isDark ? 'text-[11px] font-semibold text-gray-300' : 'text-[11px] font-semibold text-black'}>
                       Starting date
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setStartDateInput(toLocalDateKey(new Date()))}
-                        className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-[#10171b] border border-gray-300 dark:border-gray-700 cursor-pointer"
-                      >
-                        Today
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setStartDateInput(addDaysToDateKey(toLocalDateKey(new Date()), 1))
-                        }
-                        className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
-                      >
-                        Tomorrow
-                      </button>
+                      {quickDates.map(({ label, key }) => {
+                        const clash = findSpanClash(bookedSpans, key, horizonDays)
+                        const selected = startDateInput === key
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            aria-disabled={Boolean(clash)}
+                            onClick={() =>
+                              clash
+                                ? showToast(describeClash(clash, key, horizonDays), 'Date Occupied')
+                                : setStartDateInput(key)
+                            }
+                            className={`min-h-9 px-3 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                              clash
+                                ? 'bg-gray-200 border-gray-300 text-gray-500 line-through opacity-60'
+                                : selected
+                                ? 'bg-[#c4f24b] border-[#9fd62f] text-[#172814]'
+                                : isDark
+                                ? 'bg-[#10171b] border-gray-700 text-gray-100'
+                                : 'bg-white border-gray-300 text-black'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        )
+                      })}
                     </div>
                   </div>
                   <input
                     type="date"
                     value={startDateInput}
-                    onChange={(e) => setStartDateInput(e.target.value)}
+                    onChange={(e) => pickStartDate(e.target.value)}
+                    min={todayDateKey()}
                     className={`w-full min-h-11 rounded-xl px-3 border text-xs font-semibold tabular-nums ${
                       isDark
                         ? 'bg-[#10171b] border-gray-700 text-gray-100 scheme-dark'
@@ -2148,7 +2423,7 @@ function ScheduleContent() {
                     }`}
                     required
                   />
-                  <p className="text-[10px] text-gray-500 tabular-nums">
+                  <p className={`text-[10px] tabular-nums ${isDark ? 'text-gray-400' : 'text-black'}`}>
                     Ends {formatDayMonthSpaced(addDaysToDateKey(startDateInput, horizonDays - 1), true)}
                   </p>
                 </div>
@@ -2160,10 +2435,10 @@ function ScheduleContent() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-bold text-gray-700 dark:text-gray-200">
+                  <p className={isDark ? 'text-[11px] font-bold text-gray-200' : 'text-[11px] font-bold text-black'}>
                     Categories in every period
                   </p>
-                  <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                  <span className={`text-[10px] font-semibold tabular-nums ${isDark ? 'text-gray-400' : 'text-black'}`}>
                     {selectedCategories.length} selected
                   </span>
                 </div>
@@ -2232,7 +2507,7 @@ function ScheduleContent() {
             </div>
 
             {removedFromPeriod && !applyToAllPeriods && (
-              <div className="rounded-xl px-3 py-2 text-[11px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+              <div className={isDark ? 'rounded-xl px-3 py-2 text-[11px] bg-emerald-500/10 border border-emerald-500/25 text-emerald-300' : 'rounded-xl px-3 py-2 text-[11px] bg-emerald-500/10 text-emerald-700 border border-emerald-500/25'}>
                 Removed <strong>{removedFromPeriod.category}</strong> ({symbol}
                 {(removedFromPeriod.amountBase * rate).toFixed(0)}) will be redistributed to other
                 periods on save.
@@ -2250,7 +2525,7 @@ function ScheduleContent() {
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: getCategoryColor(alloc.category, i) }}
                     />
-                    <span className="text-xs font-semibold truncate">{alloc.category}</span>
+                    <span className="text-xs font-semibold break-words min-w-0">{alloc.category}</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-xs text-gray-500">{symbol}</span>

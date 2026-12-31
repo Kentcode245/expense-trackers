@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { supabase } from '@/lib/supabase'
 
 const RIBBIT_AVATAR = '/frog_logo_512.png'
 const SCHEDULE_DRAFT_KEY = 'froggybank_ribbit_schedule_draft'
@@ -165,10 +166,91 @@ function formatShortDate(dateKey) {
   })
 }
 
+
+function dayLabel(dateKey) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number)
+  if (!y || !m || !d) return String(dateKey || '')
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  return `${d} ${months[m - 1]}`
+}
+
+const todayDateKey = () => toLocalDateKey(new Date())
+
+function shiftDateKey(key, days) {
+  const [y, m, d] = String(key).split('-').map(Number)
+  return toLocalDateKey(new Date(y, m - 1, d + days))
+}
+
+// First booked span touching [startKey, startKey + horizon - 1], or null
+function findSpanClash(spans, startKey, horizon) {
+  const endKey = shiftDateKey(startKey, horizon - 1)
+  return spans.find((s) => startKey <= s.endKey && endKey >= s.startKey) || null
+}
+
+// First date on or after fromKey where the whole horizon is free
+function firstFreeStart(spans, horizon, fromKey = todayDateKey()) {
+  let key = fromKey
+  let clash = findSpanClash(spans, key, horizon)
+  while (clash) {
+    key = shiftDateKey(clash.endKey, 1)
+    clash = findSpanClash(spans, key, horizon)
+  }
+  return key
+}
+
+function describeClash(clash, startKey, horizon) {
+  const range = `${dayLabel(clash.startKey)}–${dayLabel(clash.endKey)}`
+  return startKey >= clash.startKey && startKey <= clash.endKey
+    ? `${dayLabel(startKey)} is already occupied by "${clash.title}" (${range}).`
+    : `A ${horizon}-day plan from ${dayLabel(startKey)} would run into "${clash.title}" (${range}).`
+}
+
+function toSpan(schedule, title) {
+  const rows = Array.isArray(schedule?.rows) ? schedule.rows : []
+  const startKey = rows[0]?.dateKey
+  if (!startKey) return null
+  const last = rows[rows.length - 1]
+  const isMonthly = schedule.horizon_days === 30
+  const endKey = last.endKey || (isMonthly ? shiftDateKey(last.dateKey, 6) : last.dateKey)
+  return { title: title || schedule.title || 'another schedule', startKey, endKey }
+}
+
+// Every date already taken by a saved schedule or the unsaved draft
+async function loadBookedSpans() {
+  const { data: sessionData } = await supabase.auth.getSession()
+  const uid = sessionData?.session?.user?.id
+  let list = []
+  if (uid) {
+    const { data, error } = await supabase.from('ribbit_schedules').select('*').eq('user_id', uid)
+    if (!error && data) list = data
+    else {
+      try {
+        list = JSON.parse(localStorage.getItem(`froggybank_ribbit_schedules_${uid}`) || '[]')
+      } catch {}
+    }
+  }
+  const spans = list.map((s) => toSpan(s)).filter(Boolean)
+  try {
+    const draft = JSON.parse(
+      sessionStorage.getItem(SCHEDULE_DRAFT_KEY) ||
+        localStorage.getItem(SCHEDULE_DRAFT_KEY) ||
+        'null'
+    )
+    // A draft that has since been saved is already in the list above
+    const savedAlready = list.some((s) => s.id === draft?.id)
+    if (draft && !savedAlready && (!draft.userId || draft.userId === uid)) {
+      const span = toSpan(draft, `${draft.title} (draft)`)
+      if (span) spans.push(span)
+    }
+  } catch {}
+  return spans
+}
+
 function buildScheduleDraftFromIntake({
   horizonDays = 7,
   categories = DEFAULT_SCHEDULE_CATEGORIES,
   incomeAmount = 1700,
+  startDateKey,
 }) {
   const horizon = horizonDays === 30 ? 30 : 7
   const activeCats =
@@ -181,18 +263,20 @@ function buildScheduleDraftFromIntake({
 
   const isMonthly = horizon === 30
   const periodCount = isMonthly ? 4 : 7
-  const start = new Date()
-  const baseStart = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+  const [y, m, d] = String(startDateKey || todayDateKey()).split('-').map(Number)
+  const baseStart = new Date(y, m - 1, d)
 
   const rows = Array.from({ length: periodCount }, (_, idx) => {
     const startDate = new Date(baseStart)
     startDate.setDate(baseStart.getDate() + (isMonthly ? idx * 7 : idx))
+    // 30-day plans: weeks of 7, 7, 7 and 9 days = exactly 30
+    const dayCount = isMonthly ? (idx === 3 ? 9 : 7) : 1
     const endDate = new Date(startDate)
-    endDate.setDate(startDate.getDate() + (isMonthly ? 6 : 0))
+    endDate.setDate(startDate.getDate() + dayCount - 1)
 
     const dateKey = toLocalDateKey(startDate)
     const endKey = toLocalDateKey(endDate)
-    const periodBudget = totalBudget / periodCount
+    const periodBudget = (totalBudget * dayCount) / horizon
 
     const allocations = activeCats.map((category) => ({
       category,
@@ -301,6 +385,14 @@ export default function RibbitWidget({
   const [loggingTxMsgId, setLoggingTxMsgId] = useState(null)
   const [scheduleDrafts, setScheduleDrafts] = useState({})
   const [userCoords, setUserCoords] = useState(null)
+  const [dateToast, setDateToast] = useState(null)
+  const dateToastTimerRef = useRef(null)
+
+  const showDateToast = (message, title = 'Date Occupied') => {
+    clearTimeout(dateToastTimerRef.current)
+    setDateToast({ title, message })
+    dateToastTimerRef.current = setTimeout(() => setDateToast(null), 4500)
+  }
   const [lastMessage, setLastMessage] = useState('')
   const [lastReply, setLastReply] = useState('')
   const [canEscalate, setCanEscalate] = useState(false)
@@ -575,20 +667,70 @@ export default function RibbitWidget({
       updateScheduleDraft(msgId, { error: 'Enter a valid income/budget amount greater than 0.' })
       return
     }
-    updateScheduleDraft(msgId, { step: 'confirm', error: '' })
+    updateScheduleDraft(msgId, { step: 'date', error: '' })
+    prepareStartDate(msgId, draft.horizonDays, draft.startDate)
   }
 
-  const handleCreateScheduleFromDraft = (msgId) => {
+  // Load booked dates and default to the first start that fits
+  const prepareStartDate = async (msgId, horizon, current) => {
+    updateScheduleDraft(msgId, { booked: null })
+    try {
+      const booked = await loadBookedSpans()
+      const key = current && current >= todayDateKey() ? current : todayDateKey()
+      updateScheduleDraft(msgId, {
+        booked,
+        startDate: findSpanClash(booked, key, horizon) ? firstFreeStart(booked, horizon, key) : key,
+      })
+    } catch {
+      updateScheduleDraft(msgId, {
+        step: 'income',
+        error: "Couldn't check your booked dates. Please try again.",
+      })
+    }
+  }
+
+  const pickIntakeDate = (msgId, draft, key) => {
+    if (!key) return
+    const clash = key >= '2000' && findSpanClash(draft.booked, key, draft.horizonDays)
+    if (!clash) return updateScheduleDraft(msgId, { startDate: key })
+    const next = firstFreeStart(draft.booked, draft.horizonDays, key)
+    updateScheduleDraft(msgId, { startDate: next })
+    showDateToast(`${describeClash(clash, key, draft.horizonDays)} Moved to ${dayLabel(next)}.`)
+  }
+
+  const handleCreateScheduleFromDraft = async (msgId) => {
     const draft = scheduleDrafts[msgId]
     if (!draft) return
 
+    // Check again: a plan may have been saved since the date was picked
+    let booked
+    try {
+      booked = await loadBookedSpans()
+    } catch {
+      showDateToast("Couldn't check your booked dates. Please try again.", 'Ribbit')
+      return
+    }
+    const clash = findSpanClash(booked, draft.startDate, draft.horizonDays)
+    if (clash) {
+      showDateToast(describeClash(clash, draft.startDate, draft.horizonDays))
+      updateScheduleDraft(msgId, {
+        step: 'date',
+        booked,
+        startDate: firstFreeStart(booked, draft.horizonDays, draft.startDate),
+      })
+      return
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession()
     const amount = Math.max(1, parseFloat(draft.income) || 1700)
     const payload = {
       ...buildScheduleDraftFromIntake({
         horizonDays: draft.horizonDays,
         categories: draft.categories,
         incomeAmount: amount,
+        startDateKey: draft.startDate,
       }),
+      userId: sessionData?.session?.user?.id,
       currency: activeCurrency,
       incomeBasis: amount,
       createdAt: Date.now(),
@@ -1317,6 +1459,43 @@ export default function RibbitWidget({
 
   return (
     <>
+      {dateToast && (
+        <div
+          role="status"
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 16px)' }}
+          className="fixed right-4 left-4 sm:left-auto z-[70] sm:max-w-sm"
+        >
+          <div
+            className={`px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md ${
+              isDark
+                ? 'bg-[#1e2723]/95 border-emerald-500/30 text-white'
+                : 'bg-white/95 border-emerald-200 text-gray-900'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={RIBBIT_AVATAR}
+                alt="FroggyBank logo"
+                className="w-7 h-7 rounded-xl object-cover shrink-0 bg-[#ccf244]"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold leading-tight break-words">{dateToast.title}</p>
+                <p className={`text-[11px] break-words ${isDark ? 'text-gray-300' : 'text-black'}`}>
+                  {dateToast.message}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDateToast(null)}
+              className="text-gray-400 text-xs cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
       {!isOpen && posReady && (
         <button
           type="button"
@@ -1392,7 +1571,7 @@ export default function RibbitWidget({
                   type="button"
                   onClick={handleResetChat}
                   aria-label="Refresh Ribbit chat"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800"
+                  className={isDark ? 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-800' : 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-100'}
                 >
                   ↻
                 </button>
@@ -1400,7 +1579,7 @@ export default function RibbitWidget({
                   type="button"
                   onClick={() => setIsFullScreen((prev) => !prev)}
                   aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800"
+                  className={isDark ? 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-800' : 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-100'}
                 >
                   {isFullScreen ? '⤡' : '⤢'}
                 </button>
@@ -1408,7 +1587,7 @@ export default function RibbitWidget({
                   type="button"
                   onClick={handleClose}
                   aria-label="Close Ribbit"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800"
+                  className={isDark ? 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-800' : 'w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold cursor-pointer hover:bg-gray-100'}
                 >
                   ✕
                 </button>
@@ -1428,7 +1607,7 @@ export default function RibbitWidget({
                 <button
                   type="button"
                   onClick={() => setShowAllFaq((prev) => !prev)}
-                  className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                  className={isDark ? 'text-[10px] font-semibold cursor-pointer text-emerald-300' : 'text-[10px] font-semibold text-emerald-700 cursor-pointer'}
                 >
                   {showAllFaq ? 'Hide' : 'More'}
                 </button>
@@ -1572,7 +1751,7 @@ export default function RibbitWidget({
                                 onClick={() =>
                                   setHiddenChipsByMsg((prev) => ({ ...prev, [msg.id]: false }))
                                 }
-                                className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                                className={isDark ? 'text-[10px] font-semibold cursor-pointer text-emerald-300' : 'text-[10px] font-semibold text-emerald-700 cursor-pointer'}
                               >
                                 Show options
                               </button>
@@ -1584,7 +1763,7 @@ export default function RibbitWidget({
                       )}
                     </div>
 
-                    {/* 3-Step Schedule Intake Card */}
+                    {/* 4-Step Schedule Intake Card */}
                     {msg.role === 'ribbit' && msg.scheduleIntake && schedDraft && (
                       <div
                         className={`mt-1 w-full max-w-[95%] rounded-2xl p-2.5 border space-y-2 ${
@@ -1603,7 +1782,7 @@ export default function RibbitWidget({
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
                                 Step 1 · Expense Categories
                               </span>
-                              <span className="text-[10px] text-gray-400">
+                              <span className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-black'}`}>
                                 {schedDraft.categories.length} selected
                               </span>
                             </div>
@@ -1657,14 +1836,14 @@ export default function RibbitWidget({
                               <button
                                 type="button"
                                 onClick={() => updateScheduleDraft(msg.id, { step: 'categories' })}
-                                className="text-[10px] text-gray-400 cursor-pointer"
+                                className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-black'} cursor-pointer`}
                               >
                                 ← Categories
                               </button>
                             </div>
 
                             <div className="relative">
-                              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+                              <span className={`pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs ${isDark ? 'text-gray-400' : 'text-black'}`}>
                                 {currencySymbol}
                               </span>
                               <input
@@ -1680,7 +1859,7 @@ export default function RibbitWidget({
                                     error: '',
                                   })
                                 }
-                                className="w-full rounded-xl pl-9 pr-2.5 py-1.5 text-xs border bg-transparent tabular-nums placeholder:text-gray-400"
+                                className={`w-full rounded-xl pl-9 pr-2.5 py-1.5 text-xs border bg-transparent tabular-nums placeholder:${isDark ? 'text-gray-400' : 'text-black'}`}
                               />
                             </div>
 
@@ -1693,41 +1872,138 @@ export default function RibbitWidget({
                               onClick={() => handleConfirmScheduleIncome(msg.id)}
                               className="w-full py-1.5 rounded-xl text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
                             >
-                              Confirm Details
+                              Next: Choose Start Date
                             </button>
+                          </>
+                        ) : schedDraft.step === 'date' ? (
+                          <>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[10px] font-bold uppercase text-emerald-500">
+                                Step 3 · Starting Date
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateScheduleDraft(msg.id, { step: 'income' })}
+                                className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-black'} cursor-pointer`}
+                              >
+                                ← Budget
+                              </button>
+                            </div>
+
+                            {!schedDraft.booked ? (
+                              <p className={`text-[11px] ${isDark ? 'text-gray-400' : 'text-black'}`}>Checking free dates…</p>
+                            ) : (
+                              <>
+                                <div className="flex flex-wrap gap-2">
+                                  {[
+                                    ['Today', todayDateKey()],
+                                    ['Tomorrow', shiftDateKey(todayDateKey(), 1)],
+                                  ].map(([label, key]) => {
+                                    const clash = findSpanClash(
+                                      schedDraft.booked,
+                                      key,
+                                      schedDraft.horizonDays
+                                    )
+                                    return (
+                                      <button
+                                        key={label}
+                                        type="button"
+                                        aria-disabled={Boolean(clash)}
+                                        onClick={() =>
+                                          clash
+                                            ? showDateToast(
+                                                describeClash(clash, key, schedDraft.horizonDays)
+                                              )
+                                            : updateScheduleDraft(msg.id, { startDate: key })
+                                        }
+                                        className={`min-h-9 px-4 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                          clash
+                                            ? 'bg-gray-200 border-gray-300 text-gray-500 line-through opacity-60'
+                                            : schedDraft.startDate === key
+                                            ? 'bg-[#c4f24b] border-[#9fd62f] text-[#172814]'
+                                            : isDark
+                                            ? 'bg-[#151c19] border-gray-700 text-gray-100'
+                                            : 'bg-white border-gray-300 text-black'
+                                        }`}
+                                      >
+                                        {label}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                                <input
+                                  type="date"
+                                  aria-label="Starting date"
+                                  min={todayDateKey()}
+                                  value={schedDraft.startDate}
+                                  onChange={(e) =>
+                                    pickIntakeDate(msg.id, schedDraft, e.target.value)
+                                  }
+                                  className={`w-full min-w-0 min-h-10 rounded-xl px-2.5 text-xs border bg-transparent tabular-nums ${
+                                    isDark ? 'border-gray-700 scheme-dark' : 'border-gray-300 text-black'
+                                  }`}
+                                />
+                                <p className="text-[11px]">
+                                  Ends{' '}
+                                  {dayLabel(
+                                    shiftDateKey(schedDraft.startDate, schedDraft.horizonDays - 1)
+                                  )}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateScheduleDraft(msg.id, { step: 'confirm', error: '' })
+                                  }
+                                  className="w-full min-h-10 rounded-xl text-[11px] font-bold bg-[#c4f24b] text-[#172814] cursor-pointer"
+                                >
+                                  Confirm Details
+                                </button>
+                              </>
+                            )}
                           </>
                         ) : (
                           <>
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] font-bold uppercase text-emerald-500">
-                                Step 3 · Confirm Outline
+                                Step 4 · Confirm Outline
                               </span>
                               <button
                                 type="button"
-                                onClick={() => updateScheduleDraft(msg.id, { step: 'income' })}
-                                className="text-[10px] text-gray-400 cursor-pointer"
+                                onClick={() => updateScheduleDraft(msg.id, { step: 'date' })}
+                                className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-black'} cursor-pointer`}
                               >
-                                ← Edit income
+                                ← Edit date
                               </button>
                             </div>
 
                             <div className="text-[11px] space-y-0.5">
                               <p>
-                                <span className="text-gray-400">Horizon:</span>{' '}
+                                <span className={`${isDark ? 'text-gray-400' : 'text-black'}`}>Horizon:</span>{' '}
                                 <strong>{schedDraft.horizonDays} days</strong>
                               </p>
                               <p>
-                                <span className="text-gray-400">Income / Budget:</span>{' '}
+                                <span className={`${isDark ? 'text-gray-400' : 'text-black'}`}>Dates:</span>{' '}
+                                <strong>
+                                  {dayLabel(schedDraft.startDate)}–
+                                  {dayLabel(
+                                    shiftDateKey(schedDraft.startDate, schedDraft.horizonDays - 1)
+                                  )}
+                                </strong>
+                              </p>
+                              <p>
+                                <span className={`${isDark ? 'text-gray-400' : 'text-black'}`}>Income / Budget:</span>{' '}
                                 <strong>
                                   {currencySymbol}
                                   {Number(schedDraft.income || 0).toFixed(2)} {activeCurrency}
                                 </strong>
                               </p>
                               <p>
-                                <span className="text-gray-400">Categories:</span>{' '}
+                                <span className={`${isDark ? 'text-gray-400' : 'text-black'}`}>Categories:</span>{' '}
                                 <strong>{schedDraft.categories.join(', ')}</strong>
                               </p>
                             </div>
+
+                            <p className="text-[11px]">This replaces any unsaved draft.</p>
 
                             <button
                               type="button"
