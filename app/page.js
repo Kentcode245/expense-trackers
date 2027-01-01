@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import RibbitWidget from '@/components/RibbitWidget'
+import { syncScheduleReminders } from '@/components/ScheduleReminders'
 
 function isAndroidBridgeAvailable() {
   return (
@@ -519,6 +520,10 @@ export default function Home() {
     return outputArray
   }
 
+  useEffect(() => {
+    syncScheduleReminders(user, schedules, transactions)
+  }, [user, schedules, transactions])
+
   const handleTogglePush = async () => {
     if (!user?.id) {
       showToast('Please sign in first to update notifications.', 'Sign In Required')
@@ -541,7 +546,20 @@ export default function Home() {
         }
         if (key) localStorage.setItem(key, 'false')
         setIsPushEnabled(false)
-        showToast('Notifications have been disabled.', 'Notifications Disabled')
+        const now = new Date().toLocaleDateString('en-CA')
+        const hasSchedule = schedules.some((s) => {
+          const last = s.rows?.[s.rows.length - 1]
+          if (!last) return false
+          const [y, m, day] = last.dateKey.split('-').map(Number)
+          const end =
+            last.endKey ||
+            new Date(y, m - 1, day + (s.horizon_days === 30 ? 6 : 0)).toLocaleDateString('en-CA')
+          return end >= now
+        })
+        showToast(
+          hasSchedule ? 'Schedule reminders turned off too.' : 'Notifications have been disabled.',
+          'Notifications Disabled'
+        )
       } else {
         requestNativeNotificationPermission()
         try {

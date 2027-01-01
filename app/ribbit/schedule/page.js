@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense } from 
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import ScheduleReminderCard from '@/components/ScheduleReminders'
 
 const FROG_TOAST_LOGO = '/frog_logo_512.png'
 
@@ -2289,6 +2290,14 @@ function ScheduleContent() {
             </button>
           </div>
         )}
+        <ScheduleReminderCard
+          user={user}
+          schedule={activeSchedule}
+          schedules={schedules}
+          transactions={transactions}
+          isDark={isDark}
+          showToast={showToast}
+        />
       </main>
 
       {/* Delete / Discard Confirmation Modal */}
