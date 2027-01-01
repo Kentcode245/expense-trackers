@@ -701,6 +701,7 @@ function ScheduleContent() {
       const savedTheme =
         localStorage.getItem(`app_theme_${uid}`) || localStorage.getItem('app_theme') || 'light'
       setIsDark(savedTheme === 'dark')
+      localStorage.setItem('app_theme', savedTheme)
 
       const cacheKey = `${CACHE_PREFIX}${uid}`
       let cachedSchedules = []
@@ -1423,7 +1424,7 @@ function ScheduleContent() {
 
   return (
     <div
-      className={`min-h-screen pb-[calc(env(safe-area-inset-bottom,0px)+7rem)] px-3.5 sm:px-4 pt-[calc(env(safe-area-inset-top,0px)+3rem)] transition-colors ${
+      className={`min-h-screen pb-[calc(env(safe-area-inset-bottom,0px)+7rem)] px-3.5 sm:px-4 pt-[calc(env(safe-area-inset-top,0px)+3rem)] ${
         isDark ? 'bg-[#101613] text-gray-100' : 'bg-[#f4f6ef] text-[#172814]'
       }`}
     >
@@ -2745,8 +2746,31 @@ function ScheduleContent() {
   )
 }
 
+// Runs while the server HTML is parsed, before React loads
+const BOOT_THEME_SCRIPT = `<script>try{if(localStorage.getItem('app_theme')==='dark'){var e=document.getElementById('schedule-boot');e.style.backgroundColor='#101613';e.style.colorScheme='dark'}}catch(e){}</script>`
+
 function ScheduleFallback() {
-  return <div id="schedule-boot" suppressHydrationWarning className="min-h-screen" />
+  const ref = useRef(null)
+
+  // Covers in-app navigation, where the script above does not run
+  useLayoutEffect(() => {
+    try {
+      if (localStorage.getItem('app_theme') === 'dark') {
+        ref.current.style.backgroundColor = '#101613'
+        ref.current.style.colorScheme = 'dark'
+      }
+    } catch {}
+  }, [])
+
+  return (
+    <div
+      ref={ref}
+      id="schedule-boot"
+      suppressHydrationWarning
+      className="min-h-screen"
+      dangerouslySetInnerHTML={{ __html: BOOT_THEME_SCRIPT }}
+    />
+  )
 }
 
 export default function RibbitSchedulePage() {
