@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
@@ -210,15 +210,10 @@ export default function Home() {
   const [isGpsEnabled, setIsGpsEnabled] = useState(() => readGpsPreference(null))
   const [isGpsPromptOpen, setIsGpsPromptOpen] = useState(false)
 
-  const [theme, setTheme] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('app_theme') || 'light'
-    }
-    return 'light'
-  })
+  const [theme, setTheme] = useState('light')
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return
+  // Apply the saved theme before the browser paints
+  useLayoutEffect(() => {
     const key = getThemeKey(user?.id)
     const savedTheme = localStorage.getItem(key) || localStorage.getItem('app_theme') || 'light'
     setTheme(savedTheme)
@@ -1110,7 +1105,7 @@ export default function Home() {
 
   return (
     <div
-      className={`min-h-screen font-sans antialiased pb-28 transition-colors duration-300 ${
+      className={`min-h-screen font-sans antialiased pb-28 ${
         isDark ? 'bg-[#121815] text-[#e2e8f0]' : 'bg-[#f8f9f5] text-[#1c2a23]'
       }`}
     >
