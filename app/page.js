@@ -1244,8 +1244,8 @@ export default function Home() {
               }`}
               title="Explore Nearby Places"
             >
-              <span>📍</span>
               <span>Nearby</span>
+              <span>📍</span>
             </Link>
           </div>
 
@@ -2539,7 +2539,7 @@ export default function Home() {
           }
           let { error } = await supabase.from('goals').insert([payload])
           if (error && /deadline/i.test(error.message)) {
-            const { deadline: _omit, ...fallbackPayload } = payload
+            const { deadline: _omit, ...fallbackPayload } = payloadnearby
             const retry = await supabase.from('goals').insert([fallbackPayload])
             error = retry.error
           }
