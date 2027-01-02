@@ -513,7 +513,7 @@ function ScheduleCalendar({ items, activeSchedule, transactions, rate, symbol, i
 
       {selected && selected.startsWith(shown) && (
         <div
-          className={`rounded-2xl p-3 border text-xs space-y-1.5 break-words ${
+          className={`rounded-2xl p-3 border text-xs space-y-1.5 wrap-break-word ${
             isDark ? 'bg-[#161920] border-gray-800' : 'bg-white border-gray-200'
           }`}
         >
@@ -1432,7 +1432,7 @@ function ScheduleContent() {
       {toast && (
         <div
           style={{ top: 'calc(env(safe-area-inset-top, 0px) + 16px)' }}
-          className="fixed right-4 left-4 sm:left-auto z-[70] sm:max-w-sm"
+          className="fixed right-4 left-4 sm:left-auto z-70 sm:max-w-sm"
         >
           <div
             className={`px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3 backdrop-blur-md ${
@@ -1448,8 +1448,8 @@ function ScheduleContent() {
                 className="w-7 h-7 rounded-xl object-cover shrink-0 bg-[#ccf244]"
               />
               <div className="min-w-0">
-                <p className="text-xs font-bold leading-tight break-words">{toast.title}</p>
-                <p className={`text-[11px] break-words ${isDark ? 'text-gray-300' : 'text-black'}`}>
+                <p className="text-xs font-bold leading-tight wrap-break-word">{toast.title}</p>
+                <p className={`text-[11px] wrap-break-word ${isDark ? 'text-gray-300' : 'text-black'}`}>
                   {toast.message}
                 </p>
               </div>
@@ -1635,7 +1635,7 @@ function ScheduleContent() {
                         >
                           {isDraft ? 'DRAFT · UNSAVED' : isSelected ? 'SELECTED' : 'SAVED'}
                         </p>
-                        <p className="text-sm font-bold mt-0.5 break-words">{s.title}</p>
+                        <p className="text-sm font-bold mt-0.5 wrap-break-word">{s.title}</p>
                         <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">
                           <span className="inline-block whitespace-nowrap mr-2">
                             {s.horizon_days || 7}-day
@@ -1811,7 +1811,7 @@ function ScheduleContent() {
                           className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: item.color }}
                         />
-                        <p className="text-xs font-semibold text-gray-500 break-words">
+                        <p className="text-xs font-semibold text-gray-500 wrap-break-word">
                           {item.category}
                         </p>
                       </div>
@@ -1849,7 +1849,7 @@ function ScheduleContent() {
                               className="w-2.5 h-2.5 rounded-full shrink-0"
                               style={{ backgroundColor: color }}
                             />
-                            <span className="font-bold break-words min-w-0">{item.category}</span>
+                            <span className="font-bold wrap-break-word min-w-0">{item.category}</span>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-gray-500 tabular-nums">
@@ -1984,7 +1984,7 @@ function ScheduleContent() {
                     }`}
                   >
                     <th
-                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 border-r ${
+                      className={`py-3 px-3.5 min-w-32 whitespace-nowrap sticky left-0 z-20 border-r ${
                         isDark
                           ? 'bg-[#141d19] border-gray-800/90 text-gray-300'
                           : 'bg-[#f1f5ec] border-gray-200/70 text-gray-700'
@@ -1995,12 +1995,12 @@ function ScheduleContent() {
                     {computedPeriods.map((p) => (
                       <th
                         key={p.id}
-                        className="py-3 px-3 min-w-[88px] whitespace-nowrap tabular-nums"
+                        className="py-3 px-3 min-w-22 whitespace-nowrap tabular-nums"
                       >
                         {p.periodLabel}
                       </th>
                     ))}
-                    <th className="py-3 px-3 min-w-[88px] whitespace-nowrap tabular-nums">
+                    <th className="py-3 px-3 min-w-22 whitespace-nowrap tabular-nums">
                       Total
                     </th>
                   </tr>
@@ -2016,7 +2016,7 @@ function ScheduleContent() {
                     return (
                       <tr key={cat}>
                         <td
-                          className={`py-3 px-3.5 min-w-[128px] font-bold whitespace-nowrap sticky left-0 z-10 border-r ${
+                          className={`py-3 px-3.5 min-w-32 font-bold whitespace-nowrap sticky left-0 z-10 border-r ${
                             isDark
                               ? 'bg-[#141d19] border-gray-800/90 text-gray-100'
                               : 'bg-[#f1f5ec] border-gray-200/70 text-[#1c2a23]'
@@ -2056,7 +2056,7 @@ function ScheduleContent() {
                     }`}
                   >
                     <td
-                      className={`py-3 px-3.5 min-w-[128px] whitespace-nowrap sticky left-0 z-20 border-r ${
+                      className={`py-3 px-3.5 min-w-32 whitespace-nowrap sticky left-0 z-20 border-r ${
                         isDark
                           ? 'bg-[#1c2d24] border-emerald-800/70 text-[#d9f99d]'
                           : 'bg-[#e4f1d4] border-[#bdd6a1] text-[#172814]'
@@ -2664,7 +2664,7 @@ function ScheduleContent() {
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: getCategoryColor(alloc.category, i) }}
                     />
-                    <span className="text-xs font-semibold break-words min-w-0">{alloc.category}</span>
+                    <span className="text-xs font-semibold wrap-break-word min-w-0">{alloc.category}</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-xs text-gray-500">{symbol}</span>
