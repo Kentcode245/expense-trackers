@@ -561,7 +561,14 @@ function ScheduleContent() {
   const symbol = CURRENCY_SYMBOLS[currency] || 'RM'
 
   const [user, setUser] = useState(null)
-  const [isDark, setIsDark] = useState(false)
+  // After the first load, in-app navigation starts in the saved theme (no light frame)
+  const [isDark, setIsDark] = useState(
+    () => Boolean(typeof window !== 'undefined' && window.__themeReady && localStorage.getItem('app_theme') === 'dark')
+  )
+
+  useEffect(() => {
+    window.__themeReady = true
+  }, [])
 
   useLayoutEffect(() => {
     try {

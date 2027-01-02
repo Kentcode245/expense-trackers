@@ -211,7 +211,14 @@ export default function Home() {
   const [isGpsEnabled, setIsGpsEnabled] = useState(() => readGpsPreference(null))
   const [isGpsPromptOpen, setIsGpsPromptOpen] = useState(false)
 
-  const [theme, setTheme] = useState('light')
+  // After the first load, in-app navigation starts in the saved theme (no light frame)
+  const [theme, setTheme] = useState(() =>
+    typeof window !== 'undefined' && window.__themeReady ? localStorage.getItem('app_theme') || 'light' : 'light'
+  )
+
+  useEffect(() => {
+    window.__themeReady = true
+  }, [])
 
   // Apply the saved theme before the browser paints
   useLayoutEffect(() => {
