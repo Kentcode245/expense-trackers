@@ -896,7 +896,15 @@ export default function Home() {
             title: t.description,
             meta: `${t.category || 'General'} · ${currentSymbol}${Math.abs(
               Number(t.amount) * currentRate
-            ).toFixed(2)}`,
+            ).toFixed(2)}${
+              t.created_at
+                ? ` · ${new Date(t.created_at).toLocaleDateString('en-GB', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}`
+                : ''
+            }`,
             tx: t,
           })),
         ...savedPlaces
@@ -1192,11 +1200,12 @@ export default function Home() {
                 : 'bg-white border-gray-100 focus-within:border-emerald-500'
             }`}
           >
-            <span className="pl-3.5 text-sm shrink-0">🔍</span>
+            <span className="pl-3 text-sm shrink-0">🔍</span>
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="Search transactions or locations..."
+              placeholder="Search spending or places"
+              aria-label="Search transactions or locations"
               value={searchQuery}
               onFocus={() => {
                 if (searchQuery.trim()) setIsSearchDropdownOpen(true)
@@ -1207,7 +1216,7 @@ export default function Home() {
                 setIsSearchDropdownOpen(Boolean(nextVal.trim()))
               }}
               onKeyDown={handleSearchKeyDown}
-              className={`w-full min-w-0 px-3 py-3.5 text-xs bg-transparent focus:outline-none ${
+              className={`w-full min-w-0 px-2 py-3.5 text-xs text-ellipsis bg-transparent focus:outline-none ${
                 isDark ? 'text-white placeholder-gray-500' : 'text-gray-900 placeholder-gray-400'
               }`}
             />
@@ -1228,7 +1237,7 @@ export default function Home() {
             <Link
               href="/nearby"
               onClick={handleNearbyClick}
-              className={`px-3.5 py-3.5 rounded-r-2xl text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 ${
+              className={`self-stretch px-2.5 rounded-r-2xl text-[10px] leading-tight font-semibold flex flex-col items-center justify-center gap-0.5 shrink-0 ${
                 isDark
                   ? 'text-emerald-400 hover:bg-[#28342f]'
                   : 'text-emerald-800 hover:bg-gray-50'
