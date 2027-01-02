@@ -246,26 +246,36 @@ function SpendingSummaryContent() {
     return monthlyHistory.slice(0, MAX_VISIBLE_MONTHS)
   }, [monthlyHistory, showAllMonths])
 
+  const scrollToTop = () => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
   const handleSelectMonth = (monthKey) => {
     setActiveMonthKey(monthKey)
     setCalendarMonth(monthKey === currentMonthKey ? '' : monthKey)
+    scrollToTop()
   }
 
   const handleResetToCurrentMonth = () => {
     setActiveMonthKey(currentMonthKey)
     setCalendarMonth('')
+    scrollToTop()
   }
 
   const handleCalendarChange = (value) => {
     setCalendarMonth(value)
     if (!value) {
       setActiveMonthKey(currentMonthKey)
+      scrollToTop()
       return
     }
     setActiveMonthKey(value)
     if (!monthlyHistory.slice(0, MAX_VISIBLE_MONTHS).some((m) => m.key === value)) {
       setShowAllMonths(true)
     }
+    scrollToTop()
   }
 
   const handleViewHistoryClick = () => {
