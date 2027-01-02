@@ -569,7 +569,7 @@ export default function GoalsPage() {
             </h1>
             <p className={`text-xs mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
               {goals.length} active {goals.length === 1 ? 'goal' : 'goals'}
-              {missedGoalCount > 0 ? ` · ${missedGoalCount} overdue` : ' · A little closer, every day.'}
+              {missedGoalCount > 0 ? ` · ${missedGoalCount} overdue` : ' · Small hops to big leaps.'}
             </p>
           </div>
 

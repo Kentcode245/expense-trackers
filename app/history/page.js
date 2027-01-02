@@ -395,7 +395,7 @@ function HistoryContent() {
         <header>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Transaction history</h1>
           <p className={`text-[11px] mt-0.5 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-            A clear view of where your money goes.
+            Every hop and expense, all in one place.
           </p>
         </header>
 

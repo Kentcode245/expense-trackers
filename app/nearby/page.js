@@ -2514,7 +2514,7 @@ function NearbyPlacesContent() {
           </h1>
           <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
             {gpsEnabled
-              ? 'Search places, pin your favourites, and log expenses through GPS reminders.'
+              ? 'Search spots, pin favourites, and let GPS remind you to log.'
               : 'GPS is turned off — paste a full address or Google Maps coordinates to preview or turn GPS back on.'}
           </p>
         </div>

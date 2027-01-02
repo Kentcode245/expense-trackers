@@ -1502,15 +1502,16 @@ function ScheduleContent() {
 
         <header className="flex items-center justify-between gap-2.5 flex-wrap">
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight">Your budget plan</h1>
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight">Your Budget Plan</h1>
             <p className={`text-xs mt-0.5 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
               {activeSpan
                 ? `${formatDayMonthSpaced(activeSpan.startKey, true)} → ${formatDayMonthSpaced(
-                    activeSpan.endKey,
-                    true
-                  )} · No overlapping plans`
-                : 'Track daily & weekly limits across periods.'}
+                activeSpan.endKey,
+                true
+              )} · One hop at a time`
+              : 'Plan your spending, one hop at a time.'}
             </p>
+
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
